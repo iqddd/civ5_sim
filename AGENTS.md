@@ -14,7 +14,7 @@
 - Keep scientific hypotheses, lineage, dataset stages, and training/evaluation outcomes in `docs/experiment-ledger.md`. Keep implementation optimizations, profiling, runtime tuning, and rejected performance trials in `docs/optimization-changelog.md`. Both are compact indexes; detailed evidence and reports belong in `artifacts/`.
 - Use `docs/archive/` only for historical protocols or investigations worth retaining for reproducibility or provenance. Archiving is not a reason to preserve every scratch note. Clearly distinguish proposals, completed runs, and unverified historical claims.
 - Before moving documentation, check configuration, code, test, and Markdown references to its path and anchors. Preserve required input paths unless their consumers are deliberately updated; do not rewrite frozen passports or source archives to accommodate a move.
-- Keep `docs/README.md` current when adding, moving, or retiring documents. Preserve its list format: filename/link followed by a concise 10–20-word abstract. Keep the index in English.
+- Keep the Russian routing table in `docs/README.md` current when adding, moving, or retiring documents. List the task, canonical reference, code or CLI, and scope.
 
 ## Artifacts, tooling roles, and temporary scripts
 

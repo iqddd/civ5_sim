@@ -7,7 +7,21 @@
 `OUT` — отдельный каталог вывода. Условия опытов и результаты — в
 [ledger](experiment-ledger.md).
 
+| Задача | Раздел |
+|---|---|
+| Полный PPO, включая CPv2 | [Локальный запуск](#локальный-запуск), [Vast.ai и пилоты](#удалённое-исполнение) |
+| Возобновление или пауза | [Код и сохранённое состояние](#код-и-сохранённое-состояние), [пауза](#пауза-и-закрытие) |
+| Текущие метрики и ETA | [Прогресс](#прогресс-процесса-ema-и-eta), [разбор времени и GPU](#производительность-и-gpu) |
+| Отчёт, аудит, выгрузка | [Анализ сохранённого запуска](#анализ-сохранённого-запуска), [`evaluation.storage`](#передача-больших-наборов-json) |
+| CPU/GPU-замеры и настройка | [Бенчмарки](#replay-полный-цикл-и-диагностика), [подбор runtime](#профилирование-collection-и-подбор-runtime) |
+| Сравнительные протоколы | [Сравнительное обучение по доигрываниям](#сравнительное-обучение-по-доигрываниям) |
+
 ## Локальный запуск
+
+Для смешанного PPO выберите конфиг из [журнала экспериментов](experiment-ledger.md).
+Например, `configs/rl-ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts.json` задаёт
+смешанный сбор с CPv2, CP и self-play. Перед полным запуском отдельно подтвердите
+его бюджет и выполните нужный пилот. Команды с CONFIG применяются к выбранному протоколу.
 
 ```powershell
 python tools/run_cp_imitation.py prepare-corpus --config CONFIG --out CORPUS_OUT --game GAME_DIRECTORY --workers 4
@@ -23,6 +37,190 @@ python tools/run_ppo.py resume --config CONFIG
 `python tools/run_ppo.py --help`.
 В target BC `--workers` задаёт число CPU-воркеров для сбора и подготовки
 учебных данных. Для оценочных матчей используйте `--evaluation-workers`.
+
+## Удалённое исполнение
+
+Нужны CONFIG, JSON подключения с `instance_id`, `host`, `port` и пустой DEPLOYMENT.
+
+### Аренда и CPU-допуск
+
+```powershell
+python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250 --sort-by cpu-score
+```
+
+Добавьте согласованные фильтры GPU, цены и сети. Из `SUCCESS` сохраните JSON
+подключения для `package --instance`. Для CPU-зависимого сбора применяется
+`--cpu-score-min`; для BC без сбора он не нужен. Модели CPU и Single Thread — в
+[справочнике](../configs/vast-cpu-ratings.json). Неизвестная модель останавливает
+отбор до заполнения справочника. CPU-балл равен
+`cpu_cores_effective × 100 × (PassMark Single Thread / 2067)`.
+В расчёте используется доступная квота логических CPU.
+
+`--sort-by cpu-score` выбирает кандидатов по убыванию CPU-балла, при равенстве —
+по возрастанию цены. По умолчанию используется `--sort-by price`.
+`--min-vram-gib` задаёт минимальную VRAM по данным оффера.
+Для поиска по нескольким моделям GPU повторите `--gpu-name` для каждой модели,
+например `--gpu-name "RTX 4090" --gpu-name "RTX 5090"`. Указанные модели
+заменяют модель профиля. Остальные фильтры действуют для каждой модели.
+
+### Подготовка, tuning и запуск
+
+Нужны чистое рабочее дерево и HEAD в origin. CARRIER — сохранённый rollout
+с открытыми случаями для tuning after-target-BC PPO.
+
+```powershell
+git push origin HEAD
+python tools/remote_rl.py package --config CONFIG --out DEPLOYMENT --instance INSTANCE_JSON --extra-input CARRIER
+python tools/remote_rl.py launch --deployment DEPLOYMENT --mode tune
+python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --evaluation-device cuda
+python tools/ctl_rl.py progress --deployment DEPLOYMENT --watch --interval 900
+```
+
+`package` собирает входы и описание запуска в DEPLOYMENT. `launch` готовит
+окружение и запускает процесс; при поддержке протокола `tune` подбирает runtime.
+`launch --mode run` дожидается предыдущего `tune` и проверяет его результат на
+сервере. Настройки берутся из серверного `recommended-runtime.json`. Для запуска достаточно серверной проверки результата tuning.
+
+Для отдельного профилирования смешанного PPO используйте `launch --mode profile`
+с тем же `--extra-input CARRIER` на этапе `package`. После `pull --keep-instance`
+в `DEPLOYMENT/profiles/` доступны результаты и исходные сжатые Kineto-трассы.
+Профилирование не создаёт состояние обучения и не заменяет tuning для `run`.
+
+#### Пилот CPv2
+
+Для пилота используйте отдельные CONFIG, DEPLOYMENT и выходной каталог.
+Здесь PILOT_CONFIG — `configs/rl-ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts-pilot.json`,
+а PILOT_RUN — локальный каталог результатов, заданный конфигом.
+Носитель CARRIER.pt содержит тренировочные случаи.
+
+```powershell
+python tools/run_ppo.py prepare-carrier --config PILOT_CONFIG --out CARRIER.pt
+python tools/remote_rl.py package --config PILOT_CONFIG --out DEPLOYMENT --instance INSTANCE_JSON --extra-input CARRIER.pt
+python tools/remote_rl.py launch --deployment DEPLOYMENT --mode tune
+python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --diagnostic-cpv2
+python tools/remote_rl.py pull --deployment DEPLOYMENT --keep-instance
+python tools/run_ppo.py pilot-report --config PILOT_CONFIG --out PILOT_RUN
+```
+
+Пилот ограничен тремя роллаутами на тренировочных мирах. Development и
+Additional отключены. `pilot-report` читает сохранённый R3, показывает вклад
+внимания после PPO R3, число принятых шагов и хеши входов в `R3_post`.
+Для текущего смешанного PPO порог ранней остановки виден в JSON прогресса как
+`early_gain_required_wins`. [Правило расчёта](rl-architecture.md#смешанный-ppo-с-cpv2)
+
+Для отдельного сравнительного сбора при `package` задайте
+`--tuning-source SAVED_COLLECTION`: каталог завершённого сравнительного опыта.
+`launch --mode tune` измерит число воркеров. `launch --mode run` прочитает
+`recommended-runtime.json` на сервере.
+
+### Восстановление и завершение
+
+```powershell
+python tools/remote_rl.py status --deployment DEPLOYMENT
+python tools/remote_rl.py pull --deployment DEPLOYMENT --keep-instance
+python tools/remote_rl.py launch --deployment DEPLOYMENT --mode resume
+```
+
+После завершения или ошибки сначала выгрузите состояние, затем выполняйте resume.
+Повтор `launch` активного job присоединяется к нему. Для переноса незавершённого запуска на другой хост сохраняйте RUN/execution.json,
+checkpoints и входные данные; checkout должен соответствовать записанному commit.
+
+Для трёхстороннего PPO `launch --mode resume --continue-after-dual-target`
+восстанавливает сохранённую границу победной остановки, если первый Additional
+дал 188–191 победу по более слабой из двух серий против ботов и H2H неотрицателен.
+После переноса на другой инстанс используйте тот же commit и сохранённые нативные
+библиотеки. Отбор новой модели использует вехи после исходной границы.
+
+После финальных оценок выгрузить, проверить и удалить привязанный инстанс:
+
+```powershell
+python tools/remote_rl.py pull --deployment DEPLOYMENT --delete-instance
+```
+
+Команде нужны credentials/keyring менеджера Vast. При ошибке доставки или аудита
+инстанс сохраняется. Для раздельного выполнения используйте `--keep-instance`,
+проверьте delivery receipt и audit, затем команды менеджера:
+
+```powershell
+python C:\Users\Roman\.codex\skills\vastai-instance-manager\scripts\vastai_instance.py delete INSTANCE_ID
+python C:\Users\Roman\.codex\skills\vastai-instance-manager\scripts\vastai_instance.py inspect INSTANCE_ID
+```
+
+### Разделение зон (`repositories`, `inputs`, `mirror`, `scratch`)
+
+| Каталог | Назначение |
+|---|---|
+| DEPLOYMENT | Подключение, пакет запуска, job и подтверждения доставки |
+| RUN | Научные результаты, checkpoints и метрики |
+| `CIV5RL_SCRATCH_DIR` | Временные подготовленные входы; не выгружаются с результатами |
+
+### Передача больших наборов JSON
+
+```powershell
+python tools/ctl_rl.py archive-evaluations --run RUN
+python tools/ctl_rl.py restore-evaluations --run RUN
+python tools/ctl_rl.py restore-evaluations --run RUN --match RELATIVE_MATCH_DIR --out OUT
+```
+
+`archive-evaluations` проверяет архив и заменяет `evaluation/` на
+`evaluation.storage/`. `restore-evaluations` возвращает распакованные файлы для
+просмотра или resume. Формат — PPMd, словарь 256 МиБ, order 32, solid 4 ГиБ.
+С `--match` команда выгружает один каталог боя вместе с `replay.json` в `OUT`.
+Укажите путь относительно `evaluation/`. Полный архив остаётся на месте.
+Для paused запуска архивирование выполняется отдельной командой после остановки.
+
+`package` и `launch` упаковывают большие входные наборы JSON. На обеих машинах
+нужен `7zz`, `7z` или `7za`. В новых deployment после завершения прогона сервер
+выполняет аудит и собирает `evaluation.storage/`. `pull` получает готовый архив,
+чекпойнты, отчёты и телеметрию через проверяемое зеркалирование `remote-python-ssh`.
+При сбое передачи повторите `pull`, чтобы забрать тот же пакет. Подтверждение
+доставки и аудит находятся в DEPLOYMENT. Для отдельного повторного аудита
+используйте `ctl_rl.py audit`.
+
+### Жизненный цикл deployment
+
+`status` показывает состояние удалённого процесса. `pull` ждёт завершения job,
+скачивает результаты в RUN и сохраняет аудит. Для paused, прерванных и старых job
+аудит выполняется локально после выгрузки. По умолчанию инстанс сохраняется.
+`--delete-instance` удаляет его после успешной выгрузки и проверки.
+
+## Прогресс процесса, EMA и ETA
+
+```powershell
+python tools/ctl_rl.py progress --run RUN
+python tools/ctl_rl.py progress --run RUN --watch --interval 900
+python tools/ctl_rl.py progress --deployment DEPLOYMENT --watch --interval 900 --json
+python tools/ctl_rl.py progress --run RUN --alpha 0.1 --exclude-compilation
+```
+
+Без `--watch` выводится один срез. `--interval` задаётся в секундах;
+`Ctrl+C` завершает просмотр, обучение продолжается. `--deployment` читает
+прогресс по SSH, `--run` — с локального диска. После выгрузки и удаления
+инстанса используйте `--run`.
+
+| Показатель | Как читать |
+|---|---|
+| EMA | Сглаженная скорость; `--alpha` задаёт вес последнего измерения |
+| PPO decisions/s | Завершённые решения / активное время сбора и PPO |
+| BC labels/s или steps/s | Скорость обучения в единицах соответствующего лимита |
+| Work ETA | Остаток основной работы при наблюдаемой скорости |
+| Other / conditional | Обязательные оставшиеся фазы / условные оценки |
+| Active budget | Остаток времени фаз, расходующих активный бюджет |
+| `fits` | Помещается ли прогноз в бюджет; неизвестно при недостатке измерений |
+
+EMA обновляется по завершённой работе, не по частоте опроса. После resume
+скорость измеряется заново. Текущий незавершённый rollout показывается отдельно
+как collected. Development/Additional приостанавливают активные часы:
+их время входит в общий ETA, но не в active-budget `fits`.
+
+`--exclude-compilation` вычитает записанное время Dynamo callbacks. Это оценка
+без измеренной компиляции, а не ускорение работающего процесса. До первых
+измерений скорость и ETA неизвестны. Для paused/error ETA означает время
+работы после возобновления; простои и будущие сбои в него не входят.
+
+Автоматический срез находится в `RUN/derived/progress/latest.json` и может
+отставать от процесса примерно на интервал записи. Постоянной выгрузки всего
+RUN в фоне нет. Ошибка SSH при просмотре не останавливает обучение.
 
 ## Анализ сохранённого запуска
 
@@ -97,51 +295,14 @@ replay, result, final и case. Ветка появляется после обн
 `[{"kind":"move","unit":8,"target":39}]`, где target — `y*width+x`.
 Последовательность начинается с `--command`, затем играет модель.
 
-## Прогресс процесса, EMA и ETA
-
-```powershell
-python tools/ctl_rl.py progress --run RUN
-python tools/ctl_rl.py progress --run RUN --watch --interval 900
-python tools/ctl_rl.py progress --deployment DEPLOYMENT --watch --interval 900 --json
-python tools/ctl_rl.py progress --run RUN --alpha 0.1 --exclude-compilation
-```
-
-Без `--watch` выводится один срез. `--interval` задаётся в секундах;
-`Ctrl+C` завершает просмотр, обучение продолжается. `--deployment` читает
-прогресс по SSH, `--run` — с локального диска. После выгрузки и удаления
-инстанса используйте `--run`.
-
-| Показатель | Как читать |
-|---|---|
-| EMA | Сглаженная скорость; `--alpha` задаёт вес последнего измерения |
-| PPO decisions/s | Завершённые решения / активное время сбора и PPO |
-| BC labels/s или steps/s | Скорость обучения в единицах соответствующего лимита |
-| Work ETA | Остаток основной работы при наблюдаемой скорости |
-| Other / conditional | Обязательные оставшиеся фазы / условные оценки |
-| Active budget | Остаток времени фаз, расходующих активный бюджет |
-| `fits` | Помещается ли прогноз в бюджет; неизвестно при недостатке измерений |
-
-EMA обновляется по завершённой работе, не по частоте опроса. После resume
-скорость измеряется заново. Текущий незавершённый rollout показывается отдельно
-как collected. Development/Additional приостанавливают активные часы:
-их время входит в общий ETA, но не в active-budget `fits`.
-
-`--exclude-compilation` вычитает записанное время Dynamo callbacks. Это оценка
-без измеренной компиляции, а не ускорение работающего процесса. До первых
-измерений скорость и ETA неизвестны. Для paused/error ETA означает время
-работы после возобновления; простои и будущие сбои в него не входят.
-
-Автоматический срез находится в `RUN/derived/progress/latest.json` и может
-отставать от процесса примерно на интервал записи. Постоянной выгрузки всего
-RUN в фоне нет. Ошибка SSH при просмотре не останавливает обучение.
-
 ## Код и сохранённое состояние
 
 Перед обучением или сбором закоммитьте изменения Python/native-кода. Подготовку,
 smoke и анализ можно выполнять в рабочем дереве. Первый запуск фиксирует commit
 в RUN/execution.json; эта запись хранится вместе с артефактами и не входит в Git.
 
-Для resume прочитайте commit из execution.json и вернитесь к нему в том же
+Требования к идентичности описаны в [архитектуре](rl-architecture.md#состояние-запусков-и-resume).
+Для resume прочитайте commit из `execution.json` и вернитесь к нему в том же
 workspace, предварительно сохранив свою работу:
 
 ```powershell
@@ -191,170 +352,6 @@ python tools/remote_rl.py extend-budget --deployment DEPLOYMENT --additional-sec
 Status/progress различают записанную и применённую ревизии бюджета.
 Прибавка действует на ближайшей безопасной проверке; завершённый запуск
 не возобновляется. Лимиты решений и эпох остаются из CONFIG.
-
-## Сравнительное обучение по доигрываниям
-
-Это отдельный экспериментальный runner. Выберите CONFIG по
-[ledger](experiment-ledger.md); условия определены конфигом и протоколом.
-
-```powershell
-python tools/run_comparison.py precheck --config CONFIG --out PRECHECK_OUT
-python tools/run_comparison.py prepare --config CONFIG
-python tools/run_comparison.py collect --config CONFIG [--runtime-config RECOMMENDED] [--workers W]
-python tools/run_comparison.py train --config CONFIG
-python tools/run_comparison.py evaluate --config CONFIG
-python tools/run_comparison.py resume --config CONFIG
-```
-
-`precheck` использует отдельный PRECHECK_OUT. Остальные фазы пишут в output
-конфига; `resume` продолжает незавершённые фазы. Для отдельного сбора
-(`rl01.rollout_comparison_collection`) поддерживаются `prepare`, `collect`,
-`resume` и опции исполнения (`--runtime-config`, `--workers`, `--source-share`,
-`--buffer-limit`, `--pack-mib-per-second`). Состояние и итог — в
-`collection.json`, `collection-runtime.json`, `dataset.json`, `training.json`,
-`result.json`, `report.md`. Мониторинг — через `ctl_rl.py progress`.
-
-Для обучения на отдельном завершённом сборе выберите CONFIG с `collection_input`
-и выполните `train`, затем `evaluate`, либо `resume` для обеих фаз.
-Входной корпус проверяется по сохранённым hashes; результаты пишутся в output
-обучения. Исходный сбор не повторяется.
-
-Для `training.mode = epoch_kl` (режим по умолчанию) `training.max_epochs`
-задаёт число эпох (2), `training.pairs_per_step` — число пар за шаг (32),
-`training.initial_lr` — начальный LR (0,00001), `training.kl_limit` — предел
-полного KL на границе эпохи (0,015). `training_seconds` ограничивает время
-обучения, `workers` задаёт число воркеров сбора и оценки.
-
-Профиль `training.mode = full_corpus_step_kl` показывает принятые шаги,
-общее число попыток, отклонения, LR и последний принятый полный KL.
-История проверок — в `attempts.jsonl`, принятых шагов — в `steps.jsonl`.
-После остановки по KL кандидат содержит последнее принятое состояние.
-При `paired_development_only` выполняется Development обеих моделей,
-без автоматического Additional. Возобновление восстанавливает незавершённую
-попытку; история входного корпуса остаётся источником данных.
-
-`precheck` этого профиля проверяет небольшой отбрасываемый пример на сохранённой
-публичной истории. Это smoke корректности, а не прогноз скорости всего корпуса.
-
-Профиль `training.mode = frozen_heads_step_kl` обучает только головы выбора
-действий на закреплённом корпусе. Команды `precheck`, `train`, `evaluate`, `resume`
-и предстартовый `bench_rl.py comparison` используются так же, как для
-полнокорпусного обучения. `learning.jsonl` содержит нулевую точку и диагностику
-после каждого принятого шага: предпочтения внутри пар, выбор лучшего действия
-среди всех легальных команд и изменения решений на опорах. Группы
-`alternative` и `parent_confirmation` разделяют усвоение альтернатив и
-подтверждение исходного выбора. `training.json` и progress JSON показывают
-последнее принятое состояние этих метрик; это дополнение к боевой оценке.
-Предстартовая сводка показывает время подготовки, шага и полного KL с
-диагностикой и прогноз для заданных `training.max_accepted_steps` и
-`training.max_retries`.
-
-Для CONFIG с `fit_continuation` используйте `precheck`, затем `resume`:
-продолжение записывается в отдельный output, сохраняя Adam, RNG, счётчики,
-диагностику и использованную часть общего бюджета. `precheck` проверяет исходное
-состояние, совместимость сохранённого корпуса и ключ оценки родителя.
-Можно задать другой лимит `training_seconds` и больше принятых шагов при
-тех же настройках шага, KL и повторных попыток.
-`fit-lineage.json` закрепляет происхождение, `reused-parent.json` подтверждает
-переиспользование родительского Development. Итоговая оценка выполняется для
-последнего принятого кандидата. При несовместимом evaluation cache команда
-сообщает ошибку; родитель автоматически не переоценивается.
-
-Для протокола `rl01.action_value` команды `precheck`, `prepare`, `train`,
-`evaluate`, `resume` работают исключительно с сохранёнными развилками и исходами.
-`collect` не поддерживается. `precheck` требует отдельный OUT и выполняет
-отбрасываемый smoke; `train` обучает голову, `evaluate` подтверждает закреплённого
-кандидата, `resume` выполняет незавершённые фазы. Бои не запускаются.
-
-`split.json` содержит разбиение миров. `protocol.world_counts` задаёт размеры
-training, selection и confirmation и должен покрывать все уникальные миры
-корпуса. `seed` задаёт порядок миров и перемешивание при обучении.
-`training.json` содержит эпохи, время и лучший selection G.
-`selected.json` закрепляет кандидата. `result.json` и `report.md`
-показывают confirmation G, CI95 и выполнение критерия перехода к проверке
-политики. `confirmation-predictions.pt` содержит logits, вероятности `probs`,
-разность `delta_prob = p_alternative - p_parent` и фактический выбор для каждой
-развилки. Подготовка и confirmation измеряются отдельно от мягкого лимита
-учебного цикла; начатая эпоха завершается вместе с selection.
-Состояние сохраняется на границах эпох; после сбоя незавершённая эпоха
-повторяется от последней сохранённой границы.
-
-Для `rl01.turn_comparison_fit` используются сохранённые исходные и подтверждающие
-доигрывания. `prepare` создаёт `dataset.json`, `train` обучает кандидата,
-`resume` продолжает только fit. Development запускается отдельной командой
-`evaluate`; Additional отключён. `precheck --out OUT` выполняет отбрасываемый
-smoke на реальных историях и опорах, не прогнозирует скорость полного обучения.
-Параметры исполнения `--history-microbatch N` и `--[no-]compile` задаются до fit
-и сохраняются для resume. `training.positions_per_step` задаёт число исходных
-позиций на шаг Adam, `training.max_epochs` задаёт предел числа эпох.
-`training.json`, `attempts.jsonl` и `steps.jsonl` показывают принятые шаги,
-отклонения, LR, парный loss, полный KL и изменения argmax на опорах.
-Бюджет включает подготовку и проверки; после начатой попытки завершаются
-контроль KL и сохранение, а превышение записывается в `overshoot_seconds`.
-При отсутствии принятых шагов кандидат совпадает с родителем.
-При совпадении политики с родителем `evaluate` пропускает оба Development
-и записывает `skipped_identical_policy` в `result.json`.
-Перед запуском на выбранном хосте измерьте штатный размер шага отдельно от smoke:
-
-```powershell
-python tools/bench_rl.py comparison --config CONFIG --out OUT --warmup 1 --steps 1 --trace-steps 1 --history-microbatch 2
-```
-
-`benchmark.json` разделяет подготовку, прогрев, шаг, полный KL и рабочие сохранения,
-показывает прогноз для принятого объёма и сценария повторных попыток. Все веса
-замера отбрасываются; научный каталог не изменяется.
-
-### Измерение CPU/GPU сравнительного цикла
-
-Для `rl01.turn_comparison_collection` доступны `prepare`, `precheck`, `collect`
-и `resume`. `prepare` закрепляет список в `positions.json`; `selection.json`
-показывает число подходящих и выбранных позиций. `precheck --out OUT` выполняет
-короткий отбрасываемый smoke. `--workers W` задаёт число воркеров в smoke и
-сборе. `collect` запускает продолжения,
-`resume` достраивает незавершённые задачи с теми же seeds. Обучение не запускается.
-Прогресс показывает завершённые продолжения и целевой объём. `result.json`
-содержит W/D/L вариантов, парные разницы с argmax и разнообразие последовательностей;
-истории изменяемого хода находятся в `turn-history.json` каждого продолжения.
-
-Конфиг с `confirmation` проверяет закреплённые sampling-варианты против argmax
-на дополнительных парных seeds. Команды те же; `prepare` сохраняет список задач
-и трактовку результата в `analysis-plan.json`. `continuations-summary.json`
-содержит исходы, seeds, хеши команд и состояния при передаче хода либо завершении
-боя; `position-results.json` — парные результаты позиций. `result.json` показывает
-среднюю разницу побед, CI95 по мирам и описательные количества положительных,
-нулевых и отрицательных эффектов. Обучение по результатам не запускается.
-
-```powershell
-python tools/bench_rl.py comparison --run RUN --config CONFIG --out OUT --warmup 1 --steps 3
-python tools/bench_rl.py comparison-collection --run RUN --config CONFIG --out OUT --worker-counts 6,8,12,16 --forks 64 --seconds 300
-```
-
-Для предстартового замера полного корпуса используйте его CONFIG и
-`--warmup 1 --steps 1`. Сводка содержит время полного шага и полного KL,
-подготовку, сохранение и прогноз относительно тренировочного бюджета.
-Измеряемые обновления отбрасываются. Этот замер выполняется отдельно от `precheck`.
-
-Вход — сохранённые training-истории (или завершённый сбор для
-`comparison-collection`); OUT должен быть пустым и вне RUN. Выход —
-`summary.json`, телеметрия CPU/NVML и Kineto-трассы (или `recommended-runtime.json`
-и прогноз развилок за бюджет для `comparison-collection`).
-Для замера сравнительного цикла `--cases N` ограничивает число исходных
-матчей, а `--workers W`, `--max-batch N` и `--wait-seconds S` задают runtime
-параллельных матчей и inference.
-В сводке `steady_resources` показывает загрузку в рабочем окне,
-`drain_resources` — при доигрывании хвоста, `resources` — за обе части.
-Сравнивайте cont/s с загрузкой именно рабочего окна.
-`--warmup-measured-work` выполняет полный проход измеряемых развилок вне замера,
-затем повторяет ту же работу с прогретым пулом и inference.
-Для сравнения GPU-сервисов задайте `--inference-services N`:
-`0` использует поток в основном процессе, `1` и более — отдельные процессы.
-`--worker-counts` задаёт общее число CPU-воркеров, а не число на сервис.
-Каждый сервис загружает модели; следите за суммарным расходом VRAM.
-Флаг `--prefix-states` у `comparison-collection` проверяет восстановление
-памяти ветвей без повторных запросов префикса. Сводка показывает число
-`prefix_observations_skipped` и `prefix_source_prefills`; полученный runtime
-сохраняет выбранный режим. При сборе его можно задать через runtime-файл или
-`run_comparison.py collect --prefix-states` (`--no-prefix-states` отключает).
 
 ## CPU/GPU-инференс оценок
 
@@ -509,149 +506,66 @@ CPU-бюджета с учётом affinity и квоты, минимум оди
 `tools/build_combat_ai.py --profile --dll-only` и задайте profiler флаг
 `--native-library`; итоговую скорость измеряйте обычной библиотекой.
 
-## Удалённое исполнение
+## Сравнительное обучение по доигрываниям
 
-Нужны CONFIG, JSON подключения с `instance_id`, `host`, `port` и пустой DEPLOYMENT.
+`run_comparison.py PHASE --config CONFIG` выбирает протокол по `kind` и
+режим обучения по `training.mode`. У `precheck` отдельный `--out OUT` обязателен.
+Он проверяет небольшой пример корректности. Выход рабочих фаз берётся из CONFIG
+или `--out`. Условия сравнения описаны в [архитектуре](rl-architecture.md#сравнительные-протоколы).
 
-### Аренда и CPU-допуск
-
-```powershell
-python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250
-```
-
-Добавьте согласованные фильтры GPU, цены и сети. Из `SUCCESS` сохраните JSON
-подключения для `package --instance`. Для CPU-зависимого сбора применяется
-`--cpu-score-min`; для BC без сбора он не нужен. Модели CPU и Single Thread — в
-[справочнике](../configs/vast-cpu-ratings.json). Неизвестная модель останавливает
-отбор до заполнения справочника.
-
-`--sort-by cpu-score` выбирает кандидатов по убыванию CPU-балла, при равенстве —
-по возрастанию цены. По умолчанию используется `--sort-by price`.
-`--min-vram-gib` задаёт минимальную VRAM по данным оффера.
-Для поиска по нескольким моделям GPU повторите `--gpu-name` для каждой модели,
-например `--gpu-name "RTX 4090" --gpu-name "RTX 5090"`. Указанные модели
-заменяют модель профиля. Остальные фильтры действуют для каждой модели.
-
-### Подготовка, tuning и запуск
-
-Нужны чистое рабочее дерево и HEAD в origin. CARRIER — сохранённый rollout
-с открытыми случаями для tuning after-target-BC PPO.
+| Протокол или режим | Допустимые фазы | Входы, ключевые поля и результаты |
+|---|---|---|
+| `rl01.rollout_comparison`, `epoch_kl` по умолчанию | `precheck`, `prepare`, `collect`, `train`, `evaluate`, `resume` | `training.max_epochs` (2), `pairs_per_step` (32), `initial_lr` (0,00001), `kl_limit` (0,015) на границе эпохи. `training_seconds` ограничивает обучение, `workers` задаёт сбор и оценку |
+| `full_corpus_step_kl` | `precheck`, `prepare`, `train`, `evaluate`, `resume`. `collect` только без `collection_input` | Полный KL шага. `attempts.jsonl`, `steps.jsonl`, `training.json`. `paired_development_only` оценивает обе политики на Development. `collection_input` проверяет хеши готового корпуса и исключает повторный сбор |
+| `frozen_heads_step_kl` | Те же фазы | Замороженный корпус признаков. `learning.jsonl` хранит метрики `alternative` и `parent_confirmation` в нуле и после каждого принятого шага. `training.max_accepted_steps` и `training.max_retries` входят в прогноз времени |
+| `fit_continuation` | Рабочая последовательность `precheck`, `resume` | Отдельный output, сохранённые Adam, RNG и бюджет. Допустимо изменить `training_seconds` и лимит принятых шагов. `fit-lineage.json`, `reused-parent.json`. При несовпадении ключа кэша оценки команда останавливается |
+| `rl01.rollout_comparison_collection` | `prepare`, `collect`, `resume` | `collection.json`, `collection-runtime.json`, `dataset.json`, `training.json`, `result.json`, `report.md`. Опции: `--runtime-config`, `--workers`, `--source-share`, `--buffer-limit`, `--pack-mib-per-second`, `--prefix-states` |
+| `rl01.action_value` | `precheck`, `prepare`, `train`, `evaluate`, `resume` | Только сохранённые развилки. `protocol.world_counts` покрывает все миры, `seed` задаёт порядок. `split.json`, `training.json`, `selected.json`, `result.json`, `report.md`. `confirmation-predictions.pt` содержит `logits`, `probs`, `delta_prob` и фактический выбор. Resume с сохранённой границы эпохи |
+| `rl01.turn_comparison_collection` | `precheck`, `prepare`, `collect`, `resume` | `--workers`, `positions.json`, `selection.json`, `turn-history.json`, `result.json`. Конфиг с `confirmation` добавляет `analysis-plan.json`, `continuations-summary.json`, `position-results.json` для парных результатов на новых seeds |
+| `rl01.turn_comparison_fit` | `precheck`, `prepare`, `train`, `resume` только для fit, `evaluate` для Development | Готовые доигрывания и `dataset.json`. `--history-microbatch`, `--compile` / `--no-compile`, `training.positions_per_step`, `training.max_epochs`. `training.json`, `attempts.jsonl`, `steps.jsonl`, `overshoot_seconds`. Additional выключен. При совпадении с родителем `result.json` содержит `skipped_identical_policy` |
 
 ```powershell
-git push origin HEAD
-python tools/remote_rl.py package --config CONFIG --out DEPLOYMENT --instance INSTANCE_JSON --extra-input CARRIER
-python tools/remote_rl.py launch --deployment DEPLOYMENT --mode tune
-python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --evaluation-device cuda
-python tools/ctl_rl.py progress --deployment DEPLOYMENT --watch --interval 900
+python tools/run_comparison.py precheck --config CONFIG --out PRECHECK_OUT
+python tools/run_comparison.py collect --config CONFIG --runtime-config RECOMMENDED --workers W
+python tools/run_comparison.py resume --config CONFIG
 ```
 
-`package` собирает входы и описание запуска в DEPLOYMENT. `launch` готовит
-окружение и запускает процесс; при поддержке протокола `tune` подбирает runtime.
-`launch --mode run` дожидается предыдущего `tune` и проверяет его результат на
-сервере. Настройки берутся из серверного `recommended-runtime.json`. `pull` после
-`tune` можно вызвать для просмотра выбранных параметров.
+Вторая команда относится к отдельному сравнительному сбору. Обучение на
+`collection_input` выполняйте через `train` и `evaluate` либо `resume`.
+Для замера whole-turn fit на штатном размере шага добавьте `--history-microbatch 2`
+и `--trace-steps 1` к команде `bench_rl.py comparison`. Этот режим пишет
+`benchmark.json` с подготовкой, прогревом, шагом, полным KL и сохранением.
 
-Для отдельного профилирования смешанного PPO используйте `launch --mode profile`
-с тем же `--extra-input CARRIER` на этапе `package`. После `pull --keep-instance`
-в `DEPLOYMENT/profiles/` доступны результаты и исходные сжатые Kineto-трассы.
-Профилирование не создаёт состояние обучения и не заменяет tuning для `run`.
-
-Для CPv2 используйте отдельный пилотный конфиг и носитель тренировочных случаев.
-После `package` с `--extra-input CARRIER` сначала запустите `tune`,
-затем запустите три rollout и выгрузите их через `pull --keep-instance`:
+### Измерение CPU/GPU сравнительного цикла
 
 ```powershell
-python tools/run_ppo.py prepare-carrier --config configs/rl-ppo-c2pa-h60-cpv2-pilot.json --out CARRIER.pt
-python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --diagnostic-cpv2
-python tools/run_ppo.py pilot-report --config configs/rl-ppo-c2pa-h60-cpv2-pilot.json --out PILOT_RUN
+python tools/bench_rl.py comparison --run RUN --config CONFIG --out OUT --warmup 1 --steps 3
+python tools/bench_rl.py comparison-collection --run RUN --config CONFIG --out OUT --worker-counts 6,8,12,16 --forks 64 --seconds 300
 ```
 
-Пилот ведёт сбор и PPO на тренировочных мирах и отключает Development и Additional.
-Для C2PA-pre-GELU используйте `configs/rl-ppo-c2pa-pre-gelu-h60-cpv2-pilot.json`.
-Профиль с очищенной памятью контактов использует `configs/rl-ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts-pilot.json`.
-`pilot-report` проверяет attention на сохранённых позициях R3 по чекпойнту после
-PPO R3 и возвращает число принятых шагов и хеши входов в `R3_post`.
-В отчётах исторического C2PA метрики attention находятся в `R3_pre`, там же
-доступна предложенная поправка LR и эпох для отдельного повторного пилота.
+Для предстартового замера полного корпуса используйте его CONFIG и
+`--warmup 1 --steps 1`. Сводка содержит время полного шага и полного KL,
+подготовку, сохранение и прогноз относительно тренировочного бюджета.
+Измеряемые обновления отбрасываются. Этот замер выполняется отдельно от `precheck`.
 
-В полном профиле с очищенной памятью `W0` — победы над CPv2 на новой нулевой
-оценке Development-512. Порог продолжения равен
-`min(384, max(285, W0 + 20, ceil((3 * W0 + 384) / 4)))` побед. Если ни одна
-из вех 1, 2 и 3 Mi не достигла порога, обучение останавливается после 3 Mi.
-Рассчитанный порог виден в JSON прогресса как `early_gain_required_wins`.
-
-Для отдельного сравнительного сбора при `package` задайте
-`--tuning-source SAVED_COLLECTION`: каталог завершённого сравнительного опыта.
-`launch --mode tune` измерит число воркеров. `launch --mode run` прочитает
-`recommended-runtime.json` на сервере.
-
-### Восстановление и завершение
-
-```powershell
-python tools/remote_rl.py status --deployment DEPLOYMENT
-python tools/remote_rl.py pull --deployment DEPLOYMENT --keep-instance
-python tools/remote_rl.py launch --deployment DEPLOYMENT --mode resume
-```
-
-После завершения или ошибки сначала выгрузите состояние, затем выполняйте resume.
-Повтор `launch` активного job присоединяется к нему. Для переноса незавершённого запуска на другой хост сохраняйте RUN/execution.json,
-checkpoints и входные данные; checkout должен соответствовать записанному commit.
-
-Для трёхстороннего PPO `launch --mode resume --continue-after-dual-target`
-восстанавливает сохранённую границу победной остановки, если первый Additional
-дал 188–191 победу по более слабой из двух серий против ботов и H2H неотрицателен.
-После переноса на другой инстанс используйте тот же commit и сохранённые нативные
-библиотеки. Отбор новой модели использует вехи после исходной границы.
-
-После финальных оценок выгрузить, проверить и удалить привязанный инстанс:
-
-```powershell
-python tools/remote_rl.py pull --deployment DEPLOYMENT --delete-instance
-```
-
-Команде нужны credentials/keyring менеджера Vast. При ошибке доставки или аудита
-инстанс сохраняется. Для раздельного выполнения используйте `--keep-instance`,
-проверьте delivery receipt и audit, затем команды менеджера:
-
-```powershell
-python C:\Users\Roman\.codex\skills\vastai-instance-manager\scripts\vastai_instance.py delete INSTANCE_ID
-python C:\Users\Roman\.codex\skills\vastai-instance-manager\scripts\vastai_instance.py inspect INSTANCE_ID
-```
-
-### Разделение зон (`repositories`, `inputs`, `mirror`, `scratch`)
-
-| Каталог | Назначение |
-|---|---|
-| DEPLOYMENT | Подключение, пакет запуска, job и подтверждения доставки |
-| RUN | Научные результаты, checkpoints и метрики |
-| `CIV5RL_SCRATCH_DIR` | Временные подготовленные входы; не выгружаются с результатами |
-
-### Передача больших наборов JSON
-
-```powershell
-python tools/ctl_rl.py archive-evaluations --run RUN
-python tools/ctl_rl.py restore-evaluations --run RUN
-python tools/ctl_rl.py restore-evaluations --run RUN --match RELATIVE_MATCH_DIR --out OUT
-```
-
-`archive-evaluations` проверяет архив и заменяет `evaluation/` на
-`evaluation.storage/`. `restore-evaluations` возвращает распакованные файлы для
-просмотра или resume. Формат — PPMd, словарь 256 МиБ, order 32, solid 4 ГиБ.
-С `--match` команда выгружает один каталог боя вместе с `replay.json` в `OUT`.
-Укажите путь относительно `evaluation/`. Полный архив остаётся на месте.
-Для paused запуска архивирование выполняется отдельной командой после остановки.
-
-`package` и `launch` упаковывают большие входные наборы JSON. На обеих машинах
-нужен `7zz`, `7z` или `7za`. В новых deployment после завершения прогона сервер
-выполняет аудит и собирает `evaluation.storage/`. `pull` получает готовый архив,
-чекпойнты, отчёты и телеметрию через проверяемое зеркалирование `remote-python-ssh`.
-При сбое передачи повторите `pull`, чтобы забрать тот же пакет. Подтверждение
-доставки и аудит находятся в DEPLOYMENT. Для отдельного повторного аудита
-используйте `ctl_rl.py audit`.
-
-### Жизненный цикл deployment
-
-`status` показывает состояние удалённого процесса. `pull` ждёт завершения job,
-скачивает результаты в RUN и сохраняет аудит. Для paused, прерванных и старых job
-аудит выполняется локально после выгрузки. По умолчанию инстанс сохраняется.
-`--delete-instance` удаляет его после успешной выгрузки и проверки.
+Вход — сохранённые training-истории (или завершённый сбор для
+`comparison-collection`); OUT должен быть пустым и вне RUN. Выход —
+`summary.json`, телеметрия CPU/NVML и Kineto-трассы (или `recommended-runtime.json`
+и прогноз развилок за бюджет для `comparison-collection`).
+Для замера сравнительного цикла `--cases N` ограничивает число исходных
+матчей, а `--workers W`, `--max-batch N` и `--wait-seconds S` задают runtime
+параллельных матчей и inference.
+В сводке `steady_resources` показывает загрузку в рабочем окне,
+`drain_resources` — при доигрывании хвоста, `resources` — за обе части.
+Сравнивайте cont/s с загрузкой именно рабочего окна.
+`--warmup-measured-work` выполняет полный проход измеряемых развилок вне замера,
+затем повторяет ту же работу с прогретым пулом и inference.
+Для сравнения GPU-сервисов задайте `--inference-services N`:
+`0` использует поток в основном процессе, `1` и более — отдельные процессы.
+`--worker-counts` задаёт общее число CPU-воркеров, а не число на сервис.
+Каждый сервис загружает модели; следите за суммарным расходом VRAM.
+Флаг `--prefix-states` у `comparison-collection` проверяет восстановление
+памяти ветвей без повторных запросов префикса. Сводка показывает число
+`prefix_observations_skipped` и `prefix_source_prefills`; полученный runtime
+сохраняет выбранный режим. При сборе его можно задать через runtime-файл или
+`run_comparison.py collect --prefix-states` (`--no-prefix-states` отключает).

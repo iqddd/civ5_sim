@@ -2,7 +2,7 @@
   "schema": 1,
   "spec_version": "1.4",
   "status": "implemented_pending_optimized_acceptance",
-  "spec": "../docs/rl-v1-spec.md",
+  "spec": "../docs/archive/rl-protocols/rl-v1-spec.md",
   "name": "rl01_contacts_gru",
   "seed": 17,
   "confirmation_seeds": [

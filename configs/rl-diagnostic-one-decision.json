@@ -8,7 +8,7 @@
     ],
     "D0_updates": 8,
     "D1_updates": 0,
-    "protocol": "docs/rl-d0-one-decision-protocol.md",
+    "protocol": "docs/archive/rl-protocols/rl-d0-one-decision-protocol.md",
     "mode": "D0-one-decision",
     "learner_decision_limit": 1,
     "initial_checkpoint": "artifacts/rl/diagnostic-results/seed-17/checkpoints/initial.pt",

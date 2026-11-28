@@ -282,11 +282,11 @@ def passport(config_path, suite):
     paths = sorted([*ROOT.glob("civ5sim/*.py"), *ROOT.glob("civ5map/*.py"), *ROOT.glob("native/**/*.cpp"),
                     *ROOT.glob("native/**/*.h"), ROOT / "tools/benchmark_combat_ai.py",
                     ROOT / "tools/build_combat_ai.py", ROOT / "tools/build_combat.py",
-                    ROOT / "build/combat_rules.json", ROOT / "docs/combat-ai-sources.json"])
+                    ROOT / "build/combat_rules.json", ROOT / "configs/combat-ai-sources.json"])
     sources = {p.relative_to(ROOT).as_posix(): sha256(p.read_bytes()).hexdigest() for p in paths}
     with Planner(search_config(suite)) as planner:
         version = planner.version
-    cp = json.loads((ROOT / "docs/combat-ai-sources.json").read_text(encoding="utf-8"))
+    cp = json.loads((ROOT / "configs/combat-ai-sources.json").read_text(encoding="utf-8"))
     return {"schema": 1, "kind": "civ5sim.combat_ai_passport", "port": version, "abi": 7,
             "cp": cp, "search": suite["search"], "seeds": suite["seeds"],
             "configuration_sha256": sha256(Path(config_path).read_bytes()).hexdigest(),

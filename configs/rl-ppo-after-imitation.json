@@ -253,7 +253,7 @@
     "bootstrap_seed": 20261103,
     "confirmation_layouts_per_world": 8,
     "initial_value": "zero_last_layer",
-    "protocol": "docs/rl-ppo-after-imitation.md"
+    "protocol": "docs/archive/rl-protocols/rl-ppo-after-imitation.md"
   },
   "passport_artifacts": [
     "build/combat_ai.dll",

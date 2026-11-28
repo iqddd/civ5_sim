@@ -32,14 +32,14 @@ def validate_diagnostic_config(config):
         "D0_updates": 4,
         "D1_updates": 8,
         "training_seconds": 1800,
-        "protocol": "docs/rl-diagnostic-protocol.md",
+        "protocol": "rl-diagnostic-protocol.md",
     }
     if mode == "D0-one-decision":
         expected.update(
             seeds=[17],
             D0_updates=8,
             D1_updates=0,
-            protocol="docs/rl-d0-one-decision-protocol.md",
+            protocol="rl-d0-one-decision-protocol.md",
             learner_decision_limit=1,
             initial_checkpoint="artifacts/rl/diagnostic-results/seed-17/checkpoints/initial.pt",
             source_dataset="artifacts/rl/diagnostic-results/manifests/manifest.json",
@@ -49,7 +49,7 @@ def validate_diagnostic_config(config):
             seeds=[17],
             D0_updates=0,
             D1_updates=8,
-            protocol="docs/rl-d1-transfer-protocol.md",
+            protocol="rl-d1-transfer-protocol.md",
             initial_checkpoint="artifacts/rl/diagnostic-one-decision/seed-17/checkpoints/update-000006.pt",
             random_checkpoint="artifacts/rl/diagnostic-results/seed-17/checkpoints/initial.pt",
             source_dataset="artifacts/rl/diagnostic-results/manifests/manifest.json",
@@ -60,13 +60,20 @@ def validate_diagnostic_config(config):
             seeds=[17],
             D0_updates=8,
             D1_updates=0,
-            protocol="docs/rl-multishot-protocol.md",
+            protocol="rl-multishot-protocol.md",
             initial_checkpoint="artifacts/rl/diagnostic-one-decision/seed-17/checkpoints/update-000006.pt",
             random_checkpoint="artifacts/rl/diagnostic-results/seed-17/checkpoints/initial.pt",
             source_dataset="artifacts/rl/diagnostic-results/manifests/manifest.json",
             specification="configs/rl-diagnostic-multishot.spec.json",
         )
         _validate_step_ppo(config, multishot=True)
+    filename = expected["protocol"]
+    legacy_path = f"docs/{filename}"
+    # Frozen run configs retain the exact path recorded in their passports.
+    expected["protocol"] = (
+        legacy_path if config["diagnostic"].get("protocol") == legacy_path
+        else f"docs/archive/rl-protocols/{filename}"
+    )
     require_config(
         config["diagnostic"], expected, prefix="Unsupported configuration: diagnostic."
     )

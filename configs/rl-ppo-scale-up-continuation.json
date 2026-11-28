@@ -18,6 +18,6 @@
     "training_namespace": "ppo_scale_up_continuation_train_v1",
     "shuffle_namespace": "ppo_scale_up_continuation_shuffle_v1",
     "initial_value": "preserve_parent",
-    "protocol": "docs/rl-ppo-scale-up-continuation.md"
+    "protocol": "docs/archive/rl-protocols/rl-ppo-scale-up-continuation.md"
   }
 }

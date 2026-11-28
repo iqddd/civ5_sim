@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def verify(cp: Path):
     manifest = json.loads(
-        (ROOT / "docs/combat-ai-sources.json").read_text(encoding="utf-8")
+        (ROOT / "configs/combat-ai-sources.json").read_text(encoding="utf-8")
     )
     commit = subprocess.check_output(
         ["git", "-C", str(cp), "rev-parse", "HEAD"], text=True

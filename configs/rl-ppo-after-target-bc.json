@@ -19,7 +19,7 @@
     "initial_value": "fit_first_rollout",
     "max_winless_rollouts": 5,
     "early_gain_decisions": 524288,
-    "protocol": "docs/rl-ppo-after-target-bc-direction.md"
+    "protocol": "docs/archive/rl-protocols/rl-ppo-after-target-bc-direction.md"
   },
   "critic": {
     "epochs": 2,

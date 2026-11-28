@@ -13,7 +13,7 @@
     ],
     "D0_updates": 8,
     "D1_updates": 0,
-    "protocol": "docs/rl-multishot-protocol.md",
+    "protocol": "docs/archive/rl-protocols/rl-multishot-protocol.md",
     "mode": "D0-multishot",
     "initial_checkpoint": "artifacts/rl/diagnostic-one-decision/seed-17/checkpoints/update-000006.pt",
     "source_dataset": "artifacts/rl/diagnostic-results/manifests/manifest.json",

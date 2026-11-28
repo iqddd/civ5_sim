@@ -12,7 +12,7 @@
     "parent": "artifacts/rl/ppo-after-imitation/checkpoints/initial.pt",
     "parent_sha256": "ad1ec38bd730822c5a1328fddb8437cce641141251340ce45c8b64686bf4413e",
     "parent_run": "artifacts/rl/ppo-after-imitation",
-    "protocol": "docs/rl-ppo-controlled-updates.md",
+    "protocol": "docs/archive/rl-protocols/rl-ppo-controlled-updates.md",
     "max_zero_accepted_rollouts": 3
   },
   "passport_artifacts": [

@@ -24,6 +24,6 @@
     "D0_updates": 4,
     "D1_updates": 8,
     "training_seconds": 1800,
-    "protocol": "docs/rl-diagnostic-protocol.md"
+    "protocol": "docs/archive/rl-protocols/rl-diagnostic-protocol.md"
   }
 }

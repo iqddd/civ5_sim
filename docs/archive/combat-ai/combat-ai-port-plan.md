@@ -58,7 +58,7 @@ Offense можно добавить как готовое значение 0…1
 ## CP-01. Зафиксировать состав порта и интерфейсы
 
 **Статус: выполнено.** [Контракт и карта переноса](../../combat-ai/combat-ai-contract.md),
-[commit и SHA-256 источников](../../combat-ai-sources.json). Собираемый модуль:
+[commit и SHA-256 источников](../../../configs/combat-ai-sources.json). Собираемый модуль:
 `native/combat_ai`, Python API: `civ5sim.combat_ai`, сборка:
 `python tools/build_combat_ai.py`. В каркасе нет играющего AI: корректный
 непустой запрос возвращает `not_implemented`. Проверены отдельная сборка

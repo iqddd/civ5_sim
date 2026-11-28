@@ -12,7 +12,7 @@ replay/result и число кадров, без повторного испол
 Из корня проекта:
 
 ```powershell
-.venv\Scripts\python.exe tools\view_combat.py build\combat-ai-v1-final --port 8766
+.venv\Scripts\python.exe tools\view_combat.py build\match-example --port 8766
 ```
 
 Открыть [просмотрщик](http://127.0.0.1:8766). Аргументом может быть каталог

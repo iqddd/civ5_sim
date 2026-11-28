@@ -572,7 +572,7 @@ def report(directory):
         "",
         "Только терминальная награда; новая модель C на каждом seed. Закрытые test-наборы не оценивались.",
         "",
-        "Критерии — `docs/rl-diagnostic-protocol.md`. Преимущество памяти, разведки и над greedy этим опытом не проверяется.",
+        "Критерии — `docs/archive/rl-protocols/rl-diagnostic-protocol.md`. Преимущество памяти, разведки и над greedy этим опытом не проверяется.",
         "",
     ]
     control_dir = directory / "previous-model-control"

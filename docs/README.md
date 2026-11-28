@@ -1,41 +1,27 @@
-# Documentation
+# Карта документации
 
-Read this index before starting work, then consult the relevant references.
-Command paths are relative to the repository root. The main references were
-checked against the code on November 11, 2026; consult the ledger for individual
-experiment conditions and results. Historical documents do not authorize new runs.
+Выберите строку по задаче. Перед любыми операциями с RL-запуском откройте *Работу с RL-запусками*. Детальные контракты нужны при изменении соответствующей механики или расследовании расхождения.
 
-## Main references
+| Подсистема или задача | Канонический документ | Код и CLI | Что внутри |
+|---|---|---|---|
+| Карты, сборка и первый запуск | [README](../README.md) | `civ5map`, `tools/build_native.py` | Генерация, формат и вырезка карт, сборка библиотек и команды базовых проверок |
+| Физика боя, сценарии и API | [Боевое ядро](combat-engine.md), [детальный контракт](combat/combat.md) | `native/combat.h`, `civ5sim`, `python -m civ5sim` | ABI и схемы, легальность команд, видимость, RNG, организация матчей и реплеи |
+| Тактические агенты CP и CPv2 | [Combat AI](combat-ai.md), [контракт поиска](combat-ai/combat-ai-contract.md) | `native/combat_ai/`, `civ5sim/cp_agent.py`, `civ5sim/cpv2_agent.py` | Граница доступа, поиск, задачи координатора, ABI и проверка планов на сценариях |
+| Разбор решений CP | [Диагностика](combat-ai/combat-ai-diagnostics.md) | `tools/diagnose_combat.py`, `tools/resume_combat_replay.py` | Запись запросов, повтор расчёта, проверка публично легальных альтернатив и замер затрат трассировки |
+| Происхождение порта CP | [Карта переноса](combat-ai/combat-ai-cp-transfer.md), [реестр исходников](../configs/combat-ai-sources.json) | `tools/check_combat_ai_sources.py` | Соответствие исходному Community Patch, контрольные SHA-256 и исторические проверки отдельных механизмов |
+| Просмотр боёв и вероятностей | [Combat Viewer](combat/combat-viewer.md) | `tools/view_combat.py`, `civ5rl/viewer/` | Навигация, туман войны, идентичность реплея, вероятности политик и ручные вариации |
+| Изменение модели, сбора или PPO | [Архитектура RL](rl-architecture.md) | `civ5rl/core/`, `civ5rl/engine/`, `civ5rl/protocols/` | Входы, память, варианты сети, правила импорта, behavior replay, оценки и возобновление |
+| Запуск, оценка, мониторинг и доставка | [Работа с RL-запусками](rl-operations.md), [индекс CLI](../tools/README.md) | `tools/run_*.py`, `tools/ctl_rl.py`, `tools/remote_rl.py` | Локальный и удалённый цикл, пилоты, восстановление, прогресс, аудит и архивация результатов |
+| Подбор машины и измерение скорости | [Работа с RL-запусками](rl-operations.md), [рейтинг CPU](../configs/vast-cpu-ratings.json) | `tools/bench_rl.py`, `tools/profile_rl_runtime.py`, `tools/tune_rl_collection.py` | Критерии аренды, проверка процессоров, фиксированные нагрузки и выбор расписания сбора |
+| Выбор входного чекпойнта и история моделей | [Журнал экспериментов](experiment-ledger.md), [реестр моделей](../configs/model-registry.json) | `configs/`, `artifacts/` | Родители, канонические имена, оценки, условия запусков и ссылки на подтверждающие результаты |
+| История производительности | [Журнал оптимизаций](optimization-changelog.md) | `artifacts/` | Сравнимые замеры, условия измерений, принятые и отклонённые варианты оптимизаций |
 
-- [combat-engine.md](combat-engine.md) — Combat engine, Battle interface, save formats, visibility rules, match execution, and replay verification.
-- [combat-ai.md](combat-ai.md) — Current Combat AI interfaces, coordinator rules, group recovery, porting limitations, and diagnostic tools.
-- [rl-architecture.md](rl-architecture.md) — RL modules, information boundaries, observation tensors, network architecture, training, checkpoint compatibility, and run resumption requirements.
-- [rl-operations.md](rl-operations.md) — Run control, result auditing, reporting, performance measurement, collection tuning, and remote experiment packaging.
-- [vast-cpu-ratings.json](../configs/vast-cpu-ratings.json) — Machine-readable CPU Single Thread ratings and sources used for Vast.ai admission filtering.
-- [experiment-ledger.md](experiment-ledger.md) — Experiment lineage, configurations, parent models, verified results, conflicting evidence, and links to saved reports.
-- [model-registry.json](../configs/model-registry.json) — Canonical champion and milestone candidate names, checkpoint identities, lineage, and evaluation outcomes.
+## Исторические материалы
 
-## Detailed contracts and provenance
+[Индекс архива](archive/README.md) ведёт к старым протоколам, аудитам и расследованиям. Открывайте их для воспроизведения конкретного опыта. Путь документа в замороженном паспорте относится к зафиксированной ревизии Git. Текущие команды берите из операционного справочника.
 
-- [combat/combat.md](combat/combat.md) — Detailed combat rules, scenarios, commands, Python API, match orchestration, and supported profile limitations.
-- [combat/combat-viewer.md](combat/combat-viewer.md) — Launching the local viewer, navigating commands, selecting visibility modes, and verifying saved frame compatibility.
-- [combat-ai/combat-ai-contract.md](combat-ai/combat-ai-contract.md) — Complete current contract for search, memory, coordination, support, and errors; stable anchors serve code and tests.
-- [combat-ai/combat-ai-cp-transfer.md](combat-ai/combat-ai-cp-transfer.md) — Mapping mechanisms to Community Patch, pinned sources, adaptation limitations, and historical verification evidence.
-- [combat-ai/combat-ai-diagnostics.md](combat-ai/combat-ai-diagnostics.md) — Recording planner requests, interpreting traces, repeating computations, checking alternatives, and measuring diagnostic overhead.
-- [combat-ai-sources.json](combat-ai-sources.json) — Machine-readable Community Patch source inventory with a pinned commit and checksums for provenance verification.
+## Куда писать изменения
 
-## History
-
-- [optimization-changelog.md](optimization-changelog.md) — Performance measurements, implementation optimizations, rejected variants, hardware context, and links to supporting benchmark evidence.
-- [archive/README.md](archive/README.md) — Index of archived investigations, former references, and historical protocols retained at paths required by configurations.
-
-Update general rules in the existing reference rather than appending conflicting
-historical updates. Keep scientific results in the experiment ledger and execution
-measurements in the optimization changelog; detailed reports belong in `artifacts/`.
-Retain archival protocols only when needed for reproducibility or
-provenance; disposable experiment scripts belong in `.tmp/`, never `artifacts/`.
-
-Before moving documents, check configuration, code, test, and Markdown references.
-Some historical documents remain in the root of `docs/` because they are file
-inputs. Detailed Combat contracts retain paths and anchors used by code; their
-contents do not replace the experiment status recorded in the ledger.
+- Действующие правила обновляйте в их профильном справочнике. Научные условия и результаты записывайте в журнал экспериментов, замеры и оптимизации — в журнал оптимизаций.
+- Отчёты, данные, логи, чекпойнты и графики храните в `artifacts/`. Одноразовые скрипты размещайте в `.tmp/`. Исполняемые файлы в `artifacts/` запрещены.
+- Перед перемещением Markdown проверьте ссылки и якоря в конфигурациях, коде, тестах и документации. Сохраняйте пути входов, закреплённых паспортами.

@@ -6,10 +6,10 @@
 документе: статус сверяется по [журналу](../experiment-ledger.md) и артефактам,
 а не определяется первой фразой протокола.
 
-Основные руководства: [RL](../rl-architecture.md),
-[операции](../rl-operations.md), [Combat AI](../combat-ai.md),
-[ядро](../combat-engine.md). Замороженные паспорта и sources.zip при ревизии
-не менялись. Относительные Markdown-ссылки перенесённых документов пересчитаны.
+Актуальные справочники перечислены в [карте документации](../README.md).
+Пути и SHA-256 в замороженных паспортах относятся к записанной ревизии Git.
+Спецификация D0-M фиксирует хеши JSON-входов. В этих JSON сохранены исходные
+поля `protocol`. Соответствующие Markdown-протоколы доступны ниже.
 
 ## Combat AI: перенос и аудиты
 
@@ -21,9 +21,21 @@
 - [combat-ai-risk-audit.md](combat-ai/combat-ai-risk-audit.md) — Audit of end-of-action risk, hopeless positions, and alignment with the original Community Patch.
 - [combat-ai-search-audit.md](combat-ai/combat-ai-search-audit.md) — Investigation of CP search cost, optimization hypotheses, and links to supporting measurements.
 - [combat-ai-striking-distance-audit.md](combat-ai/combat-ai-striking-distance-audit.md) — Analysis of attacking groups and ranged units, the integration defect, and its correction.
+- [cp-reset-study.md](combat-ai/cp-reset-study.md) — Сравнение обычного CP со сбросом плана на фиксированных случаях.
 
 ## RL: протоколы и направления
 
+- [rl-v1-spec.md](rl-protocols/rl-v1-spec.md) — Исходная спецификация признаков, архитектуры, обучения и оценки RL-01.
+- [rl-diagnostic-protocol.md](rl-protocols/rl-diagnostic-protocol.md) — Диагностика D0 и D1, бюджеты и критерии прохождения.
+- [rl-d0-one-decision-protocol.md](rl-protocols/rl-d0-one-decision-protocol.md) — Диагностика D0 при одном решении learner.
+- [rl-d1-transfer-protocol.md](rl-protocols/rl-d1-transfer-protocol.md) — Перенос D1, исходные веса, оптимизатор и фиксированные случаи.
+- [rl-multishot-protocol.md](rl-protocols/rl-multishot-protocol.md) — Диагностика D0-M с несколькими решениями на бой.
+- [rl-ppo-after-imitation.md](rl-protocols/rl-ppo-after-imitation.md) — PPO после имитации CP, награды, бюджеты и оценка.
+- [rl-ppo-controlled-updates.md](rl-protocols/rl-ppo-controlled-updates.md) — Контролируемые обновления PPO и критерии остановки.
+- [rl-ppo-scale-up.md](rl-protocols/rl-ppo-scale-up.md) — Увеличение бюджета PPO на фиксированном наборе данных.
+- [rl-ppo-scale-up-continuation.md](rl-protocols/rl-ppo-scale-up-continuation.md) — Продолжение масштабированного PPO от сохранённого чекпойнта.
+- [rl-ppo-after-target-bc-direction.md](rl-protocols/rl-ppo-after-target-bc-direction.md) — PPO после target BC, подготовка критика и ранняя остановка.
+- [rl-ppo-target-bc-t05-direction.md](rl-protocols/rl-ppo-target-bc-t05-direction.md) — PPO после target BC с температурой 0,5.
 - [rl-cp-imitation-continuation.md](rl-protocols/rl-cp-imitation-continuation.md) — Proposal to continue BC and subsequently recorded training and evaluation results.
 - [rl-cp-imitation-more-data.md](rl-protocols/rl-cp-imitation-more-data.md) — Proposal to expand CP imitation data and subsequently recorded experiment results.
 - [rl-cp-imitation-next-step.md](rl-protocols/rl-cp-imitation-next-step.md) — Historical proposal to finish the first CP imitation experiment and evaluate battles.
@@ -49,24 +61,3 @@
 ## Архитектура: прежнее описание
 
 - [rl-module-architecture.md](architecture/rl-module-architecture.md) — RL module architecture, dependency directions, and an older description of experiment passports.
-
-## История, сохранённая по прежним путям
-
-Эти документы читаются конфигурациями, валидаторами или исследовательским
-кодом. Они оставлены целиком; перенос потребовал бы правок вне docs.
-Для rl-v1 путь учитывают также именованные migration policies.
-Редактирование Markdown не блокирует обычную execution identity, но
-миграционная проверка имеет отдельные правила. Нельзя обобщать одно на другое.
-
-- [rl-v1-spec.md](../rl-v1-spec.md) — RL agent specification covering observations, memory, architecture, training, evaluation, and constraints.
-- [rl-diagnostic-protocol.md](../rl-diagnostic-protocol.md) — Original D0 and D1 diagnostic criteria, budgets, evaluation, and limits on conclusions.
-- [rl-d0-one-decision-protocol.md](../rl-d0-one-decision-protocol.md) — Frozen one-decision D0 diagnostic protocol covering rewards, training, and evaluation constraints.
-- [rl-d1-transfer-protocol.md](../rl-d1-transfer-protocol.md) — D1 transfer protocol covering initialization, optimizer, fixed cases, limits, and acceptance criteria.
-- [rl-multishot-protocol.md](../rl-multishot-protocol.md) — Frozen D0-M multistep diagnostic specification covering data, PPO, evaluation, and constraints.
-- [rl-ppo-after-imitation.md](../rl-ppo-after-imitation.md) — PPO protocol after CP imitation, including parent, rewards, budgets, evaluation, and constraints.
-- [rl-ppo-controlled-updates.md](../rl-ppo-controlled-updates.md) — PPO protocol with controlled policy updates, optimization conditions, evaluation, and stopping criteria.
-- [rl-ppo-scale-up.md](../rl-ppo-scale-up.md) — Historical proposal to increase the PPO budget, with fixed data and evaluation criteria.
-- [rl-ppo-scale-up-continuation.md](../rl-ppo-scale-up-continuation.md) — Conditions for continuing PPO from a saved checkpoint, with budgets and evaluation.
-- [rl-ppo-after-target-bc-direction.md](../rl-ppo-after-target-bc-direction.md) — PPO direction from target BC, critic preparation, budget, and early stopping criteria.
-- [rl-ppo-target-bc-t05-direction.md](../rl-ppo-target-bc-t05-direction.md) — PPO protocol from original BC at temperature 0.5 with consistent policy probabilities.
-- [cp-reset-study.md](../cp-reset-study.md) — Protocol comparing standard CP against plan-reset behavior on a fixed set of cases.

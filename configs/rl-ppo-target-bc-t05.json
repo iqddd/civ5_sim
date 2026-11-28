@@ -7,6 +7,6 @@
     "training_namespace": "ppo_target_bc_t05_train_v1",
     "shuffle_namespace": "ppo_target_bc_t05_shuffle_v1",
     "critic_namespace": "ppo_target_bc_t05_critic_v1",
-    "protocol": "docs/rl-ppo-target-bc-t05-direction.md"
+    "protocol": "docs/archive/rl-protocols/rl-ppo-target-bc-t05-direction.md"
   }
 }

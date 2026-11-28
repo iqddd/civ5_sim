@@ -44,7 +44,12 @@ def _validate_migration(
     check_collection=False,
 ):
     config_changes = differences(old_config, new_config)
-    if any(path not in allowed_config for path in config_changes):
+    # The archived specification is the same input under a different path.
+    spec_move = (old_config.get("spec"), new_config.get("spec")) == (
+        "../docs/rl-v1-spec.md", "../docs/archive/rl-protocols/rl-v1-spec.md",
+    )
+    if any(path not in allowed_config and not (spec_move and path == ("spec",))
+           for path in config_changes):
         raise ValueError(f"{config_error}: {config_changes}")
     if check_collection:
         collection = new_config["collection"]

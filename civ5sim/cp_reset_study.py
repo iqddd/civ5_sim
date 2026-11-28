@@ -270,7 +270,7 @@ def prepare(config, output):
     import platform
     manifest = {"schema":1,"config":config,"cases":cases,"worlds":worlds,"files":files,
                 "environment":{"python":platform.python_version(),"platform":platform.platform()},
-                "protocol_sha256":file_hash(ROOT/"docs/cp-reset-study.md")}
+                "protocol_sha256":file_hash(ROOT/"docs/archive/combat-ai/cp-reset-study.md")}
     manifest["hash"] = digest(manifest)
     write_json(output/"manifest.json",manifest)
     write_json(output/"status.json",{"status":"prepared","cases":len(cases),"matches":len(cases)*2})
