@@ -234,8 +234,11 @@ def _part_free_count(cache: ReplayCache, spans):
 
 def replay_group_specs(cache: ReplayCache, sequences_per_batch):
     lengths = np.diff(cache.offsets)
+    order = list(range(len(cache.episodes)))
+    if getattr(cache, "sort_replay_sequences", False):
+        order.sort(key=lengths.__getitem__, reverse=True)
     for first in range(0, len(cache.episodes), sequences_per_batch):
-        episodes = list(range(first, min(first + sequences_per_batch, len(cache.episodes))))
+        episodes = order[first : first + sequences_per_batch]
         group_size = len(episodes)
         max_length = max(lengths[episode] for episode in episodes)
         specs = []

@@ -439,7 +439,7 @@ python tools/diagnose_cp_replay.py --rollout ROLLOUT --episode EPISODE --trace-f
 | Режим | Что измеряет |
 |---|---|
 | `replay` | Время повторного прогона сохранённого rollout с фиксированными весами и сверкой метрик между повторами |
-| `ppo-update` | Одна отбрасываемая эпоха PPO на сохранённом rollout с переиспользуемым эталоном паритета и времени |
+| `ppo-update` | Отбрасываемая эпоха PPO или все эпохи из CONFIG на сохранённом rollout с проверкой паритета и замером времени |
 | `selfplay-profile` | Смешанный сбор фиксированных боёв и отбрасываемый PPO с двумя частотами полного KL, NVML и три короткие трассы Kineto |
 | `full-cycle` | Сбор и отбрасываемый PPO update; нужен PPO checkpoint с Adam |
 | `bc` | Прогретые учебные шаги; `--verify-parity` добавляет сверку с baseline |
@@ -456,6 +456,14 @@ python tools/diagnose_cp_replay.py --rollout ROLLOUT --episode EPISODE --trace-f
 эталона используйте небольшой сохранённый rollout или `--episode-limit N`.
 Удерживайте одинаковыми входы, настройки батча и seed. Пример выше
 воспроизводит размер minibatch короткого аудита на 1 107 решениях.
+
+Для сравнения режимов контроля KL на полном PPO используйте `--configured-epochs`
+и отдельные CONFIG. `--audit-kl-prefixes` после замеров выполняет диагностический
+проход с точной проверкой каждого спекулятивного минибатча и сверкой итоговых
+весов, Adam, RNG и приёмки. Для сравнения размеров групп используйте один
+режим KL и настройте `performance.kl_sequences_per_batch` и
+`performance.kl_sort_sequences_by_length` в CONFIG. Для отчётов о скорости
+записывайте только прогретые повторы на одной машине.
 
 `benchmark.json` хранит по шагам отпечатки logits, градиентов до clipping
 и Adam, численные метрики loss и KL, включая `k3` в режиме epoch-or-spike,

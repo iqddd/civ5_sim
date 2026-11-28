@@ -8,6 +8,7 @@ import pickle
 import random
 import statistics
 import subprocess
+from functools import partial
 from time import perf_counter
 
 import numpy as np
@@ -16,6 +17,7 @@ import torch
 from civ5rl.engine.ppo.adam import grouped_optimizer, optimizer_for, uses_grouped_adam
 from civ5rl.engine.ppo.backend import BatchedBackend
 from civ5rl.engine.ppo.core import encode_episode, update
+from civ5rl.engine.ppo.metrics import ADAPTIVE_KL, StepReplay
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.engine.runtime.telemetry import CompilationClock
 from civ5rl.experiments.imitation.helpers import load_policy
@@ -122,6 +124,8 @@ def _preflight(args, parser, config, inputs):
         "episode_limit": args.episode_limit,
         "minibatch_tokens": args.minibatch_tokens,
     }
+    if args.configured_epochs:
+        conditions["epochs"] = config["ppo"]["epochs"]
     baseline = read_json(args.baseline_result) if args.baseline_result else None
     if baseline is not None:
         if baseline.get("schema") != 1 or baseline.get("conditions") != conditions:
@@ -138,10 +142,17 @@ class _Trial:
     def __init__(self, args, parser, config, inputs):
         self.device = args.device
         self.on_cuda = torch.device(self.device).type == "cuda"
+        self.pinned_replay = args.configured_epochs and config.get("kind") == "rl01.ppo_after_target_bc"
         self.saved = torch.load(inputs[1], map_location="cpu", weights_only=False)
         if "optimizer" not in self.saved:
             parser.error("ppo-update needs a PPO boundary checkpoint containing Adam")
-        self.decisions = self.saved.get("state", {}).get("decisions", 0)
+        state = self.saved.get("state", {})
+        self.decisions = state.get("decisions", 0)
+        receipt = inputs[2].with_suffix(".json")
+        if args.configured_epochs and state.get("phase") == "collect" and receipt.is_file():
+            rollout = read_json(receipt)
+            if rollout.get("update") == state["rollouts"] + 1:
+                self.decisions += rollout["decisions"]
         self.episodes = load_rollout(inputs[2])[: args.episode_limit]
         if not self.episodes:
             parser.error("ppo-update needs a nonempty rollout")
@@ -151,6 +162,11 @@ class _Trial:
         self.optimizer = make_optimizer(self.policy, config, args.device)
         self.shuffle = random.Random(args.seed)
         self.rng = capture_rng(self.shuffle)
+        if args.configured_epochs and self.rng.keys() <= self.saved.keys():
+            self.rng = {key: self.saved[key] for key in self.rng}
+            self.rng_source = "checkpoint"
+        else:
+            self.rng_source = "benchmark_seed"
         # Match the live collector's encoded histories and reuse them between trials.
         for episode in self.episodes:
             episode["encoded"] = encode_episode(episode, self.policy.variant)
@@ -168,6 +184,7 @@ class _Trial:
         self.sync()
 
     def run(self, config, **kwargs):
+        kwargs.setdefault("_backend", partial(BatchedBackend, pinned_replay=self.pinned_replay))
         return update(
             self.policy,
             self.optimizer,
@@ -190,7 +207,9 @@ def _parity(trial, config, *, rollback=False):
 
     class TracedBackend(BatchedBackend):
         def __init__(self, *args, **kwargs):
-            super().__init__(*args, sequence_observer=record_logits, **kwargs)
+            super().__init__(
+                *args, sequence_observer=record_logits, pinned_replay=trial.pinned_replay, **kwargs,
+            )
 
         def backward_minibatch(self, *args, **kwargs):
             result = super().backward_minibatch(*args, **kwargs)
@@ -198,6 +217,13 @@ def _parity(trial, config, *, rollback=False):
                 _fingerprint([parameter.grad for parameter in trial.policy.parameters()])
             )
             return result
+
+        def measure_step_replay(self):
+            measured = super().measure_step_replay()
+            if rollback and config["ppo"].get("kl_measurement") == ADAPTIVE_KL and not getattr(self, "forced", False):
+                self.forced = True
+                return StepReplay(config["ppo"]["stop_kl"] + 1, measured.diagnostics)
+            return measured
 
     def record_adam(optimizer, *_):
         values["adam_after_step"].append(_fingerprint(optimizer.state_dict()))
@@ -242,6 +268,9 @@ def _verify_trials(trial, config, args, baseline):
     if args.check_rollback:
         rollback_config = copy.deepcopy(config)
         rollback_config["ppo"].update({"stop_kl": 0.0, "minibatch_kl_spike_threshold": -1.0})
+        if config["ppo"].get("kl_measurement") == ADAPTIVE_KL:
+            # An initial state near zero is already in the single-step zone at this limit.
+            rollback_config["ppo"]["stop_kl"] = 0.0005
         checks["rollback"] = _parity(trial, rollback_config, rollback=True)
         if not checks["rollback"]["restored"]:
             problems.append("rollback.restore")
@@ -249,6 +278,29 @@ def _verify_trials(trial, config, args, baseline):
         expected = {name: baseline["checks"][name] for name in checks}
         problems.extend(_differences(expected, checks))
     return checks, problems
+
+
+def _audit_prefixes(trial, config, expected):
+    trial.reset()
+    exact = []
+
+    def observe(backend, step):
+        exact.append({"step": step, "kl": backend.measure_step_replay().acceptance_kl})
+
+    result = trial.run(config, _observe_attempt=observe)
+    unchanged = (
+        _metrics(result) == expected["metrics"]
+        and _fingerprint(trial.policy.state_dict()) == expected["model"]
+        and _fingerprint(trial.optimizer.state_dict()) == expected["adam"]
+        and _fingerprint(capture_rng(trial.shuffle)) == expected["rng"]
+    )
+    limit = config["ppo"]["stop_kl"]
+    accepted = {row["step"] for row in result["optimizer_step_records"] if row["accepted"]}
+    return {
+        "trajectory_unchanged": unchanged,
+        "speculative_step_kl": exact,
+        "accepted_interior_spikes": [row for row in exact if row["step"] in accepted and row["kl"] is not None and row["kl"] > limit],
+    }
 
 
 def _measure_trials(trial, config, args, baseline, expected, problems):
@@ -269,6 +321,10 @@ def _measure_trials(trial, config, args, baseline, expected, problems):
             {
                 "seconds": seconds,
                 "compilations": len(compilation.intervals),
+                "full_kl_checks": result.get("full_kl_checks"),
+                "replayed_optimizer_steps": result.get("replayed_optimizer_steps", 0),
+                "replay_optimizer_seconds": result.get("replay_optimizer_seconds", 0.0),
+                "kl_seconds": result["kl_seconds"],
                 "peak_allocated_bytes": torch.cuda.max_memory_allocated(trial.device)
                 if trial.on_cuda
                 else None,
@@ -291,7 +347,8 @@ def _measure_trials(trial, config, args, baseline, expected, problems):
 def run_benchmark(args, parser, config, inputs):
     out, protected, conditions, baseline = _preflight(args, parser, config, inputs)
     config = copy.deepcopy(config)
-    config["ppo"]["epochs"] = 1
+    if not args.configured_epochs:
+        config["ppo"]["epochs"] = 1
     if args.minibatch_tokens is not None:
         config["ppo"]["valid_tokens_per_minibatch"] = args.minibatch_tokens
     trial = _Trial(args, parser, config, inputs)
@@ -299,6 +356,11 @@ def run_benchmark(args, parser, config, inputs):
     timing = (
         _measure_trials(trial, config, args, baseline, checks["update"], problems) if not problems else None
     )
+    prefix_audit = None
+    if args.audit_kl_prefixes and not problems:
+        prefix_audit = _audit_prefixes(trial, config, checks["update"])
+        if not prefix_audit["trajectory_unchanged"]:
+            problems.append("prefix_audit.changed_trajectory")
 
     if list(protected.values()) != list(map(file_sha256, inputs)):
         raise RuntimeError("PPO benchmark input changed")
@@ -315,9 +377,15 @@ def run_benchmark(args, parser, config, inputs):
             "working_diff_sha256": hashlib.sha256(execution_diff).hexdigest(),
             "baseline": str(args.baseline_result.resolve()) if baseline else None,
             "resident_replay_indices": config["performance"].get("ppo_resident_replay_indices", False),
+            "rng_source": trial.rng_source,
+            "schedule_decisions": trial.decisions,
+            "kl_measurement": config["ppo"].get("kl_measurement"),
+            "kl_sequences_per_batch": config["performance"].get("kl_sequences_per_batch", 8),
+            "kl_sort_sequences_by_length": config["performance"].get("kl_sort_sequences_by_length", False),
             "checks": checks,
             "differences": problems,
             "timing": timing,
+            "prefix_audit": prefix_audit,
         },
     )
     print({"differences": problems, "timing": timing, "result": str(out / "benchmark.json")})

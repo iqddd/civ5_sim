@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+ADAPTIVE_KL = "whole_rollout_adaptive_kl_rollback"
+
 REPLAY_DIAGNOSTIC_KEYS = (
     "sampled_kl",
     "sampled_kl_free",

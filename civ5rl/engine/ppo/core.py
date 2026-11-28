@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field
+from decimal import Decimal
 from functools import partial
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, Protocol
@@ -14,6 +16,7 @@ import torch
 from civ5rl.core.model import batch_inputs
 from civ5rl.engine.ppo.backend import BatchedBackend
 from civ5rl.engine.ppo.metrics import (
+    ADAPTIVE_KL,
     KL_DIAGNOSTIC_KEYS,
     STEP_REPLAY_DIAGNOSTIC_KEYS,
     StepReplay,
@@ -92,6 +95,9 @@ class _UpdateMetrics:
     transaction_seconds: float = 0.0
     kl_seconds: float = 0.0
     optimizer_seconds: float = 0.0
+    full_kl_checks: int = 0
+    replayed_steps: int = 0
+    replay_optimizer_seconds: float = 0.0
     kl: float | None = None
     pre_kl: float | None = None
     pre_error: float = 0.0
@@ -140,6 +146,7 @@ class _KLGate:
         return snapshot
 
     def measure(self):
+        self.metrics.full_kl_checks += 1
         replay = self.backend.measure_step_replay()
         kl = replay.acceptance_kl
         if kl is not None and not np.isfinite(kl):
@@ -158,6 +165,7 @@ class _KLGate:
         tick = perf_counter()
         snapshot.restore()
         self.metrics.transaction_seconds += perf_counter() - tick
+        self.metrics.full_kl_checks += 1
         restored_kl = self.backend.measure_step_replay().acceptance_kl
         accepted_kl = self.metrics.kl
         if accepted_kl is None:
@@ -166,6 +174,7 @@ class _KLGate:
         elif restored_kl is None or not np.isclose(restored_kl, accepted_kl, rtol=1e-5, atol=1e-7):
             raise RuntimeError(f"Rollback replay mismatch: {restored_kl} != {accepted_kl}")
         self.optimizer.zero_grad(set_to_none=True)
+        return restored_kl
 
     def publish(self, pending, replay, accepted, *, final_kl):
         attempted_kl = replay.acceptance_kl
@@ -198,16 +207,16 @@ class _KLGate:
     def before_step(self):
         pass
 
-    def finish_epoch(self, stop_reason):
+    def finish_epoch(self, stop_reason, deadline=None):
         return stop_reason
 
 
 class _EpochEndKLGate(_KLGate):
-    def after_step(self, step, last, deadline):
+    def after_step(self, step, minibatch, remaining, deadline):
         self.metrics.steps += 1
         return None, False
 
-    def finish_epoch(self, stop_reason):
+    def finish_epoch(self, stop_reason, deadline=None):
         tick = perf_counter()
         self.metrics.kl = self.backend.measure_step_replay().acceptance_kl
         self.metrics.kl_seconds += perf_counter() - tick
@@ -226,7 +235,8 @@ class _PerStepKLGate(_KLGate):
         if self.transactional:
             self.pre_step = self.snapshot()
 
-    def after_step(self, step, last, deadline):
+    def after_step(self, step, minibatch, remaining, deadline):
+        last = remaining == 0
         tick = perf_counter()
         replay = self.measure()
         kl = replay.acceptance_kl
@@ -280,7 +290,8 @@ class _SpikeOrEpochKLGate(_KLGate):
         self.metrics.kl_seconds += perf_counter() - tick
         return accepted
 
-    def after_step(self, step, last, deadline):
+    def after_step(self, step, minibatch, remaining, deadline):
+        last = remaining == 0
         record = step.record(self.metrics.attempts)
         approximate_kl = float(getattr(self.backend, "last_minibatch_approx_kl", 0.0))
         record["minibatch_approx_kl"] = approximate_kl
@@ -295,15 +306,125 @@ class _SpikeOrEpochKLGate(_KLGate):
                 return "active_time_limit", last
         return None, False
 
-    def finish_epoch(self, stop_reason):
+    def finish_epoch(self, stop_reason, deadline=None):
         if self.pending and not self.verify():
             return "rejected_full_kl"
+        return stop_reason
+
+
+class _AdaptiveKLGate(_KLGate):
+    transactional = True
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.limit = self.options["stop_kl"]
+        limit = Decimal(str(self.limit))
+        self.boundaries = tuple(float(limit - Decimal(margin)) for margin in (
+            "0.0030", "0.0024", "0.0016", "0.0008",
+        ))
+        if self.metrics.kl is not None and self.metrics.kl > self.limit:
+            raise ValueError("Initial full KL exceeds the adaptive gate limit")
+        self.verified = self.snapshot()
+        self.pending = []
+        self.stride = 0
+
+    def _next_stride(self, steps_left):
+        kl = self.metrics.kl
+        green, four, three, two = self.boundaries
+        if kl is None or kl <= green:
+            return steps_left
+        if kl < four:
+            return min(4, steps_left)
+        if kl < three:
+            return min(3, steps_left)
+        if kl < two:
+            return min(2, steps_left)
+        return 1
+
+    def _accepts(self, replay):
+        return replay.acceptance_kl is None or replay.acceptance_kl <= self.limit
+
+    def _commit(self, records, replay):
+        self.verified = self.snapshot()
+        self.metrics.kl = replay.acceptance_kl
+        self.publish(records, replay, True, final_kl=self.metrics.kl)
+
+    def _timed_measure(self):
+        tick = perf_counter()
+        try:
+            return self.measure()
+        finally:
+            self.metrics.kl_seconds += perf_counter() - tick
+
+    def _restore(self):
+        tick = perf_counter()
+        restored_kl = self.rollback(self.verified)
+        self.metrics.kl_seconds += perf_counter() - tick
+        if restored_kl is not None and restored_kl > self.limit:
+            raise RuntimeError("Restored full KL exceeds the adaptive gate limit")
+
+    def _verify(self, deadline):
+        pending, self.pending = self.pending, []
+        boundary = self._timed_measure()
+        if self._accepts(boundary):
+            self._commit([record for _, record in pending], boundary)
+            return "active_time_limit" if deadline_reached(deadline) else None
+
+        self._restore()
+        reason = "rejected_full_kl"
+        if len(pending) > 1:
+            statistics = getattr(self.backend, "replaying_minibatches", nullcontext)
+            with statistics():
+                for index, (minibatch, record) in enumerate(pending):
+                    if deadline_reached(deadline):
+                        reason = "active_time_limit"
+                        pending = pending[index:]
+                        break
+                    _optimizer_step(
+                        self.policy, self.optimizer, self.backend, minibatch,
+                        self.options, self.metrics, self, record["epoch"] - 1,
+                        recovering=True,
+                    )
+                    replay = self._timed_measure()
+                    if not self._accepts(replay):
+                        self._restore()
+                        self.publish([record], replay, False, final_kl=self.metrics.kl)
+                        pending = pending[index + 1:]
+                        break
+                    self._commit([record], replay)
+                else:
+                    raise RuntimeError("Rejected KL boundary did not reproduce during recovery")
+        if pending:
+            self.publish([record for _, record in pending], boundary, False, final_kl=self.metrics.kl)
+        return "active_time_limit" if deadline_reached(deadline) else reason
+
+    def after_step(self, step, minibatch, remaining, deadline):
+        if not self.pending:
+            self.stride = self._next_stride(remaining + 1)
+        record = step.record(self.metrics.attempts)
+        k3 = float(getattr(self.backend, "last_minibatch_approx_kl", 0.0))
+        record["minibatch_approx_kl"] = k3
+        self.pending.append((minibatch, record))
+        if len(self.pending) == self.stride or k3 > 0.008 or deadline_reached(deadline):
+            steps = self.metrics.steps
+            count = len(self.pending)
+            reason = self._verify(deadline)
+            return reason, remaining == 0 and self.metrics.steps == steps + count
+        return None, False
+
+    def finish_epoch(self, stop_reason, deadline=None):
+        if self.pending:
+            return self._verify(deadline) or stop_reason
         return stop_reason
 
 
 def _select_kl_gate(options) -> tuple[Callable[..., _KLGate], bool]:
     controlled = options.get("step_acceptance") == "full_categorical_kl_rollback"
     mode = options.get("kl_measurement", "whole_rollout_after_epoch")
+    if mode == ADAPTIVE_KL:
+        if not controlled:
+            raise ValueError(f"{ADAPTIVE_KL} requires full_categorical_kl_rollback")
+        return _AdaptiveKLGate, controlled
     if mode == "whole_rollout_after_epoch_or_minibatch_spike":
         return _SpikeOrEpochKLGate, controlled
     if mode == "whole_rollout_after_optimizer_step":
@@ -327,7 +448,7 @@ def _scheduled_hyperparameters(config, decisions):
     return lr, entropy_coefficient
 
 
-def _optimizer_step(policy, optimizer, backend, minibatch, options, metrics, gate, epoch):
+def _optimizer_step(policy, optimizer, backend, minibatch, options, metrics, gate, epoch, *, recovering=False):
     started = perf_counter()
     count = sum(stop - start for _, start, stop in minibatch)
     optimizer.zero_grad(set_to_none=True)
@@ -338,7 +459,6 @@ def _optimizer_step(policy, optimizer, backend, minibatch, options, metrics, gat
         processed = backend.backward(minibatch, count, metrics.entropy_coefficient)
     if processed != count:
         raise ValueError("PPO backend valid-token count mismatch")
-    metrics.tokens += processed
     tick = perf_counter()
     norm = torch.nn.utils.clip_grad_norm_(
         policy.parameters(),
@@ -346,13 +466,20 @@ def _optimizer_step(policy, optimizer, backend, minibatch, options, metrics, gat
         error_if_nonfinite=backward_minibatch is None,
     )
     norm_value = backend.read_backward(diagnostics, norm) if backward_minibatch is not None else float(norm)
-    backend.record_gradient(norm)
+    if not recovering:
+        metrics.tokens += processed
+        backend.record_gradient(norm)
     gate.before_step()
     optimizer.step()
-    metrics.attempts += 1
+    if recovering:
+        metrics.replayed_steps += 1
+    else:
+        metrics.attempts += 1
     if gate.transactional:
         require_finite_state(policy, optimizer)
     metrics.optimizer_seconds += perf_counter() - tick
+    if recovering:
+        metrics.replay_optimizer_seconds += perf_counter() - started
     return _MinibatchStep(epoch, count, norm_value, started)
 
 
@@ -369,6 +496,7 @@ def update(
     _backend=None,
     deadline=None,
     on_step=None,
+    _observe_attempt=None,
 ):
     options = config["ppo"]
     gate_factory, controlled = _select_kl_gate(options)
@@ -419,14 +547,16 @@ def update(
                 break
             metrics.started_epochs = epoch + 1
             step = _optimizer_step(policy, optimizer, backend, minibatch, options, metrics, gate, epoch)
-            reason, epoch_completed = gate.after_step(step, index == len(batches) - 1, deadline)
+            if _observe_attempt is not None:
+                _observe_attempt(backend, metrics.attempts)
+            reason, epoch_completed = gate.after_step(step, minibatch, len(batches) - index - 1, deadline)
             if reason is not None:
                 stop_reason = reason
                 metrics.completed_epochs += int(epoch_completed)
                 break
         else:
             metrics.completed_epochs += 1
-        stop_reason = gate.finish_epoch(stop_reason)
+        stop_reason = gate.finish_epoch(stop_reason, deadline)
         if monitor:
             monitor.mark("ppo", ppo_epoch=epoch + 1, optimizer_steps=metrics.steps)
         if stop_reason != "epochs_completed":
@@ -461,6 +591,13 @@ def update(
         valid_tokens_per_minibatch=token_count,
         update_complete=stop_reason != "active_time_limit",
     )
+    if controlled:
+        summary["full_kl_checks"] = metrics.full_kl_checks + 1
+    if options.get("kl_measurement") == ADAPTIVE_KL:
+        summary.update(
+            replayed_optimizer_steps=metrics.replayed_steps,
+            replay_optimizer_seconds=metrics.replay_optimizer_seconds,
+        )
     return summary
 
 

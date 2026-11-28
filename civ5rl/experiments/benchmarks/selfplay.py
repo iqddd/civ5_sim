@@ -133,6 +133,7 @@ def _ppo(args, config, mode, episodes, policy, optimizer, model_state, adam_stat
     production = mode == "production"
     if not production:
         trial_config["ppo"]["epochs"] = 1
+        trial_config["ppo"]["kl_measurement"] = "whole_rollout_after_epoch_or_minibatch_spike"
         trial_config["ppo"]["minibatch_kl_spike_threshold"] = 1.0 if mode == "epoch" else -1.0
     decisions = sum(len(ep["chosen"]) for ep in episodes)
     expected = (decisions + config["ppo"]["valid_tokens_per_minibatch"] - 1) // config["ppo"]["valid_tokens_per_minibatch"]
@@ -163,7 +164,9 @@ def _ppo(args, config, mode, episodes, policy, optimizer, model_state, adam_stat
                 "transaction_seconds", "accepted_optimizer_steps", "attempted_optimizer_steps", "stop_reason",
                 "pre_update_full_kl", "pre_update_max_total_variation", "full_kl", "replay_mode",
             )},
-            "full_checks": sum(row["full_kl_checked"] for row in result["optimizer_step_records"]),
+            "full_checks": result.get("full_kl_checks") if production else sum(
+                row["full_kl_checked"] for row in result["optimizer_step_records"]
+            ),
         })
     if production:
         return {"trials": trials, "decisions": decisions}

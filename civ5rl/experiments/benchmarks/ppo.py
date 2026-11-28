@@ -299,6 +299,7 @@ def run_replay_benchmark(
             policy.variant,
             device,
             resident=options.get("resident_rollout", True),
+            sort_replay_sequences=options.get("kl_sort_sequences_by_length", False),
         )
         if str(device).startswith("cuda") and options.get("ppo_optimized_inputs", False):
             cache.enable_compiled_gather()

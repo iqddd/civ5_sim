@@ -4,6 +4,7 @@ import math
 
 from civ5rl.config import load_config as resolve_config
 from civ5rl.core.preview import model_extension
+from civ5rl.engine.ppo.metrics import ADAPTIVE_KL
 from civ5rl.engine.runtime.control import TrainingCounters
 from civ5rl.protocols import three_opponents
 from civ5rl.protocols.ppo_validation import validate_bounded_training
@@ -13,6 +14,19 @@ KIND = "rl01.ppo_after_target_bc"
 
 def validate_profile(config):
     validate_bounded_training(config, kinds=(KIND,))
+    ppo = config["ppo"]
+    if ppo.get("kl_measurement") == ADAPTIVE_KL and (
+        ppo.get("step_acceptance") != "full_categorical_kl_rollback"
+        or type(ppo.get("stop_kl")) not in (int, float)
+        or not math.isfinite(ppo["stop_kl"])
+        or ppo["stop_kl"] <= 0
+    ):
+        raise ValueError(f"{ADAPTIVE_KL} requires full categorical rollback and a positive stop_kl")
+    performance = config["performance"]
+    if type(performance.get("kl_sequences_per_batch", 8)) is not int or performance.get("kl_sequences_per_batch", 8) < 1:
+        raise ValueError("performance.kl_sequences_per_batch must be a positive integer")
+    if type(performance.get("kl_sort_sequences_by_length", False)) is not bool:
+        raise ValueError("performance.kl_sort_sequences_by_length must be boolean")
     experiment = config["experiment"]
     mode = experiment["initial_value"]
     inherited = experiment.get("parent_optimizer") == "preserve"
@@ -98,16 +112,32 @@ def compute_time_budget_check(config):
     planned_kl_checks_upper_bound = 2 * max_rollouts + planned_steps_upper_bound
     no_spike_checks = max_rollouts * (1 + epochs)
     expected_checks_per_rollout = spec.get("expected_kl_checks_per_rollout")
+    expected_replays = worst_replays = 0
     warnings = []
-    if kl_mode == "whole_rollout_after_epoch_or_minibatch_spike":
+    if kl_mode in ("whole_rollout_after_epoch_or_minibatch_spike", ADAPTIVE_KL):
         if expected_checks_per_rollout is None:
             planned_kl_checks = None
-            warnings.append("No measured expected_kl_checks_per_rollout: expected fit is unknown; a single-spike allowance cannot model the latched safeguard.")
+            warnings.append("No measured expected_kl_checks_per_rollout: expected fit is unknown.")
+            if kl_mode != ADAPTIVE_KL:
+                warnings[-1] += " A single-spike allowance cannot model the latched safeguard."
         else:
             expected_checks_per_rollout = float(expected_checks_per_rollout)
             if not math.isfinite(expected_checks_per_rollout) or expected_checks_per_rollout < 1:
                 raise ValueError("Expected KL checks per rollout must be finite and >= 1")
             planned_kl_checks = math.ceil(max_rollouts * expected_checks_per_rollout)
+        if kl_mode == ADAPTIVE_KL:
+            # Normal checks before a rejected K-step group are bounded by N-K.
+            # Add its boundary, K replays, two restore checks, and the precheck.
+            planned_kl_checks_upper_bound = planned_steps_upper_bound + 4 * max_rollouts
+            worst_replays = planned_steps_upper_bound
+            replay_rate = spec.get("expected_replayed_steps_per_rollout")
+            if replay_rate is None:
+                expected_replays = min(planned_kl_checks or worst_replays, worst_replays)
+                warnings.append("No measured recovery rate: expected time includes a conservative replay allowance.")
+            elif not math.isfinite(replay_rate) or replay_rate < 0:
+                raise ValueError("Expected replayed steps per rollout must be finite and nonnegative")
+            else:
+                expected_replays = math.ceil(max_rollouts * replay_rate)
     elif kl_mode == "whole_rollout_after_optimizer_step":
         planned_kl_checks = max_rollouts + planned_steps_upper_bound
     else:
@@ -126,8 +156,11 @@ def compute_time_budget_check(config):
     expected_collection_seconds = (decisions_budget + terminal_overshoot) / collection_rate
     non_kl_seconds = expected_collection_seconds + critic_seconds + compilation_seconds + expected_ppo_step_seconds
     expected_kl_replay_seconds = planned_kl_checks * kl_check_seconds if planned_kl_checks is not None else None
-    expected_active_seconds = non_kl_seconds + expected_kl_replay_seconds if expected_kl_replay_seconds is not None else None
-    worst_case_seconds = non_kl_seconds + planned_kl_checks_upper_bound * kl_check_seconds
+    expected_active_seconds = (
+        non_kl_seconds + expected_replays * step_seconds + expected_kl_replay_seconds
+        if expected_kl_replay_seconds is not None else None
+    )
+    worst_case_seconds = non_kl_seconds + worst_replays * step_seconds + planned_kl_checks_upper_bound * kl_check_seconds
     if expected_active_seconds is not None and expected_active_seconds > active_limit:
         warnings.append(f"Expected volume exceeds active budget: {expected_active_seconds:.1f}s > {active_limit:.1f}s")
     if worst_case_seconds > active_limit:
@@ -142,11 +175,14 @@ def compute_time_budget_check(config):
         "partial_minibatch_steps_allowance": partial_minibatch_steps,
         "terminal_overshoot_steps_allowance": terminal_overshoot_steps,
         "planned_optimizer_steps_upper_bound": planned_steps_upper_bound,
+        **({"planned_replayed_steps_expected": expected_replays,
+            "planned_replayed_steps_upper_bound": worst_replays} if kl_mode == ADAPTIVE_KL else {}),
         "kl_measurement": kl_mode,
         "expected_kl_checks_per_rollout": expected_checks_per_rollout,
         "planned_kl_checks_expected": planned_kl_checks,
         "planned_kl_checks_upper_bound": planned_kl_checks_upper_bound,
-        "no_spike_kl_checks_for_planned_rollouts": no_spike_checks,
+        ("all_green_kl_checks_for_planned_rollouts" if kl_mode == ADAPTIVE_KL else
+         "no_spike_kl_checks_for_planned_rollouts"): no_spike_checks,
         "target_gpu": spec.get("target_gpu"),
         "target_gpu_step_seconds": step_seconds,
         "target_gpu_kl_check_seconds": kl_check_seconds,
@@ -157,7 +193,8 @@ def compute_time_budget_check(config):
         "expected_critic_warmup_seconds": round(critic_seconds, 2),
         "expected_compilation_seconds": round(compilation_seconds, 2),
         "expected_active_seconds": round(expected_active_seconds, 2) if expected_active_seconds is not None else None,
-        "no_spike_scenario_active_seconds": round(non_kl_seconds + no_spike_checks * kl_check_seconds, 2),
+        ("all_green_scenario_active_seconds" if kl_mode == ADAPTIVE_KL else
+         "no_spike_scenario_active_seconds"): round(non_kl_seconds + no_spike_checks * kl_check_seconds, 2),
         "worst_case_active_seconds": round(worst_case_seconds, 2),
         "active_seconds_limit": active_limit,
         "reserve_seconds": round(active_limit - expected_active_seconds, 2) if expected_active_seconds is not None else None,

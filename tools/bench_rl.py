@@ -267,6 +267,8 @@ def main():
         help="Also force and check a KL rejection",
     )
     ppo_update.add_argument("--no-resident-replay-indices", action="store_true")
+    ppo_update.add_argument("--configured-epochs", action="store_true", help="Benchmark all configured PPO epochs")
+    ppo_update.add_argument("--audit-kl-prefixes", action="store_true", help="Measure the KL of every speculative prefix in a separate untimed pass")
     parser.add_argument(
         "--steps",
         type=int,
@@ -368,9 +370,11 @@ def main():
     args = parser.parse_args()
     if args.phase != "ppo-update" and (
         args.baseline_result or args.minibatch_tokens is not None or args.check_rollback
+        or args.configured_epochs or args.audit_kl_prefixes
     ):
         parser.error(
-            "--baseline-result, --minibatch-tokens and --check-rollback apply to ppo-update only"
+            "--baseline-result, --minibatch-tokens, --check-rollback, --configured-epochs "
+            "and --audit-kl-prefixes apply to ppo-update only"
         )
     if args.no_resident_replay_indices and args.phase not in ("ppo-update", "selfplay-profile"):
         parser.error("--no-resident-replay-indices requires ppo-update or selfplay-profile")

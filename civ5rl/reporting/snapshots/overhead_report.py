@@ -76,6 +76,12 @@ def summarize_overhead(directory, *, reference_start, reference_stop, through_up
         bool(step.get("full_kl_checked", True)) for r in rows for step in r["ppo"]["optimizer_step_records"]
     )
     nested["attempted_optimizer_steps"] = sum(r["ppo"]["attempted_optimizer_steps"] for r in rows)
+    measured = [r["ppo"]["full_kl_checks"] for r in rows if "full_kl_checks" in r["ppo"]]
+    if measured:
+        nested["measured_full_kl_checks"] = sum(measured)
+        nested["updates_with_measured_kl_checks"] = len(measured)
+        nested["replayed_optimizer_steps"] = sum(r["ppo"].get("replayed_optimizer_steps", 0) for r in rows)
+        nested["replay_optimizer_seconds"] = sum(r["ppo"].get("replay_optimizer_seconds", 0.0) for r in rows)
 
     # Phase intervals can include failed attempts with a subsequently committed
     # rollout ID. Use events only to locate session starts, not to balance timers.

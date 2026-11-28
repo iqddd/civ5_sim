@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from civ5rl.engine.evaluation.storage import readable_evaluations
+from civ5rl.engine.ppo.metrics import ADAPTIVE_KL
 from civ5rl.engine.runtime.control import RunLock, target_bc_evaluation_due
 from civ5rl.provenance.checkpoint import verify_frozen_passport
 from civ5rl.provenance.common import ROOT, read_json, write_json
@@ -56,6 +57,7 @@ def verify_ppo_ledger(directory, *, offsets=None):
     run = read_json(config_path)
     config = run.get("config", run)
     threshold = config.get("ppo", {}).get("stop_kl", 0.015)
+    adaptive_kl = config.get("ppo", {}).get("kl_measurement") == ADAPTIVE_KL
     if (
         not isinstance(threshold, (int, float))
         or not math.isfinite(threshold)
@@ -128,11 +130,31 @@ def verify_ppo_ledger(directory, *, offsets=None):
         attempted = len(records)
         rejected = attempted - accepted
         for record in records:
+            if adaptive_kl and record["attempted_kl"] is None and record.get("free_decisions") == 0:
+                continue
             if record["accepted"] and (
                 not math.isfinite(record["attempted_kl"])
                 or record["attempted_kl"] > threshold
             ):
                 raise ValueError("Accepted step exceeds KL limit or is non-finite")
+        if adaptive_kl and not skipped:
+            if [r.get("step") for r in records] != list(range(1, attempted + 1)) or any(
+                r["accepted"] is not (index < accepted) for index, r in enumerate(records)
+            ):
+                raise ValueError("Adaptive KL records must commit a contiguous prefix")
+            final_kl = ppo["final_accepted_kl"]
+            if final_kl is not None and (not math.isfinite(final_kl) or final_kl > threshold):
+                raise ValueError("Invalid adaptive KL at the final committed boundary")
+            if accepted:
+                last = records[accepted - 1]
+                if not last["full_kl_checked"] or last["attempted_kl"] != final_kl:
+                    raise ValueError("Final adaptive KL differs from the last committed boundary")
+            replays, checks = ppo.get("replayed_optimizer_steps"), ppo.get("full_kl_checks")
+            measured = sum(r.get("full_kl_checked", True) for r in records)
+            if type(replays) is not int or not 0 <= replays <= attempted:
+                raise ValueError("Invalid adaptive KL recovery step count")
+            if type(checks) is not int or checks < 1 + max(measured, replays):
+                raise ValueError("Invalid adaptive KL check count")
         for key, actual in (
             ("accepted_optimizer_steps", accepted),
             ("attempted_optimizer_steps", attempted),

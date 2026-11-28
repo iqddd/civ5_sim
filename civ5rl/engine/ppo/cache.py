@@ -39,8 +39,10 @@ class RolloutCache(SequenceBuffer):
         cpu_labels=False,
         gamma=1.0,
         gae_lambda=1.0,
+        sort_replay_sequences=False,
     ):
         self.episodes, self.device = episodes, device
+        self.sort_replay_sequences = sort_replay_sequences
         encoded = [encode_episode(episode, variant) for episode in episodes]
         super().__init__(
             device=device, **self._pack_encoded(encoded, device, resident=resident, ragged_actions=True)

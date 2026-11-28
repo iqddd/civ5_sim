@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from functools import lru_cache
 from time import perf_counter
 
@@ -11,7 +12,7 @@ import torch
 from civ5rl.core.distributions import require_rollout_temperature, validate_temperature
 from civ5rl.core.schema import MIN_FREE_ACTIONS
 from civ5rl.engine.ppo.cache import RolloutCache
-from civ5rl.engine.ppo.metrics import REPLAY_DIAGNOSTIC_KEYS, StepReplay
+from civ5rl.engine.ppo.metrics import ADAPTIVE_KL, REPLAY_DIAGNOSTIC_KEYS, StepReplay
 from civ5rl.engine.ppo.objective import objective
 from civ5rl.engine.ppo.replay import (
     ReplayPart,
@@ -95,6 +96,7 @@ class BatchedBackend:
             cpu_labels=options.get("cpu_rollout_labels", False),
             gamma=float(ppo_cfg.get("gamma", 1.0)),
             gae_lambda=float(ppo_cfg.get("gae_lambda", 1.0)),
+            sort_replay_sequences=options.get("kl_sort_sequences_by_length", False),
         )
         if consume_encoded and self.cache.resident:
             for episode in episodes:
@@ -122,11 +124,12 @@ class BatchedBackend:
         self.cache_seconds = perf_counter() - tick
         self.names = _LOSS_METRICS
         self.totals = torch.zeros(len(self.names), device=device)
+        self._record_statistics = True
         self.gradients = []
         self.prefix_seconds = self.backward_seconds = 0.0
         self.last_minibatch_approx_kl = 0.0
-        self.track_minibatch_kl = (
-            ppo_cfg.get("kl_measurement") == "whole_rollout_after_epoch_or_minibatch_spike"
+        self.track_minibatch_kl = ppo_cfg.get("kl_measurement") in (
+            "whole_rollout_after_epoch_or_minibatch_spike", ADAPTIVE_KL,
         )
         self.micro_chunks = config["ppo"].get("sequences_per_microbatch", 1) if batched else 1
 
@@ -226,9 +229,19 @@ class BatchedBackend:
             finite &= valid
             accumulator.backward(loss * (valid_tokens / count))
             self.backward_seconds += perf_counter() - tick
-            self.totals += totals
+            if self._record_statistics:
+                self.totals += totals
             tokens += valid_tokens
         return tokens, (finite, k3_free_sum, free_tokens_total)
+
+    @contextmanager
+    def replaying_minibatches(self):
+        """Include recovery in execution timers without adding logical loss samples."""
+        self._record_statistics = False
+        try:
+            yield
+        finally:
+            self._record_statistics = True
 
     def read_backward(self, diagnostics, norm=None):
         """Read the loss guard, pre-clip norm and optional KL proxy together."""
