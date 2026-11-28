@@ -34,8 +34,11 @@ python tools/ctl_rl.py compare --before BEFORE --after AFTER --expected-n MATCH_
 python tools/ctl_rl.py snapshot --run RUN --out OUT --block-size 5 --last 20
 ```
 
-Для target BC фаза `report` читает сохранённый запуск и обновляет отчёт и
-доступные графики. Для неё достаточно CPU.
+Фаза `report` читает сохранённый запуск и обновляет отчёт, графики и
+производные сводки. Для неё достаточно CPU. Для continuation и more-data BC
+свидетельства проверки реплеев и завершение сохраняет `evaluate`, для
+own-state BC их сохраняют соответствующие рабочие фазы. Стоимость пилота
+сохраняет `benchmark`. Сводка NVML сохраняется в `gpu-analysis.json`.
 
 | Команда | Вход | Выход |
 |---|---|---|

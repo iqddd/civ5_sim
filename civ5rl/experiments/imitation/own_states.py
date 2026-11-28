@@ -52,7 +52,8 @@ from civ5rl.provenance.common import (
     write_json,
 )
 from civ5rl.provenance.lineage import current_parent_lineage, verify_existing_run
-from civ5rl.protocols.evaluation_outcomes import collect_summary
+from civ5rl.engine.evaluation.replay import verify_replay
+from civ5rl.protocols.evaluation_outcomes import collect_summary, select_outcome_representatives
 from civ5rl.reporting.reports.imitation.own_states import report as write_report
 from civ5sim.engine import digest
 
@@ -871,7 +872,7 @@ def evaluate_cycle(config, plan, out, parent, cycle):
     return result
 
 
-def _verify_report_checkpoint(state):
+def _verify_selected_checkpoint(state):
     final_best = (
         torch.load(ROOT / state["best"]["path"], weights_only=False, map_location="cpu")
         if state["best"]
@@ -883,16 +884,58 @@ def _verify_report_checkpoint(state):
         raise ValueError("Selected Adam counters differ from recorded selection")
 
 
-def report(config, out, parent):
-    write_report(config, out, parent, verify_checkpoint=_verify_report_checkpoint)
+def _record_replay_and_checkpoint_evidence(out):
+    state = read_json(out / "state.json")
+    selected_replays = []
+    for cycle in (1, 2):
+        evaluation_path = out / f"cycle-{cycle:02}" / "evaluation.json"
+        if not evaluation_path.is_file():
+            continue
+        evaluation = read_json(evaluation_path)
+        for run in evaluation["runs"].values():
+            if not run.get("reused"):
+                for directory in run["directories"].values():
+                    representatives = select_outcome_representatives(ROOT / directory, wdl_order=True)
+                    selected_replays.extend(representatives.values())
+    for split in ("dev", "cycle-01", "cycle-02"):
+        choices = sorted((out / split).glob("match-*/metrics.json"))
+        if choices:
+            selected_replays.append(choices[0].parent)
+            disagreement = next((p.parent for p in choices if read_json(p)["disagreements"]), None)
+            if disagreement:
+                selected_replays.append(disagreement)
+    checks = [
+        verify_replay(path, demonstration=(path / "demonstration.json.gz").exists())
+        for path in dict.fromkeys(selected_replays)
+    ]
+    write_json(out / "replay-verification.json", checks)
+    _verify_selected_checkpoint(state)
+    write_json(
+        out / "verification.json",
+        {
+            "replays": len(checks),
+            "selected_Adam_counter_verified": bool(state["best"]),
+            "source_hashes": read_json(out / "passport.json")["source_hashes"],
+            "full_suite": False,
+            "resume_tests": False,
+        },
+    )
+
+
+def _record_artifact_hashes(out):
+    hashes = {
+        relative(p): file_sha256(p)
+        for p in sorted(out.rglob("*"))
+        if p.is_file() and p.name != "artifact-hashes.json" and not p.name.endswith(".tmp")
+    }
+    write_json(out / "artifact-hashes.json", hashes)
 
 
 def run(phase, config, out, workers, device, cycle=None):
     if workers != 4:
         raise ValueError("Own-state protocol requires four workers")
-    if phase == "report" and (out / "passport.json").exists():
-        checkpoint.verify_frozen_passport(out, config=config, manifest=read_json(out / "manifest.json"))
-        return report(config, out, ROOT / config["own_states"]["parent_run"])
+    if phase == "report":
+        return write_report(config, out, ROOT / config["own_states"]["parent_run"])
     parent, plan, identity = initialize(config, out)
     if phase in ("collect", "train", "evaluate") and cycle not in (1, 2):
         raise ValueError("Own-state phase requires --cycle 1 or 2")
@@ -902,10 +945,8 @@ def run(phase, config, out, workers, device, cycle=None):
         raise ValueError("Own-state training requires CUDA/BF16")
     started = perf_counter()
     current_phase = phase
+    finished = False
     try:
-        if phase == "report":
-            report(config, out, parent)
-            return
         phases = []
         if phase == "run":
             phases = [(p, c) for c in (1, 2) for p in ("collect", "train", "evaluate")]
@@ -978,10 +1019,13 @@ def run(phase, config, out, workers, device, cycle=None):
                 {"status": "in_progress", "phase": current_phase, "cycle": c},
             )
         else:
-            if phase == "run":
-                write_json(out / "status.json", {"status": "complete", "cycles": 2})
+            finished = phase == "run"
         if phase != "prepare":
-            report(config, out, parent)
+            _record_replay_and_checkpoint_evidence(out)
+            if finished:
+                write_json(out / "status.json", {"status": "complete", "cycles": 2})
+            write_report(config, out, parent)
+            _record_artifact_hashes(out)
         write_json(
             out / f"{phase}-execution.json",
             {"status": "completed", "wall_seconds": perf_counter() - started},
@@ -993,7 +1037,7 @@ def run(phase, config, out, workers, device, cycle=None):
             {"status": "technical_error", "phase": current_phase, "cycle": cycle},
         )
         try:
-            report(config, out, parent)
+            write_report(config, out, parent)
         except Exception:  # noqa: BLE001 -- record report failure before propagating
             (out / "report-error.txt").write_text(traceback.format_exc(), encoding="utf-8")
         raise

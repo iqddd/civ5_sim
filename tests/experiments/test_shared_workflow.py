@@ -241,3 +241,47 @@ class SharedWorkflowTests(unittest.TestCase):
         self.assertEqual(
             report.render(trailing_newline=False), f"# Результат\n\n{expected}"
         )
+
+
+def test_continuation_report_leaves_saved_run_evidence_unchanged(tmp_path):
+    from civ5rl.experiments.imitation.continuation import run
+
+    out = tmp_path / "run"
+    parent = tmp_path / "parent"
+    baseline = {"status": "completed", "winner": 0, "side": 0, "actions_by_kind": {}}
+    for enemy in ("cp", "greedy"):
+        for case in range(64):
+            write_json(parent / "evaluation" / f"final-{enemy}" / str(case) / "metrics.json", baseline)
+    metrics = {"ce": 1.0, "accuracy": 0.5, "by_kind": {}}
+    write_json(out / "training.json", {
+        "stop_reason": "epoch_limit", "last_completed_epoch": 0,
+        "best": {"epoch": 0}, "new_Adam_steps": 0, "Adam_steps_total": 60,
+        "new_optimizer_seconds": 0.0, "preparation_seconds": 0.0,
+        "warmup_and_parent_metrics_seconds": 0.0, "compile_seconds": 0.0,
+        "offline_metrics": [{"epoch": 0, "fixed_training": metrics, "holdout": metrics}],
+    })
+    series = {
+        "opponents": {"cp": {"W": 64, "D": 0, "L": 0, "win_rate": 1.0, "actions": {}}},
+        "directories": {"cp": str(parent / "evaluation/final-cp")},
+        "epoch": 0, "mode": "sample", "new_matches": 0, "wall_seconds": 0.0,
+    }
+    write_json(out / "evaluations.json", {
+        "labels": {"final_sample": "sample", "final_argmax": "argmax"},
+        "runs": {"sample": series, "argmax": {**series, "mode": "argmax"}},
+    })
+    write_json(out / "status.json", {"status": "paused"})
+    write_json(out / "replay-verification.json", [])
+    evidence = {path: path.read_bytes() for path in out.iterdir()}
+
+    config = {"continuation": {"parent_run": str(parent)}}
+    run("report", config, out, 4, "cpu")
+    report = (out / "report.md").read_bytes()
+    run("report", config, out, 4, "cpu")
+
+    assert b"final_sample" in report
+    assert (out / "report.md").read_bytes() == report
+    assert {path: path.read_bytes() for path in evidence} == evidence
+    assert {path.name for path in out.iterdir()} == {
+        "evaluations.json", "gpu-analysis.json", "report.md",
+        "replay-verification.json", "status.json", "training.json",
+    }

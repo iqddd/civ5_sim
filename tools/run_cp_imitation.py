@@ -123,11 +123,13 @@ def _execute(args, config, kind, module, out, workers):
     if args.phase != "report":
         manifest, identity = module.initialize(config, out)
         if args.phase == "benchmark":
-            from tools._common import write_json
+            from civ5rl.protocols.imitation_pilot import estimate_cost
+            from civ5rl.provenance.common import write_json
             from tools._imitation_benchmark import benchmark, latency
 
-            benchmark(config, manifest, out, workers)
-            latency(config, out)
+            sample = benchmark(config, manifest, out, workers)
+            timings = latency(config, out)
+            write_json(out / "benchmark/cost-estimate.json", estimate_cost(config, manifest, sample, timings))
             write_json(
                 out / "status.json",
                 {

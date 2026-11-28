@@ -7,11 +7,11 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from civ5rl.engine.runtime.telemetry_analysis import analyze_telemetry
 from civ5rl.protocols.imitation_target_scale import C2_KIND, MORE_DATA_KIND
 from civ5rl.provenance.common import read_json, write_json
 from civ5rl.reporting.core.markdown import Alignment, MarkdownReport, format_wdl
 from civ5rl.reporting.core.plot import pyplot
+from civ5rl.reporting.stats.telemetry import build_gpu_telemetry_summary, write_gpu_analysis
 
 
 def render_learning_curves_plot(
@@ -160,11 +160,8 @@ def _write_gpu_analysis(out: Path) -> dict[str, Any] | None:
     telemetry_path = out / "training-telemetry/resources.jsonl"
     if not telemetry_path.exists():
         return None
-    analysis: dict[str, Any] = analyze_telemetry(telemetry_path)
-    write_json(
-        out / "gpu-analysis.json",
-        {"metrics": analysis["metrics"], "windows": analysis["windows"]},
-    )
+    analysis = build_gpu_telemetry_summary(out, telemetry_dir="training-telemetry")
+    write_gpu_analysis(out, analysis)
     return analysis
 
 

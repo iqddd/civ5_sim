@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from civ5rl.engine.evaluation.replay import verify_replay
 from civ5rl.protocols.imitation import load_episode
-from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
+from civ5rl.provenance.common import ROOT, read_json, write_json
 from civ5rl.protocols.evaluation_bootstrap import compare_paired_directories
 from civ5rl.reporting.core.markdown import format_wdl
 from civ5rl.reporting.core.plot import pyplot
@@ -33,7 +32,7 @@ def _compare_battles(config, before_path, after_path):
     }
 
 
-def report(config, out, parent, *, verify_checkpoint):
+def report(config, out, parent):
     state = read_json(out / "state.json")
     lines = [
         "# CP advice на собственных траекториях",
@@ -61,7 +60,7 @@ def report(config, out, parent, *, verify_checkpoint):
         "| Цикл / шаг | Old CE | Own-state dev CE | Composite | Adam counter |",
         "|---|---:|---:|---:|---:|",
     ]
-    comparisons, selected_replays, all_measurements = {}, [], []
+    comparisons, all_measurements = {}, []
     for cycle in (1, 2):
         directory = out / f"cycle-{cycle:02}"
         if (directory / "training.json").exists():
@@ -158,39 +157,8 @@ def report(config, out, parent, *, verify_checkpoint):
                 lines.append(
                     f"| {cycle} | {mode} | {enemy} | {format_wdl(before)} | {format_wdl(after)} | {100 * comparison['delta']:.2f} | [{100 * low:.2f}; {100 * high:.2f}] |"
                 )
-                if not run.get("reused"):
-                    metrics = [(p, read_json(p)) for p in sorted((ROOT / directory).glob("*/metrics.json"))]
-                    for outcome in ("W", "D", "L"):
-                        item = next(
-                            (
-                                (p, row)
-                                for p, row in metrics
-                                if (
-                                    "D"
-                                    if row["winner"] is None
-                                    else "W"
-                                    if row["winner"] == row["side"]
-                                    else "L"
-                                )
-                                == outcome
-                            ),
-                            None,
-                        )
-                        if item:
-                            selected_replays.append(item[0].parent)
     write_json(out / "battle-comparisons.json", comparisons)
-    for split in ("dev", "cycle-01", "cycle-02"):
-        choices = sorted((out / split).glob("match-*/metrics.json"))
-        if choices:
-            selected_replays.append(choices[0].parent)
-            disagreement = next((p.parent for p in choices if read_json(p)["disagreements"]), None)
-            if disagreement:
-                selected_replays.append(disagreement)
-    checks = [
-        verify_replay(path, demonstration=(path / "demonstration.json.gz").exists())
-        for path in dict.fromkeys(selected_replays)
-    ]
-    write_json(out / "replay-verification.json", checks)
+    checks = read_json(out / "replay-verification.json", default=[])
     lines += [
         "",
         "## Итог",
@@ -202,7 +170,8 @@ def report(config, out, parent, *, verify_checkpoint):
         f"Полностью воспроизведено {len(checks)} характерных боёв с проверкой результатов команд, публичных входов и хешей состояний. Детальные метрики типов/move, времён, расхождений и покрытия находятся в JSON соответствующих фаз.",
     ]
     lines += ["", "## Примеры сохранённых боёв", ""]
-    for path in list(dict.fromkeys(selected_replays))[:12]:
+    for check in checks[:12]:
+        path = ROOT / check["directory"]
         result = read_json(path / "result.json")
         case = read_json(path / "case.json")
         replay = read_json(path / "replay.json")
@@ -234,20 +203,3 @@ def report(config, out, parent, *, verify_checkpoint):
                     f"  Решение {i}: CP советовал `{row['actions'][row['teacher_action']]}`, сеть исполнила `{row['actions'][row['executed_action']]}`. Это наблюдаемое расхождение, не доказательство причин исхода."
                 )
     (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    verify_checkpoint(state)
-    write_json(
-        out / "verification.json",
-        {
-            "replays": len(checks),
-            "selected_Adam_counter_verified": bool(state["best"]),
-            "source_hashes": read_json(out / "passport.json")["source_hashes"],
-            "full_suite": False,
-            "resume_tests": False,
-        },
-    )
-    hashes = {
-        relative(p): file_sha256(p)
-        for p in sorted(out.rglob("*"))
-        if p.is_file() and p.name != "artifact-hashes.json" and not p.name.endswith(".tmp")
-    }
-    write_json(out / "artifact-hashes.json", hashes)

@@ -9,12 +9,32 @@ from civ5rl.engine.runtime.telemetry_analysis import analyze_telemetry
 from civ5rl.provenance.common import write_json
 
 
+LONG_NVML_PHASE_SECONDS = 600
+
+
+def write_gpu_analysis(out: Path, analysis: dict[str, Any]) -> None:
+    write_json(out / "gpu-analysis.json", {name: analysis[name] for name in ("metrics", "windows")})
+
+
+def build_gpu_telemetry_summary(
+    out: Path, *, active_phase: str = "iterative_training", telemetry_dir: str = "telemetry",
+) -> dict[str, Any]:
+    return analyze_telemetry(out / telemetry_dir / "resources.jsonl", active_phase=active_phase)
+
+
+def nvml_metric_lines(analysis: dict[str, Any]) -> list[str]:
+    return [
+        f"- {field}: mean={stats['mean']:.3f}, max={stats['max']:.3f} {stats['unit']}"
+        for field, stats in analysis["metrics"].items()
+    ]
+
+
 def write_ppo_gpu_analysis(out: Path) -> dict[str, Any] | None:
     telemetry = out / "telemetry/resources.jsonl"
     if not telemetry.is_file():
         return None
-    analysis = analyze_telemetry(telemetry, active_phase="ppo")
-    write_json(out / "gpu-analysis.json", {key: value for key, value in analysis.items() if key != "active"})
+    analysis = build_gpu_telemetry_summary(out, active_phase="ppo")
+    write_gpu_analysis(out, analysis)
     return analysis
 
 

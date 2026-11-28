@@ -2,21 +2,58 @@
 
 from __future__ import annotations
 
-from civ5rl.engine.evaluation.replay import verify_replay
-from civ5rl.engine.runtime.telemetry_analysis import analyze_telemetry
-from civ5rl.provenance.common import ROOT, read_json, write_json
-from civ5rl.protocols.evaluation_outcomes import collect_summary
-from civ5rl.reporting.core.markdown import format_wdl
+from dataclasses import dataclass
+from pathlib import Path
+from civ5rl.provenance.common import ROOT, read_json
+from civ5rl.protocols.evaluation_outcomes import collect_summary, select_outcome_representatives
+from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl
+from civ5rl.reporting.stats.telemetry import (
+    LONG_NVML_PHASE_SECONDS,
+    build_gpu_telemetry_summary,
+    nvml_metric_lines,
+    write_gpu_analysis,
+)
 
 
-def report(config, out, parent, *, verify_checkpoint):
+@dataclass(frozen=True)
+class ReportData:
+    training: dict
+    evaluation: dict
+    baselines: dict
+    checks: dict
+    telemetry: dict
+
+
+def load_report_data(out, parent):
     training = read_json(out / "training.json")
     evaluation = read_json(out / "evaluations.json")
-    if "final_sample" not in evaluation["labels"] or "final_argmax" not in evaluation["labels"]:
+    if not {"final_sample", "final_argmax"} <= evaluation["labels"].keys():
         raise ValueError("Missing final evaluation")
+
+    baselines = {
+        enemy: collect_summary(parent / "evaluation" / f"final-{enemy}") for enemy in ("cp", "greedy")
+    }
+    saved_checks = {
+        (row["label"], row["enemy"], row["outcome"]): row
+        for row in read_json(out / "replay-verification.json", default=[])
+    }
+    checks = {}
+    for label in ("final_sample", "final_argmax"):
+        result = evaluation["runs"][evaluation["labels"][label]]
+        for enemy, directory in result["directories"].items():
+            representatives = select_outcome_representatives(ROOT / directory, wdl_order=True)
+            checks[label, enemy] = [
+                (desired, saved_checks.get((label, enemy, desired)), desired in representatives)
+                for desired in ("W", "D", "L")
+            ]
+    return ReportData(training, evaluation, baselines, checks, build_gpu_telemetry_summary(out))
+
+
+def render_report(data: ReportData) -> MarkdownReport:
+    training, evaluation = data.training, data.evaluation
     initial_metrics = training["offline_metrics"][0]
     chosen = next(m for m in training["offline_metrics"] if m["epoch"] == training["best"]["epoch"])
-    lines = [
+    lines = MarkdownReport([
         "# CP imitation: продолжение обучения",
         "",
         "2026-11-04. Seed 17.",
@@ -37,7 +74,7 @@ def report(config, out, parent, *, verify_checkpoint):
         "",
         "| Epoch | Fixed train CE | Fixed train accuracy | Holdout CE | Holdout accuracy |",
         "|---|---:|---:|---:|---:|",
-    ]
+    ])
     for row in training["offline_metrics"]:
         t, h = row["fixed_training"], row["holdout"]
         lines.append(
@@ -70,9 +107,7 @@ def report(config, out, parent, *, verify_checkpoint):
         "| Кандидат / режим | Соперник | W/D/L | Win rate | Изменение к epoch-03 | Move / ranged / melee / skip |",
         "|---|---|---:|---:|---:|---:|",
     ]
-    baselines = {
-        enemy: collect_summary(parent / "evaluation" / ("final-" + enemy)) for enemy in ("cp", "greedy")
-    }
+    baselines = data.baselines
     for enemy, row in baselines.items():
         kinds = row["actions"]
         lines.append(
@@ -105,44 +140,19 @@ def report(config, out, parent, *, verify_checkpoint):
         "## Проверка реплеев и состояний",
         "",
     ]
-    verified = []
-    for label in ("final_sample", "final_argmax"):
-        result = evaluation["runs"][evaluation["labels"][label]]
-        for enemy, directory in result["directories"].items():
-            paths = sorted((ROOT / directory).glob("*/metrics.json"))
-            for desired in ("W", "D", "L"):
-                chosen_path = next(
-                    (
-                        p
-                        for p in paths
-                        if (
-                            "D"
-                            if read_json(p)["winner"] is None
-                            else "W"
-                            if read_json(p)["winner"] == read_json(p)["side"]
-                            else "L"
-                        )
-                        == desired
-                    ),
-                    None,
-                )
-                if chosen_path is None:
+    for (label, enemy), checks in data.checks.items():
+        for desired, verification, present in checks:
+            if verification is None:
+                if present:
+                    lines.append(f"- {label} / {enemy}: {desired}, проверка реплея не записана.")
+                else:
                     lines.append(f"- {label} / {enemy}: исход {desired} отсутствует.")
-                    continue
-                m = read_json(chosen_path)
-                verification = verify_replay(chosen_path.parent)
-                verification.update(label=label, enemy=enemy, outcome=desired, rounds=m["rounds"])
-                available = verification["attack_available_decisions"]
-                selected = verification["attacks_chosen"]
-                omitted = verification["non_attack_when_available"]
-                verified.append(verification)
-                lines.append(
-                    f"- {label} / {enemy}, {chosen_path.parent.name}: {desired}, {m['rounds']} раундов; {verification['commands']} команд, все результаты и state hashes совпали; атак выбрано {selected}, решений с атакой {available}, иных команд при доступной атаке {omitted}."
-                )
-    write_json(out / "replay-verification.json", verified)
-    verify_checkpoint(config, out, parent)
-    telemetry_analysis = analyze_telemetry(out / "telemetry/resources.jsonl")
-    iterative, windows = telemetry_analysis["active"], telemetry_analysis["windows"]
+                continue
+            match = Path(verification["directory"]).name
+            lines.append(
+                f"- {label} / {enemy}, {match}: {desired}, {verification['rounds']} раундов; {verification['commands']} команд, все результаты и state hashes совпали; атак выбрано {verification['attacks_chosen']}, решений с атакой {verification['attack_available_decisions']}, иных команд при доступной атаке {verification['non_attack_when_available']}."
+            )
+    iterative = data.telemetry["active"]
     lines += [
         "",
         "## Телеметрия и границы вывода",
@@ -150,38 +160,24 @@ def report(config, out, parent, *, verify_checkpoint):
         f"Итеративных NVML samples: {len(iterative)}. Прогрев, compilation, offline metrics, сохранение и боевая оценка помечены отдельно. CPU tree 100% = одно логическое ядро. WDDM D3D Usage не использовался.",
         "",
     ]
-    for field, stats in telemetry_analysis["metrics"].items():
-        lines.append(f"- {field}: mean={stats['mean']:.3f}, max={stats['max']:.3f} {stats['unit']}")
-    if training["new_optimizer_seconds"] < 600:
+    lines.extend(nvml_metric_lines(data.telemetry))
+    if training["new_optimizer_seconds"] < LONG_NVML_PHASE_SECONDS:
         lines.append(
             "Итеративное обучение суммарно короче 10 минут: требование Core Load ≥80% не применяется."
         )
     else:
         lines.append(
-            "Для длительной итеративной части GPU Core Load и 60-секундные окна сохранены в gpu-windows.json. При низкой загрузке обоснование продолжения — training.json: GPU_below_target_justification; параметры ради загрузки не менялись."
+            "Для длительной итеративной части GPU Core Load и 60-секундные окна сохранены в gpu-analysis.json. При низкой загрузке обоснование продолжения — training.json: GPU_below_target_justification; параметры ради загрузки не менялись."
         )
-    write_json(
-        out / "gpu-windows.json",
-        {
-            "contiguous_wall_windows": windows,
-            "note": "Windows exclude other phases, gaps, and process resets.",
-        },
-    )
     lines += [
         "",
         "",
         "",
     ]
-    (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    write_json(
-        out / "status.json",
-        {
-            "status": "complete",
-            "stop_reason": training["stop_reason"],
-            "last_completed_epoch": training["last_completed_epoch"],
-            "best_epoch": training["best"]["epoch"],
-            "new_Adam_steps": training["new_Adam_steps"],
-            "new_evaluation_matches": sum(r["new_matches"] for r in evaluation["runs"].values()),
-            "closed_test_evaluated": False,
-        },
-    )
+    return lines
+
+
+def report(out, parent):
+    data = load_report_data(out, parent)
+    write_gpu_analysis(out, data.telemetry)
+    render_report(data).write(out / "report.md")

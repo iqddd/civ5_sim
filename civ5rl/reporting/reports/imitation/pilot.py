@@ -4,62 +4,11 @@ from __future__ import annotations
 
 from collections import Counter
 from pathlib import Path
-from typing import Any
 
-from civ5rl.provenance.common import read_json, write_json
+from civ5rl.protocols.imitation_pilot import EvaluationCostPlan, estimate_cost
+from civ5rl.provenance.common import read_json
 from civ5rl.protocols.evaluation_outcomes import classify_outcome, summarize_wdl
 from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl
-
-
-def _evaluation_cost(sample: dict[str, Any], latency: dict[str, Any]) -> dict[str, Any]:
-    choices = [
-        (measurement["samples"]["all"]["mean_ms"], device)
-        for device, measurement in latency.items()
-        if not measurement.get("unavailable")
-    ]
-    latency_ms, fastest = min(choices)
-    rows = sample["matches"]
-    cp_calls = sum(row["agent_calls"][row["side"]] for row in rows) / 8
-    # 192 matches use CP. The other 128 use the measured greedy cost.
-    greedy_seconds = sum(row["agent_act_seconds"][1 - row["side"]] for row in rows) / 8
-    cp_matches = sample["pool_wall_seconds"] / 8 * 192
-    network_seconds = latency_ms / 1000 * cp_calls * 256 / sample["workers"]
-    extra_greedy = greedy_seconds * 128 / sample["workers"]
-    observed = cp_matches + network_seconds + extra_greedy
-    mean_rounds = sum(row["rounds"] for row in rows) / 8
-    factor = max(1, 30 / max(1, mean_rounds))
-    return {
-        "evaluation_observed_trajectory_seconds": observed,
-        "evaluation_round_scaled_seconds": observed * factor,
-        "evaluation_network_device": fastest,
-        "evaluation_matches": 320,
-        "evaluation_CP_matches": 192,
-        "evaluation_assumption": "teacher-like decision counts; round-scaled scenario is not an upper bound",
-    }
-
-
-def _compute_and_save_cost_estimate(
-    config: dict[str, Any], out: Path, sample: dict[str, Any]
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    collection = (
-        (config["training_labels"] + config["holdout_labels"]) / sample["labels_per_second"]
-        if sample["labels"]
-        else None
-    )
-    cost = {
-        "collection_total_seconds": collection,
-        "collection_remaining_seconds": max(0, collection - sample["pool_wall_seconds"])
-        if collection
-        else None,
-        "collection_target_labels": 22457,
-        "extrapolation_sample_matches": 8,
-    }
-    latency_path = out / "benchmark/latency.json"
-    latency = read_json(latency_path) if latency_path.exists() else None
-    if latency is not None:
-        cost.update(_evaluation_cost(sample, latency))
-    write_json(out / "benchmark/cost-estimate.json", cost)
-    return cost, latency
 
 
 def _append_collection_benchmark(text, sample, cost):
@@ -131,7 +80,7 @@ def _append_latency(text, latency, cost):
     fastest = cost["evaluation_network_device"]
     text += [
         "",
-        f"Прогноз 320 матчей оценки: **{observed / 60:.2f} мин** при частоте команд и длительности пилотных траекторий; **{cost['evaluation_round_scaled_seconds'] / 60:.2f} мин** при линейном масштабировании до 30 раундов. Для сетевой части использована меньшая измеренная средняя latency ({fastest}). Это два сценария расчёта, не доверительный интервал и не верхняя граница. Initial/BC могут ходить и сражаться иначе; GPU contention нескольких процессов здесь не измерен.",
+        f"Прогноз {cost['evaluation_matches']} матчей оценки: **{observed / 60:.2f} мин** при частоте команд и длительности пилотных траекторий; **{cost['evaluation_round_scaled_seconds'] / 60:.2f} мин** при линейном масштабировании до 30 раундов. Для сетевой части использована меньшая измеренная средняя latency ({fastest}). Это два сценария расчёта, не доверительный интервал и не верхняя граница. Initial/BC могут ходить и сражаться иначе; GPU contention нескольких процессов здесь не измерен.",
         "",
         "Во время генерации CP CPU — основной вычислительный ресурс; сеть в этой фазе не работает. BC-эпохи используют GPU без вызовов CP. Менять N можно через --workers; автоматической настройки пула нет.",
     ]
@@ -208,19 +157,19 @@ def _append_telemetry(text, out):
                 )
 
 
-def _render_report(out, manifest, sample, cost, latency):
+def _render_report(out, manifest, sample, cost, latency, benchmark_matches):
     text = MarkdownReport(
         [
             "# Имитация CP — данные → обучение → сила в бою",
             "",
-            "Первый этап ограничен восемью CP–greedy матчами и измерением latency. Полный сбор, исследовательское обучение и 320 оценочных матчей автоматически не запускаются.",
+            f"Первый этап: {benchmark_matches} CP–greedy матчей и измерение latency. Полный сбор, исследовательское обучение и {EvaluationCostPlan.from_manifest(manifest).matches} оценочных матчей запускаются отдельными фазами.",
             "",
             f"Training: {len(manifest['worlds']['training'])} миров; offline holdout: {len(manifest['worlds']['holdout'])}; validation: {len(manifest['worlds']['validation'])}. Закрытый test не используется. Seed 17, свежая модель C. Учитель использует зафиксированный SearchConfig с privileged_cp_queries=True; в policy поступают только публичные наблюдения и legal list.",
         ]
     )
     if sample is not None:
         _append_collection_benchmark(text, sample, cost)
-        if latency is not None:
+        if latency is not None and "evaluation_matches" in cost:
             _append_latency(text, latency, cost)
     _append_phase_status(text, out)
     _append_evaluation_report(text, out)
@@ -238,7 +187,9 @@ def _render_report(out, manifest, sample, cost, latency):
 def report(config, out):
     out = Path(out)
     manifest = read_json(out / "manifest.json")
-    sample_path = out / "benchmark/collection.json"
-    sample = read_json(sample_path) if sample_path.exists() else None
-    cost, latency = (None, None) if sample is None else _compute_and_save_cost_estimate(config, out, sample)
-    _render_report(out, manifest, sample, cost, latency)
+    sample = read_json(out / "benchmark/collection.json", default=None)
+    latency = read_json(out / "benchmark/latency.json", default=None)
+    cost = read_json(out / "benchmark/cost-estimate.json", default=None)
+    if sample is not None and cost is None:
+        cost = estimate_cost(config, manifest, sample, latency)
+    _render_report(out, manifest, sample, cost, latency, config['benchmark_matches'])

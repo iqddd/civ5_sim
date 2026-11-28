@@ -48,7 +48,13 @@ from civ5rl.protocols.imitation_invariants import (
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.lineage import current_parent_lineage, verify_existing_run
-from civ5rl.protocols.evaluation_outcomes import collect_summary
+from civ5rl.engine.evaluation.replay import verify_replay
+from civ5rl.protocols.evaluation_outcomes import (
+    OUTCOME_ORDER,
+    collect_summary,
+    load_eval_rows,
+    select_outcome_representatives,
+)
 from civ5rl.reporting.reports.imitation.more_data import report
 from civ5sim.engine import digest
 
@@ -699,15 +705,10 @@ def evaluate(config, out, parent, data, manifest, workers):
 def run(phase, config, out, workers, device):
     if phase not in ("prepare", "collect", "train", "evaluate", "report"):
         raise ValueError("Unsupported expanded-data phase")
-    if phase == "report" and (out / "passport.json").exists():
-        manifest = read_json(out / "manifest.json")
-        checkpoint.verify_frozen_passport(out, config=config, manifest=manifest)
+    if phase == "report":
         return report(
-            config,
-            out,
-            ROOT / config["more_data"]["parent_run"],
-            ROOT / config["more_data"]["data_run"],
-            manifest,
+            config, out, ROOT / config["more_data"]["parent_run"],
+            read_json(out / "manifest.json"),
         )
     parent, data, manifest, identity = initialize(config, out)
     start = perf_counter()
@@ -720,8 +721,7 @@ def run(phase, config, out, workers, device):
             train(config, out, parent, data, manifest, identity)
         elif phase == "evaluate":
             evaluate(config, out, parent, data, manifest, workers)
-        elif phase == "report":
-            report(config, out, parent, data, manifest)
+            finalize_run(out)
         write_json(
             out / f"{phase}-execution.json",
             {"status": "complete", "wall_seconds": perf_counter() - start},
@@ -736,3 +736,41 @@ def run(phase, config, out, workers, device):
             },
         )
         raise
+
+
+def finalize_run(out):
+    training = read_json(out / "training.json")
+    evaluation = read_json(out / "evaluations.json")
+    checks = []
+    for mode, result in evaluation["runs"].items():
+        if not result["new_matches"]:
+            continue
+        for enemy, directory in result["directories"].items():
+            group = f"{mode}-{enemy}"
+            rows = load_eval_rows(directory, 64)
+            representatives = select_outcome_representatives(
+                (row.path for _, row in sorted(rows.items())), wdl_order=True,
+            )
+            for outcome in OUTCOME_ORDER:
+                path = representatives.get(outcome)
+                if path is None:
+                    checks.append({"group": group, "outcome": outcome, "present": False})
+                    continue
+                replay = verify_replay(path)
+                checks.append({
+                    "group": group, "outcome": outcome, "present": True,
+                    "path": replay["directory"], "commands": replay["commands"],
+                    "all_state_hashes_equal": True,
+                })
+    write_json(out / "replay-verification.json", checks)
+    write_json(
+        out / "status.json",
+        {
+            "status": "complete",
+            "stop_reason": training["stop_reason"],
+            "best_epoch": training["best_epoch"],
+            "new_Adam_steps": training["new_Adam_steps"],
+            "new_evaluation_matches": sum(r["new_matches"] for r in evaluation["runs"].values()),
+            "closed_test_evaluated": False,
+        },
+    )

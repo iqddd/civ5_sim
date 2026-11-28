@@ -22,6 +22,7 @@ from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.engine.runtime.transactions import FrozenParamsCheck, bc_optimizer_step
 from civ5rl.experiments.imitation.helpers import adam, demonstrations, load_policy
 from civ5rl.protocols.imitation import make_case, match_task, prepare_manifest, task_for
+from civ5rl.protocols.imitation_pilot import EVALUATION_MATCHUPS
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import configure, file_sha256, read_json, write_json
 from civ5sim.engine import digest
@@ -239,13 +240,7 @@ def evaluate(config, manifest, out, workers, device):
         for side in (0, 1):
             paired = {**case, "learner_side": side}
             paired["case_hash"] = digest({k: v for k, v in paired.items() if k != "case_hash"})
-            for model, opponent in (
-                ("initial", "cp"),
-                ("initial", "greedy"),
-                ("final", "cp"),
-                ("final", "greedy"),
-                ("teacher", "greedy"),
-            ):
+            for model, opponent in EVALUATION_MATCHUPS:
                 path = out / f"evaluation/{model}-{opponent}/case-{case['case_id']:03}-side-{side}"
                 contender = (
                     "teacher"
