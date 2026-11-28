@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 
 from civ5rl.engine.evaluation.matches import run_saved_match
 from civ5rl.engine.evaluation.proxy import evaluation_agent
@@ -14,7 +15,7 @@ from civ5rl.protocols.imitation import search_config
 from civ5rl.protocols.turn_reset import mode
 from civ5rl.provenance.common import configure, file_sha256, read_json, write_json
 from civ5rl.protocols.evaluation_outcomes import classify_outcome
-from civ5rl.reporting.core.markdown import format_wdl
+from civ5rl.reporting.core.fmt import fmt_wdl
 from civ5sim.combat_ai import LIBRARY_PATH, Planner
 from civ5sim.cp_agent import CPAgent
 from civ5sim.cpv2_agent import CPv2Agent
@@ -22,11 +23,8 @@ from civ5sim.engine import digest
 
 
 def write_viewer_passport(out, checkpoint, checkpoint_sha256):
-    planner = Planner()
-    try:
+    with Planner() as planner:
         version = planner.version
-    finally:
-        planner.close()
     write_json(
         Path(out) / "passport.json",
         {
@@ -41,16 +39,23 @@ def write_viewer_passport(out, checkpoint, checkpoint_sha256):
     )
 
 
-def play(task):
-    case, teacher, folder, checkpoint = task
-    folder = Path(folder)
-    learner = evaluation_agent(checkpoint, "argmax")
-    cp = CPv2Agent() if case.get("opponent") == "cpv2" else CPAgent(search_config({"teacher_search": teacher}))
+@dataclass(frozen=True)
+class ShowcaseTask:
+    case: dict[str, Any]
+    teacher: dict[str, Any]
+    folder: Path
+    checkpoint: Path
+
+
+def play(task: ShowcaseTask):
+    case, folder = task.case, task.folder
+    learner = evaluation_agent(str(task.checkpoint), "argmax")
+    opponent = CPv2Agent() if case.get("opponent") == "cpv2" else CPAgent(search_config({"teacher_search": task.teacher}))
     agents = [None, None]
     side = case["learner_side"]
-    agents[side], agents[1 - side] = learner, cp
     started = time.perf_counter()
-    try:
+    with opponent:
+        agents[side], agents[1 - side] = learner, opponent
         match = run_saved_match(
             case,
             agents,
@@ -58,8 +63,6 @@ def play(task):
             max_calls_per_turn=case["max_calls_per_turn"],
             seed=case["streams"]["battle"],
         )
-    finally:
-        cp.close()
     if match.result["status"] != "completed":
         raise RuntimeError(f"Match {folder.name} failed: {match.result.get('error')}")
     verification = verify_replay(folder, project_relative=False)
@@ -150,7 +153,7 @@ def play_cases(manifest_path, checkpoint, out, *, turn_reset_mode=None, opponent
         name = f"battle-{case['case_id'] + 1:02d}-{len(case['armies'][0])}v{len(case['armies'][0])}-RL-{'A' if case['learner_side'] == 0 else 'B'}-map{case['parent_world']}"
         folder = out / name
         write_json(folder / "case.json", case)
-        tasks.append((case, source["teacher_search"], str(folder), str(checkpoint)))
+        tasks.append(ShowcaseTask(case, source["teacher_search"], folder, checkpoint))
     runtime = EvaluationRuntime("cuda", 8, 32, 0.001).resolve()
     rows = []
     started = time.perf_counter()
@@ -183,7 +186,7 @@ def play_cases(manifest_path, checkpoint, out, *, turn_reset_mode=None, opponent
         "closed_test_used": False,
         "viewer_summary": (
             f"{checkpoint.parent.parent.name} / {checkpoint.stem}: argmax vs {opponent.upper() if opponent == 'cp' else 'CPv2'}, "
-            f"W/D/L {format_wdl(wdl)}; "
+            f"W/D/L {fmt_wdl(wdl)}; "
             f"{', '.join(sorted({case['scenario'].get('turn_reset_mode', 'legacy') for case in cases}))}"
         ),
     }

@@ -8,8 +8,9 @@ from typing import Any
 from civ5rl.protocols.ppo_after_imitation import controlled
 from civ5rl.provenance.common import read_json
 from civ5rl.provenance.jsonl import read_jsonl
-from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl
-from civ5rl.reporting.core.plot import pyplot
+from civ5rl.reporting.core.fmt import fmt_wdl
+from civ5rl.reporting.core.markdown import MarkdownReport
+from civ5rl.reporting.core.plot import save_subplots
 from civ5rl.reporting.reports.ppo.controlled import extend_report
 from civ5rl.reporting.stats.telemetry import write_ppo_gpu_analysis
 
@@ -54,7 +55,7 @@ def _render_report(
                 update["total_decisions"],
                 update["total_Adam_steps"],
                 f"{update['active_seconds']:.1f}",
-                format_wdl(update),
+                fmt_wdl(update),
                 f"{update['win_rate']:.1%}",
                 f"{update['free_decisions']}/{update['forced_decisions']}",
                 f"{update['ppo'].get('sampled_kl_free')} / {update['ppo'].get('sampled_kl')}",
@@ -72,7 +73,7 @@ def _render_report(
                 number,
                 mode,
                 enemy,
-                format_wdl(record["summary"]),
+                fmt_wdl(record["summary"]),
                 f"{record['summary']['win_rate']:.1%}",
             )
             for number, evaluation in state["evaluated"].items()
@@ -120,25 +121,21 @@ def _render_report(
 
 
 def _plot_learning_curves(out: Path, rows: list[dict[str, Any]]) -> None:
-    plt = pyplot()
 
-    fig, axes = plt.subplots(2, 1, figsize=(10, 7), constrained_layout=True)
-    axes[0].plot(
-        [r["total_decisions"] for r in rows],
-        [r["win_rate"] for r in rows],
-        label="Train P(win)",
-    )
-    axes[1].plot(
-        [r["total_decisions"] for r in rows],
-        [r["ppo"].get("sampled_kl_free") or 0 for r in rows],
-        label="Post-update sampled KL (free)",
-    )
-    for ax in axes:
-        ax.legend()
-        ax.grid(alpha=0.25)
-        ax.set_xlabel("Learner decisions")
-    fig.savefig(out / "learning-curves.png", dpi=150)
-    plt.close(fig)
+    with save_subplots(out / "learning-curves.png", 2, 1, figsize=(10, 7), constrained_layout=True) as (fig, axes):
+        axes[0].plot(
+            [r["total_decisions"] for r in rows],
+            [r["win_rate"] for r in rows],
+            label="Train P(win)",
+        )
+        axes[1].plot(
+            [r["total_decisions"] for r in rows],
+            [r["ppo"].get("sampled_kl_free") or 0 for r in rows],
+            label="Post-update sampled KL (free)",
+        )
+        for ax in axes:
+            ax.legend()
+            ax.set_xlabel("Learner decisions")
 
 
 def report(config: dict[str, Any], out: Path) -> dict[str, Any]:

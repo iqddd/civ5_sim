@@ -8,8 +8,9 @@ from typing import Any
 
 from civ5rl.provenance.common import read_json
 from civ5rl.provenance.jsonl import read_jsonl
-from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl
-from civ5rl.reporting.core.plot import pyplot
+from civ5rl.reporting.core.fmt import fmt_wdl
+from civ5rl.reporting.core.markdown import MarkdownReport
+from civ5rl.reporting.core.plot import save_subplots
 from civ5rl.reporting.stats.telemetry import write_ppo_gpu_analysis
 
 
@@ -19,7 +20,7 @@ def _report_update_rows(rows: list[dict[str, Any]]) -> Iterator[tuple[object, ..
         yield (
             row["update"],
             row["decisions"],
-            format_wdl(row),
+            fmt_wdl(row),
             f"{ppo['attempted_optimizer_steps']}/{ppo['optimizer_steps']}/{ppo['rejected_optimizer_steps']}",
             f"{ppo.get('max_attempted_kl')}/{ppo.get('final_accepted_kl')}",
             f"{ppo.get('policy_loss')}/{ppo.get('value_loss')}",
@@ -61,7 +62,7 @@ def _render_report(
                 number,
                 mode,
                 enemy,
-                format_wdl(result["summary"]),
+                fmt_wdl(result["summary"]),
                 f"{result['summary']['win_rate']:.2%}",
             )
             for number, point in state["evaluated"].items()
@@ -134,22 +135,18 @@ def _render_report(
 
 
 def _plot_learning_curves(out: Path, points: list[dict[str, Any]]) -> None:
-    plt = pyplot()
 
-    fig, ax = plt.subplots(figsize=(9, 5), constrained_layout=True)
-    for mode in ("argmax", "sample"):
-        ax.plot(
-            [point["decisions"] for point in points],
-            [point["runs"][mode]["cp"]["summary"]["win_rate"] for point in points],
-            marker="o",
-            label=mode + " vs CP",
-        )
-    ax.set_xlabel("New learner decisions")
-    ax.set_ylabel("Development win rate")
-    ax.legend()
-    ax.grid(alpha=0.25)
-    fig.savefig(out / "learning-curves.png", dpi=150)
-    plt.close(fig)
+    with save_subplots(out / "learning-curves.png", figsize=(9, 5), constrained_layout=True) as (fig, ax):
+        for mode in ("argmax", "sample"):
+            ax.plot(
+                [point["decisions"] for point in points],
+                [point["runs"][mode]["cp"]["summary"]["win_rate"] for point in points],
+                marker="o",
+                label=mode + " vs CP",
+            )
+        ax.set_xlabel("New learner decisions")
+        ax.set_ylabel("Development win rate")
+        ax.legend()
 
 
 def report(config: dict[str, Any], out: Path) -> None:

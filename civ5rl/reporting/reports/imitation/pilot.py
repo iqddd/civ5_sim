@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections import Counter
+from operator import itemgetter
 from pathlib import Path
 
-from civ5rl.protocols.imitation_pilot import EvaluationCostPlan, estimate_cost
+from civ5rl.protocols.imitation_pilot import EVALUATION_MATCHUPS, EvaluationCostPlan, estimate_cost
 from civ5rl.provenance.common import read_json
 from civ5rl.protocols.evaluation_outcomes import classify_outcome, summarize_wdl
-from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl
+from civ5rl.reporting.core.fmt import fmt_wdl
+from civ5rl.reporting.core.markdown import Col, MarkdownReport
 
 
 def _append_collection_benchmark(text, sample, cost):
@@ -16,42 +18,29 @@ def _append_collection_benchmark(text, sample, cost):
     outcomes = summarize_wdl(rows)
     text += [
         "",
-        f"**Замер завершён:** {outcomes['matches']} матчей, {sample['workers']} CPU-процесса, {sample['pool_wall_seconds']:.2f} с wall time (включая старт пула). Меток с альтернативами: {sample['labels']}, вынужденных команд: {sample['forced']}; {sample['labels_per_second']:.2f} пригодных меток/с. CP W/D/L: {format_wdl(outcomes)}.",
+        f"**Замер завершён:** {outcomes['matches']} матчей, {sample['workers']} CPU-процесса, {sample['pool_wall_seconds']:.2f} с wall time (включая старт пула). Меток с альтернативами: {sample['labels']}, вынужденных команд: {sample['forced']}; {sample['labels_per_second']:.2f} пригодных меток/с. CP W/D/L: {fmt_wdl(outcomes)}.",
         "",
     ]
-    text.table(
+    text.records_table(
+        rows,
         (
-            "Case",
-            "Сторона CP",
-            "W/D/L",
-            "Раунды",
-            "Метки / вынужденные",
-            "Wall с",
-            "CP act с",
-            "Planning input с",
-        ),
-        ("---", "---:", "---", "---:", "---:", "---:", "---:", "---:"),
-        (
-            (
-                row["case_id"],
-                row["side"],
-                classify_outcome(row["winner"], row["side"]),
-                row["rounds"],
-                f"{row['labels']} / {row['forced']}",
-                f"{row['seconds']:.2f}",
-                f"{row['agent_act_seconds'][row['side']]:.2f}",
-                f"{row['timings'].get('prepare_planning', 0):.2f}",
-            )
-            for row in rows
+            Col("Case", render=itemgetter("case_id")),
+            Col("Сторона CP", "right", itemgetter("side")),
+            Col("W/D/L", render=lambda row: classify_outcome(row["winner"], row["side"])),
+            Col("Раунды", "right", itemgetter("rounds")),
+            Col("Метки / вынужденные", "right", lambda row: f"{row['labels']} / {row['forced']}"),
+            Col("Wall с", "right", lambda row: f"{row['seconds']:.2f}"),
+            Col("CP act с", "right", lambda row: f"{row['agent_act_seconds'][row['side']]:.2f}"),
+            Col("Planning input с", "right", lambda row: f"{row['timings'].get('prepare_planning', 0):.2f}"),
         ),
     )
     collection = cost["collection_total_seconds"]
     text += [
         "",
-        f"Прогноз всего сбора 20 000 training + 2457 holdout: **{collection / 60:.2f} мин** при той же скорости."
+        f"Прогноз сбора {cost['collection_target_labels']:,} меток: **{collection / 60:.2f} мин** при той же скорости."
         if collection
         else "В пилоте нет пригодных меток; прогноз сбора невозможен.",
-        "Это экстраполяция восьми матчей, а не гарантированный срок: состав посещённых миров, длины боёв и доля вынужденных команд меняются. Лимит будущего сбора — час, обучение — до 30 минут. На произвольной недобранной выборке обучение не запускается.",
+        f"Прогноз опирается на {cost['extrapolation_sample_matches']} матчей: состав посещённых миров, длины боёв и доля вынужденных команд меняются. Лимит будущего сбора — час, обучение — до 30 минут. На произвольной недобранной выборке обучение не запускается.",
     ]
 
 
@@ -99,39 +88,39 @@ def _append_phase_status(text, out):
                     )
 
 
-def _append_evaluation_report(text, out):
+def _append_evaluation_report(text, out, expected_matches):
     if not (out / "evaluation.json").exists():
         return
-    text += ["", "## Сила в бою", ""]
-    text.table(
-        (
-            "Модель / соперник",
-            "W/D/L",
-            "Win rate",
-            "Move / melee / ranged",
-            "Ничьи по лимиту",
-        ),
-        ("---", "---:", "---:", "---:", "---:"),
-    )
+    text.append("")
+    text.h2("Сила в бою")
     groups = {}
-    for group in (
-        "initial-cp",
-        "initial-greedy",
-        "final-cp",
-        "final-greedy",
-        "teacher-greedy",
-    ):
+    records = []
+    for model, opponent in EVALUATION_MATCHUPS:
+        group = f"{model}-{opponent}"
         rows = [read_json(path) for path in sorted((out / "evaluation" / group).glob("*/metrics.json"))]
-        if len(rows) != 64:
+        if len(rows) != expected_matches:
             raise ValueError("Incomplete imitation evaluation group")
         outcomes = summarize_wdl(rows)
         kinds = sum((Counter(row["actions_by_kind"]) for row in rows), Counter())
         groups[group] = outcomes["win_rate"]
-        turn_limits = sum(row["reason"] == "turn_limit" for row in rows)
-        text.append(
-            f"| {group} | {format_wdl(outcomes)} | {groups[group]:.2%} | "
-            f"{kinds['move']}/{kinds['melee']}/{kinds['ranged']} | {turn_limits} |"
-        )
+        records.append({
+            "group": group,
+            "outcomes": outcomes,
+            "actions": kinds,
+            "turn_limits": sum(row["reason"] == "turn_limit" for row in rows),
+        })
+    text.records_table(
+        records,
+        (
+            Col("Модель / соперник", render=itemgetter("group")),
+            Col("W/D/L", "right", lambda row: fmt_wdl(row["outcomes"])),
+            Col("Win rate", "right", lambda row: f"{row['outcomes']['win_rate']:.2%}"),
+            Col("Move / melee / ranged", "right", lambda row: "/".join(
+                str(row["actions"][action]) for action in ("move", "melee", "ranged")
+            )),
+            Col("Ничьи по лимиту", "right", itemgetter("turn_limits")),
+        ),
+    )
     for opponent in ("cp", "greedy"):
         gain = groups["final-" + opponent] - groups["initial-" + opponent]
         text.append(f"Прирост win rate против {opponent}: {gain:+.2%}.")
@@ -141,7 +130,7 @@ def _append_telemetry(text, out):
     telemetry = out / "benchmark/telemetry/resources-summary.json"
     if telemetry.exists():
         text.append("")
-        text.table(("Ресурс генерации", "Среднее", "Max"), ("---", "---:", "---:"))
+        rows = []
         for key, measurements in read_json(telemetry)["metrics"].items():
             if key in (
                 "cpu_tree_capacity_percent",
@@ -152,9 +141,9 @@ def _append_telemetry(text, out):
                 "gpu_power_percent_tdp",
             ):
                 scale = 2**30 if key.endswith("bytes") else 1
-                text.append(
-                    f"| {key} {'GiB' if scale > 1 else '%'} | {measurements['mean'] / scale:.2f} | {measurements['max'] / scale:.2f} |"
-                )
+                rows.append((f"{key} {'GiB' if scale > 1 else '%'}",
+                             f"{measurements['mean'] / scale:.2f}", f"{measurements['max'] / scale:.2f}"))
+        text.table(("Ресурс генерации", "Среднее", "Max"), ("left", "right", "right"), rows)
 
 
 def _render_report(out, manifest, sample, cost, latency, benchmark_matches):
@@ -172,7 +161,7 @@ def _render_report(out, manifest, sample, cost, latency, benchmark_matches):
         if latency is not None and "evaluation_matches" in cost:
             _append_latency(text, latency, cost)
     _append_phase_status(text, out)
-    _append_evaluation_report(text, out)
+    _append_evaluation_report(text, out, 2 * len(manifest['validation_cases']))
     _append_telemetry(text, out)
     text += [
         "",

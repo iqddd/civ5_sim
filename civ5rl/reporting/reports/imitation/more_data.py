@@ -8,7 +8,7 @@ from civ5rl.protocols.imitation import load_episode, validate_case
 from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
 from civ5rl.protocols.evaluation_bootstrap import compare_paired_directories
 from civ5rl.protocols.evaluation_outcomes import collect_summary, outcome
-from civ5rl.reporting.core.markdown import format_wdl
+from civ5rl.reporting.core.fmt import fmt_wdl
 from civ5rl.reporting.stats.telemetry import (
     LONG_NVML_PHASE_SECONDS,
     build_gpu_telemetry_summary,
@@ -227,7 +227,7 @@ def report(config, out, parent, manifest):
             detail["slices"] = {name: value["outcomes"] for name, value in slices.items()}
             comparisons[key] = detail
             lines.append(
-                f"| {mode} | {enemy} | {format_wdl(baseline)} | {format_wdl(candidate)} | {100 * candidate['win_rate']:.3f}% | {100 * bootstrap['delta']:+.3f} | [{100 * bootstrap['CI95'][0]:+.3f}; {100 * bootstrap['CI95'][1]:+.3f}] |"
+                f"| {mode} | {enemy} | {fmt_wdl(baseline)} | {fmt_wdl(candidate)} | {100 * candidate['win_rate']:.3f}% | {100 * bootstrap['delta']:+.3f} | [{100 * bootstrap['CI95'][0]:+.3f}; {100 * bootstrap['CI95'][1]:+.3f}] |"
             )
     write_json(out / "battle-comparisons.json", comparisons)
     lines += [

@@ -12,7 +12,7 @@ from collections import OrderedDict
 from dataclasses import asdict
 from pathlib import Path
 
-from civ5rl.core.observation import ordered_actions, public_map
+from civ5rl.core.observation import public_decision_actions, public_map
 from civ5rl.engine.evaluation.replay import apply_replay_step
 from civ5sim import Action, Battle
 
@@ -95,6 +95,7 @@ class ViewerPolicies:
         import torch
 
         from civ5rl.core.agent import RLAgent
+        from civ5rl.engine.evaluation.runtime import evaluation_precision
 
         replay = json.loads(path.read_text(encoding="utf-8"))
         if not 0 <= frame <= len(replay["steps"]):
@@ -114,9 +115,6 @@ class ViewerPolicies:
                 "message": f"Сейчас ход стороны {'AB'[active_side]}. Модель настроена за {'AB'[side]}.",
             }
         if policy_key not in self.policies:
-            torch.use_deterministic_algorithms(True)
-            torch.backends.cuda.matmul.allow_tf32 = False
-            torch.backends.cudnn.allow_tf32 = False
             device = "cuda" if torch.cuda.is_available() else "cpu"
             agent = RLAgent.from_checkpoint(model["checkpoint"], device=device, mode="argmax")
             agent.policy.enable_amp(False)
@@ -142,26 +140,15 @@ class ViewerPolicies:
             }
         )
 
-        def inputs(battle):
-            observation = battle.observe(side)
-            if agent.requires_attack_preview:
-                actions, previews = battle.actions_with_previews()
-                actions = tuple(actions)
-                order = ordered_actions(actions)
-                lookup = {action: i for i, action in enumerate(actions)}
-                observation["attack_previews"] = [previews[lookup[action]].tolist() for action in order]
-                actions = order
-            else:
-                actions = battle.available_actions()
-            return observation, ordered_actions(actions)
-
-        with Battle(replay["initial"]) as battle, torch.inference_mode():
+        with Battle(replay["initial"]) as battle, evaluation_precision(), torch.inference_mode():
             for number, step in enumerate(replay["steps"][:frame], 1):
                 if battle.observe()["active_side"] == side:
-                    observation, actions = inputs(battle)
+                    observation = battle.observe(side)
+                    actions = public_decision_actions(battle, observation, attack_preview=agent.requires_attack_preview)
                     agent.observe_step(observation, actions, Action(**step["action"]))
                 apply_replay_step(battle, step, mismatch=f"История расходится на команде {number}")
-            observation, actions = inputs(battle)
+            observation = battle.observe(side)
+            actions = public_decision_actions(battle, observation, attack_preview=agent.requires_attack_preview)
             logits = agent._infer(observation, actions)[0].float().cpu().tolist()
             recorded = replay["steps"][frame]["action"]
             return {

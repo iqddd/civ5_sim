@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import statistics
 from bisect import bisect_right
 from collections import defaultdict
@@ -11,6 +10,8 @@ from itertools import pairwise
 from pathlib import Path
 
 from civ5rl.engine.runtime import is_int_at_least
+from civ5rl.provenance.common import read_json
+from civ5rl.provenance.jsonl import read_live_jsonl
 
 
 def _sample_time(row):
@@ -190,26 +191,9 @@ def analyze_telemetry(jsonl_path, active_phase="iterative_training", window=60):
     return {"active": active, "metrics": metrics, "windows": windows}
 
 
-def read_live_jsonl(path):
-    """A live writer may have an unfinished last record, never skip corrupt history."""
-    if not path.exists():
-        return []
-    lines = path.read_text(encoding="utf-8").splitlines()
-    result = []
-    for index, line in enumerate(lines):
-        if not line.strip():
-            continue
-        try:
-            result.append(json.loads(line))
-        except json.JSONDecodeError:
-            if index != len(lines) - 1:
-                raise
-    return result
-
-
 def _sample_interval(directory):
     schema = directory / "resources-schema.json"
-    return json.loads(schema.read_text()).get("interval_seconds", 1) if schema.exists() else 1
+    return read_json(schema, default={}).get("interval_seconds", 1)
 
 
 def _stats(values):

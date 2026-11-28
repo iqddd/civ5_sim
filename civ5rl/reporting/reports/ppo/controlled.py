@@ -8,7 +8,7 @@ from typing import Any
 
 from civ5rl.provenance.common import ROOT, read_json
 from civ5rl.reporting.core.markdown import MarkdownReport
-from civ5rl.reporting.core.plot import pyplot
+from civ5rl.reporting.core.plot import save_subplots
 
 
 def _acceptance_rows(rows: Sequence[dict[str, Any]]) -> Iterable[tuple[object, ...]]:
@@ -97,41 +97,37 @@ def _render_controlled_learning_curves(
     rows: Sequence[dict[str, Any]],
     previous: dict[str, Any] | None,
 ) -> None:
-    plt = pyplot()
 
-    fig, axes = plt.subplots(2, 1, figsize=(10, 7), constrained_layout=True)
-    evaluated = [(int(update), result) for update, result in state["evaluated"].items()]
-    decisions = {0: 0, **{row["update"]: row["total_decisions"] for row in rows}}
-    for mode in ("argmax", "sample"):
-        axes[0].plot(
-            [decisions.get(update, 0) for update, _ in evaluated],
-            [result["runs"][mode]["cp"]["summary"]["win_rate"] for _, result in evaluated],
-            marker="o",
-            label=f"Development CP {mode}",
-        )
-        if previous:
-            axes[0].axhline(
-                previous["runs"][mode]["cp"]["summary"]["win_rate"],
-                linestyle=":",
-                label=f"Previous update104 {mode}",
+    with save_subplots(out / "controlled-learning-curves.png", 2, 1, figsize=(10, 7), constrained_layout=True) as (fig, axes):
+        evaluated = [(int(update), result) for update, result in state["evaluated"].items()]
+        decisions = {0: 0, **{row["update"]: row["total_decisions"] for row in rows}}
+        for mode in ("argmax", "sample"):
+            axes[0].plot(
+                [decisions.get(update, 0) for update, _ in evaluated],
+                [result["runs"][mode]["cp"]["summary"]["win_rate"] for _, result in evaluated],
+                marker="o",
+                label=f"Development CP {mode}",
             )
-    axes[1].plot(
-        [row["total_decisions"] for row in rows],
-        [row["ppo"].get("max_attempted_kl") or 0 for row in rows],
-        label="Max attempted full KL",
-    )
-    axes[1].plot(
-        [row["total_decisions"] for row in rows],
-        [row["ppo"].get("final_accepted_kl") or 0 for row in rows],
-        label="Final accepted full KL",
-    )
-    axes[1].axhline(0.015, linestyle=":", label="Acceptance threshold")
-    for axis in axes:
-        axis.grid(alpha=0.25)
-        axis.legend()
-        axis.set_xlabel("Learner decisions")
-    fig.savefig(out / "controlled-learning-curves.png", dpi=150)
-    plt.close(fig)
+            if previous:
+                axes[0].axhline(
+                    previous["runs"][mode]["cp"]["summary"]["win_rate"],
+                    linestyle=":",
+                    label=f"Previous update104 {mode}",
+                )
+        axes[1].plot(
+            [row["total_decisions"] for row in rows],
+            [row["ppo"].get("max_attempted_kl") or 0 for row in rows],
+            label="Max attempted full KL",
+        )
+        axes[1].plot(
+            [row["total_decisions"] for row in rows],
+            [row["ppo"].get("final_accepted_kl") or 0 for row in rows],
+            label="Final accepted full KL",
+        )
+        axes[1].axhline(0.015, linestyle=":", label="Acceptance threshold")
+        for axis in axes:
+            axis.legend()
+            axis.set_xlabel("Learner decisions")
 
 
 def extend_report(

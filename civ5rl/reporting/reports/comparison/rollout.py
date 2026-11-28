@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from civ5rl.provenance.common import read_json
+from civ5rl.reporting.core.fmt import fmt_ci95, fmt_pp
 
 
 def report(out):
@@ -82,11 +83,10 @@ def report(out):
             row = result[key]["runs"]["argmax"]["cp"]["summary"]
             sections.append(f"| {label} | {row['W']} / {row['D']} / {row['L']} | {row['win_rate']:.2%} |")
         comparison = result["comparison"]
-        lo, hi = comparison["CI95"]
         sections.extend(
             [
                 "",
-                f"Win-rate difference: {100 * comparison['delta']:+.2f} pp; paired world-bootstrap CI95 [{100 * lo:+.2f}, {100 * hi:+.2f}] pp.",
+                f"Win-rate difference: {fmt_pp(comparison['delta'])} pp; paired world-bootstrap CI95 {fmt_ci95(comparison['CI95'])} pp.",
                 "",
             ]
         )

@@ -2,19 +2,11 @@
 
 from __future__ import annotations
 
-from civ5rl.provenance.common import write_json
-from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl
+from civ5rl.reporting.core.fmt import fmt_num, fmt_pair, fmt_pct, fmt_wdl
+from civ5rl.reporting.core.markdown import MarkdownReport
 
 
 def write_incomplete_report(out, setting, rows):
-    write_json(
-        out / "summary.json",
-        {
-            "status": "incomplete",
-            "mode": setting["label"],
-            "completed": len(rows),
-        },
-    )
     (out / "report.md").write_text(
         f"# Неполная оценка\n\n{setting['label']}: {len(rows)}/128; итоговое сравнение не готово.\n",
         encoding="utf-8",
@@ -24,15 +16,13 @@ def write_incomplete_report(out, setting, rows):
 def _sampling_behavior_cells(label, behavior):
     def formatted_pair(field):
         summary = behavior[field]
-        return "—" if summary["mean"] is None else f"{summary['mean']:.4f}/{summary['median']:.4f}"
+        return "—" if summary["mean"] is None else fmt_pair(summary["mean"], summary["median"])
 
     return (
         label,
         behavior["free_decisions"],
         formatted_pair("p_max"),
-        f"{behavior['argmax_selected']['mean']:.2%}"
-        if behavior["argmax_selected"]["mean"] is not None
-        else "—",
+        fmt_pct(behavior["argmax_selected"]["mean"], missing="—"),
         formatted_pair("normalized_entropy"),
         formatted_pair("legal_actions"),
     )
@@ -55,11 +45,11 @@ def render_sampling_report(out, result, *, workers=4):
         (
             (
                 label,
-                format_wdl(row),
+                fmt_wdl(row),
                 f"{row['win_rate']:.2%}",
                 f"{row['mean_rounds']:.2f}/{row['median_rounds']:.1f}",
                 f"{row['turn_limit_draw_rate']:.2%}",
-                f"{row['wall_seconds']:.1f}" if row["wall_seconds"] is not None else "—",
+                fmt_num(row["wall_seconds"], ".1f", missing="—"),
             )
             for label, row in modes.items()
         ),

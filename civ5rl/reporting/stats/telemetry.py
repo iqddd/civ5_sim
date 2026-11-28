@@ -7,6 +7,7 @@ from typing import Any
 
 from civ5rl.engine.runtime.telemetry_analysis import analyze_telemetry
 from civ5rl.provenance.common import write_json
+from civ5rl.reporting.core.fmt import fmt_num
 
 
 LONG_NVML_PHASE_SECONDS = 600
@@ -39,9 +40,6 @@ def write_ppo_gpu_analysis(out: Path) -> dict[str, Any] | None:
 
 
 def performance_markdown(result):
-    def number(value):
-        return "n/a" if value is None else f"{value:.2f}"
-
     lines = [
         f"Performance: {result['selected_cycles']} / {result['total_completed_cycles']} completed cycles",
         f"Rollouts: {result['rollout_ids']}",
@@ -52,7 +50,7 @@ def performance_markdown(result):
     ]
     for name, stats in result["timings"].items():
         if stats:
-            values = " | ".join(number(stats[f"{key}_seconds"]) for key in ("mean", "median", "min", "max"))
+            values = " | ".join(fmt_num(stats[f"{key}_seconds"]) for key in ("mean", "median", "min", "max"))
             lines.append(f"| {name} | {stats['count']} | {values} |")
     lines += [
         "",
@@ -62,9 +60,9 @@ def performance_markdown(result):
     for name, item in result["phases"].items():
         coverage = item["nvml_coverage_fraction"]
         lines.append(
-            f"| {name} | {item['cycle_count']} | {number(item['per_cycle_seconds']['mean_seconds'])} | "
-            f"{number(item['seconds'])} | {number(item['gpu_core_load_percent_mean'])} | "
-            f"{number(100 * coverage if coverage is not None else None)} |"
+            f"| {name} | {item['cycle_count']} | {fmt_num(item['per_cycle_seconds']['mean_seconds'])} | "
+            f"{fmt_num(item['seconds'])} | {fmt_num(item['gpu_core_load_percent_mean'])} | "
+            f"{fmt_num(100 * coverage if coverage is not None else None)} |"
         )
     lines += ["", *result["notes"], ""]
     return "\n".join(lines)

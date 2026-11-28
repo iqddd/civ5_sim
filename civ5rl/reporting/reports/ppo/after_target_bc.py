@@ -11,7 +11,8 @@ from civ5rl.engine.ppo.adam import expected_counters, uses_grouped_adam
 from civ5rl.engine.runtime.telemetry_analysis import summarize_performance
 from civ5rl.provenance.common import read_json, write_json
 from civ5rl.provenance.jsonl import read_jsonl
-from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl
+from civ5rl.reporting.core.fmt import fmt_wdl
+from civ5rl.reporting.core.markdown import MarkdownReport
 from civ5rl.reporting.stats.telemetry import performance_markdown
 
 
@@ -20,13 +21,13 @@ def _development_rows(state: dict[str, Any], *, dual: bool) -> Iterator[tuple[ob
     for point in state["evaluated"].values():
         summary = point["runs"]["argmax"]["cp"]["summary"]
         if not dual:
-            yield point["decisions"], point["checkpoint"], format_wdl(summary)
+            yield point["decisions"], point["checkpoint"], fmt_wdl(summary)
             continue
         h2h_summary = point.get("h2h", {}).get("summary")
         cp_delta = int(summary["W"]) - int(baseline_wins) if baseline_wins is not None else None
         if h2h_summary is not None:
             h2h_delta = int(h2h_summary["W"]) - int(h2h_summary["L"])
-            h2h_wdl = format_wdl(h2h_summary)
+            h2h_wdl = fmt_wdl(h2h_summary)
             joint_score = cp_delta + h2h_delta if cp_delta is not None else None
         else:
             h2h_delta = None
@@ -35,7 +36,7 @@ def _development_rows(state: dict[str, Any], *, dual: bool) -> Iterator[tuple[ob
         yield (
             point["decisions"],
             point["checkpoint"],
-            format_wdl(summary),
+            fmt_wdl(summary),
             f"{cp_delta:+d}" if cp_delta is not None else "—",
             h2h_wdl,
             f"{h2h_delta:+d}" if h2h_delta is not None else "—",
@@ -48,7 +49,7 @@ def _rollout_report_rows(rows: list[dict[str, Any]]) -> Iterator[tuple[object, .
         metrics = row["ppo"]
         yield (
             row["rollout"],
-            format_wdl(row),
+            fmt_wdl(row),
             metrics.get("raw_advantage_std"),
             f"{metrics.get('critic_mse')}/{metrics.get('critic_explained_variance')}/{metrics.get('critic_mean')}",
             metrics.get("entropy"),
@@ -75,8 +76,8 @@ def _report_three(out, state):
     if points:
         lines.table(("Веха", "Checkpoint", "CPv2 W/D/L", "CP W/D/L", "H2H W/D/L", "J"),
                     ("right", "left", "right", "right", "right", "right"),
-                    ((point, row["checkpoint"], format_wdl(row["cpv2"]["runs"]["argmax"]["cpv2"]["summary"]),
-                      format_wdl(row["runs"]["argmax"]["cp"]["summary"]), format_wdl(row["h2h"]["summary"]),
+                    ((point, row["checkpoint"], fmt_wdl(row["cpv2"]["runs"]["argmax"]["cpv2"]["summary"]),
+                      fmt_wdl(row["runs"]["argmax"]["cp"]["summary"]), fmt_wdl(row["h2h"]["summary"]),
                       joint_score(v2, cp, balance))
                      for point, row in points.items() for v2, cp, balance in (results(row),)))
         lines += ["", f"Выбран `{state['best']['path']}`."]

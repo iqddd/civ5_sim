@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import json
-
 from civ5rl.provenance.common import read_json
+from civ5rl.reporting.core.fmt import fmt_num
+from civ5rl.reporting.core.markdown import MarkdownReport
 
 
 def format_measurement(aggregates, name, *, scale=1, suffix="", precision=1):
     value = aggregates.get(name, {}).get("mean")
-    return "n/a" if value is None else f"{value / scale:.{precision}f}{suffix}"
+    return fmt_num(value, f".{precision}f", scale=scale, suffix=suffix)
 
 
 def write_performance_report(out):
@@ -84,14 +84,11 @@ def write_collection_report(out):
     for worker_trial in summary["workers"]:
         res = worker_trial["resources"]
 
-        def format_value(value, digits=2):
-            return "n/a" if value is None else f"{value:.{digits}f}"
-
         lines.append(
-            f"| {worker_trial['workers']} | {format_value(worker_trial['continuations_per_second'])} | {format_value(worker_trial['busy_workers_in_window'], 1)} | "
-            f"{format_value(worker_trial['continuation_mean_seconds'])} | {format_value(worker_trial['continuation_p90_seconds'])} | {format_value(worker_trial['source_mean_seconds'])} | "
-            f"{format_value(worker_trial['mean_service_batch'])} | {format_value(res['peak_ram_tree_rss_gib'])} | {format_value(res['peak_vram_gib'])} | "
-            f"{format_value(res['mean_gpu_core_percent'], 0)} | {format_value(res['mean_cpu_tree_cores'], 1)} | {worker_trial['forecast']['forks_in_budget']} |"
+            f"| {worker_trial['workers']} | {fmt_num(worker_trial['continuations_per_second'])} | {fmt_num(worker_trial['busy_workers_in_window'], '.1f')} | "
+            f"{fmt_num(worker_trial['continuation_mean_seconds'])} | {fmt_num(worker_trial['continuation_p90_seconds'])} | {fmt_num(worker_trial['source_mean_seconds'])} | "
+            f"{fmt_num(worker_trial['mean_service_batch'])} | {fmt_num(res['peak_ram_tree_rss_gib'])} | {fmt_num(res['peak_vram_gib'])} | "
+            f"{fmt_num(res['mean_gpu_core_percent'], '.0f')} | {fmt_num(res['mean_cpu_tree_cores'], '.1f')} | {worker_trial['forecast']['forks_in_budget']} |"
         )
     if summary["barrier"]:
         barrier = summary["barrier"]
@@ -133,12 +130,6 @@ def write_precheck_report(out):
         if result["reused_frozen_collection"]
         else f"The precheck completed {forks} real forks and verified their continuation replays."
     )
-    (out / "report.md").write_text(
-        "# Rollout comparison preparation\n\n"
-        + collection
-        + " "
-        + "The synthetic fit used a disposable copy.\n\n```json\n"
-        + json.dumps(result, indent=2)
-        + "\n```\n",
-        encoding="utf-8",
-    )
+    report = MarkdownReport().h1("Rollout comparison preparation")
+    report.paragraph(collection + " The synthetic fit used a disposable copy.")
+    report.json_block(result, indent=2).write(out / "report.md", trailing_newline=False)

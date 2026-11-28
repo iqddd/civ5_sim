@@ -8,9 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from civ5rl.protocols.imitation_target_scale import C2_KIND, MORE_DATA_KIND
-from civ5rl.provenance.common import read_json, write_json
-from civ5rl.reporting.core.markdown import Alignment, MarkdownReport, format_wdl
-from civ5rl.reporting.core.plot import pyplot
+from civ5rl.provenance.common import read_json
+from civ5rl.reporting.core.fmt import fmt_pair, fmt_wdl
+from civ5rl.reporting.core.markdown import Alignment, MarkdownReport
+from civ5rl.reporting.core.plot import save_subplots
 from civ5rl.reporting.stats.telemetry import build_gpu_telemetry_summary, write_gpu_analysis
 
 
@@ -21,7 +22,6 @@ def render_learning_curves_plot(
     kind: str,
 ) -> bool:
     """Render learning curves plot using Matplotlib if evaluation points are present."""
-    plt = pyplot()
 
     points = [p for p in evaluations.values() if isinstance(p, dict) and p.get("purpose") == eval_purpose]
     if kind == C2_KIND:
@@ -29,43 +29,39 @@ def render_learning_curves_plot(
     points.sort(key=lambda p: int(p.get("Adam_steps", 0)))
     if not points:
         return False
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
-    axes[0].plot(
-        [p.get("Adam_steps", 0) for p in points],
-        [100 * p["runs"]["argmax"]["cp"]["summary"]["win_rate"] for p in points],
-        marker="o",
-    )
-    axes[0].set(
-        xlabel="BC Adam steps",
-        ylabel=f"{eval_purpose} argmax wins vs CP, %",
-    )
-    metrics = [p for p in points if p.get("fixed_training")]
-    if metrics:
-        axes[1].plot(
-            [p.get("Adam_steps", 0) for p in metrics],
-            [p["fixed_training"]["ce"] for p in metrics],
+    with save_subplots(out / "learning-curves.png", 1, 2, figsize=(10, 4), layout="constrained") as (fig, axes):
+        axes[0].plot(
+            [p.get("Adam_steps", 0) for p in points],
+            [100 * p["runs"]["argmax"]["cp"]["summary"]["win_rate"] for p in points],
             marker="o",
-            label="Fixed training CE",
         )
-    holdout_pts = [p for p in points if p.get("holdout")]
-    if holdout_pts:
-        axes[1].plot(
-            [p.get("Adam_steps", 0) for p in holdout_pts],
-            [p["holdout"]["ce"] for p in holdout_pts],
-            marker="s",
-            label="Holdout-126 CE",
+        axes[0].set(
+            xlabel="BC Adam steps",
+            ylabel=f"{eval_purpose} argmax wins vs CP, %",
         )
-        axes[1].legend()
-    axes[1].set(xlabel="BC Adam steps", ylabel="Offline CE")
-    for ax in axes:
-        ax.grid(alpha=0.25)
-    fig.savefig(out / "learning-curves.png", dpi=150)
-    plt.close(fig)
+        metrics = [p for p in points if p.get("fixed_training")]
+        if metrics:
+            axes[1].plot(
+                [p.get("Adam_steps", 0) for p in metrics],
+                [p["fixed_training"]["ce"] for p in metrics],
+                marker="o",
+                label="Fixed training CE",
+            )
+        holdout_pts = [p for p in points if p.get("holdout")]
+        if holdout_pts:
+            axes[1].plot(
+                [p.get("Adam_steps", 0) for p in holdout_pts],
+                [p["holdout"]["ce"] for p in holdout_pts],
+                marker="s",
+                label="Holdout-126 CE",
+            )
+            axes[1].legend()
+        axes[1].set(xlabel="BC Adam steps", ylabel="Offline CE")
     return True
 
 
 def _format_ce_accuracy(metrics: dict[str, Any]) -> str:
-    return f"{metrics.get('ce')} / {metrics.get('accuracy')}"
+    return fmt_pair(metrics.get("ce"), metrics.get("accuracy"), "", separator=" / ", missing="None")
 
 
 def _append_evaluation_table(
@@ -117,7 +113,7 @@ def _append_evaluation_table(
                     point.get("epoch", 0),
                     point.get("Adam_steps", 0),
                     point["checkpoint"],
-                    format_wdl(summary),
+                    fmt_wdl(summary),
                     f"{summary['win_rate']:.2%}",
                     _format_ce_accuracy(metric),
                 )

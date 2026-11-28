@@ -176,25 +176,22 @@ def _run_branch_match(branch: Branch, restriction_turn, checkpoint, device):
     configure(17, device)
     progress = BranchProgress()
     opponent = BranchCP(branch, progress)
-    try:
-        with evaluation_precision():
-            model = BranchModel(branch, progress, restriction_turn, checkpoint, device)
-            case = branch.case
-            scenario = case["scenario"]
-            config = MatchConfig(
-                scenario["map"],
-                case["armies"],
-                branch.continue_to_round or case["max_rounds"],
-                seed=case["streams"]["battle"],
-                fog=scenario["fog"],
-                random_damage=scenario["random_damage"],
-                max_calls_per_turn=case["max_calls_per_turn"],
-                turn_reset_mode=branch.replay["initial"]["state"].get("turn_reset_mode", "legacy"),
-            )
-            agents = [opponent, model] if case["learner_side"] == 1 else [model, opponent]
-            match = run_match(config, agents, scenario=scenario, agent_seeds=case["agent_seeds"])
-    finally:
-        opponent.inner.close()
+    with opponent.inner, evaluation_precision():
+        model = BranchModel(branch, progress, restriction_turn, checkpoint, device)
+        case = branch.case
+        scenario = case["scenario"]
+        config = MatchConfig(
+            scenario["map"],
+            case["armies"],
+            branch.continue_to_round or case["max_rounds"],
+            seed=case["streams"]["battle"],
+            fog=scenario["fog"],
+            random_damage=scenario["random_damage"],
+            max_calls_per_turn=case["max_calls_per_turn"],
+            turn_reset_mode=branch.replay["initial"]["state"].get("turn_reset_mode", "legacy"),
+        )
+        agents = [opponent, model] if case["learner_side"] == 1 else [model, opponent]
+        match = run_match(config, agents, scenario=scenario, agent_seeds=case["agent_seeds"])
     return match, progress
 
 

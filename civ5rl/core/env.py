@@ -6,7 +6,7 @@ from typing import Any, Literal, NamedTuple
 
 from civ5rl.core.context import context_for
 from civ5rl.core.contracts import ScenarioSpec, WorkerState
-from civ5rl.core.observation import ordered_actions
+from civ5rl.core.observation import public_decision_actions
 from civ5sim.agents import load_agent
 from civ5sim.engine import Action, Battle
 
@@ -201,11 +201,9 @@ class DecisionEnv:
             if self.opponent is None:
                 opp_side = 1 - self.side
                 observation = self.battle.observe(opp_side)
-                if self.attack_preview:
-                    actions, previews = self.battle.actions_with_previews()
-                    observation["attack_previews"] = previews
-                else:
-                    actions = ordered_actions(self.battle.available_actions())
+                actions = public_decision_actions(
+                    self.battle, observation, attack_preview=self.attack_preview,
+                )
                 return {
                     "done": False,
                     "acting_side": opp_side,
@@ -289,11 +287,9 @@ class DecisionEnv:
         observation = self.battle.observe(self.side)
         if self.first_contact_turn is None and any(u["side"] != self.side for u in observation["units"]):
             self.first_contact_turn = self.turns
-        if self.attack_preview:
-            actions, previews = self.battle.actions_with_previews()
-            observation["attack_previews"] = previews
-        else:
-            actions = ordered_actions(self.battle.available_actions())
+        actions = public_decision_actions(
+            self.battle, observation, attack_preview=self.attack_preview,
+        )
         return {
             "done": False,
             "acting_side": self.side,

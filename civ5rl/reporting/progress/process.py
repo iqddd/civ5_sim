@@ -12,8 +12,9 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from civ5rl.provenance.common import write_json
-from civ5rl.reporting.progress.model import estimate, format_progress
 from civ5rl.reporting.progress.adapters import adapter_for
+from civ5rl.reporting.progress.formatter import format_progress
+from civ5rl.reporting.progress.model import Adapter, estimate
 from civ5rl.reporting.progress.source import ArtifactSource
 
 
@@ -142,8 +143,8 @@ class ProcessProgress:
 
 
 def watch_progress(
-    *,
     fetch,
+    *,
     watch=False,
     interval=900,
     alpha=0.1,
@@ -165,13 +166,12 @@ def watch_progress(
                 print(f"Progress unavailable: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
                 time.sleep(interval)
                 continue
-            print(
-                json.dumps(result, ensure_ascii=False, allow_nan=False)
-                if json_output
-                else format_progress(result),
-                flush=True,
-            )
-            if not json_output:
+            if json_output:
+                print(json.dumps(result, ensure_ascii=False, allow_nan=False), flush=True)
+            else:
+                adapter = adapter_for(result.get("kind") or "")
+                format_badges = getattr(adapter, "badges", Adapter.badges)
+                print(format_progress(result, badges=format_badges(result["details"])), flush=True)
                 for warning in result["warnings"]:
                     print(f"  {warning}", flush=True)
             if not watch or result["status"] in {

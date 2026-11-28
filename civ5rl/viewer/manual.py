@@ -1,26 +1,69 @@
-"""Manual public-action previews and subprocess branches for the local viewer."""
+"""Manual public-action previews and isolated replay branches for the local viewer."""
 
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 import threading
 import uuid
 from dataclasses import asdict
+from multiprocessing import get_context
 from pathlib import Path
 
 from civ5rl.engine.evaluation.replay import apply_replay_step
-from civ5rl.provenance.common import file_sha256, write_json
+from civ5rl.provenance.common import file_sha256
 from civ5sim import Action, Battle
 from civ5sim.engine import digest
 
 FIELDS = ("tile", "hp", "moves", "attacked", "acted", "fortified", "waiting")
 
 
+class BranchWorkerError(RuntimeError):
+    """An exception raised during replay continuation in the isolated worker."""
+
+
+def _play_branch(reply, source, frame, actions, checkpoint, out):
+    """Run the branch in an isolated process so it can be cancelled on timeout."""
+    from civ5rl.engine.evaluation.branching import branch_replay
+
+    with reply:
+        try:
+            branch_replay(source, frame + 1, actions, checkpoint=checkpoint, out=out)
+        except Exception as exc:
+            reply.send(BranchWorkerError(f"Продолжение не создано: {type(exc).__name__}: {exc}"))
+        else:
+            reply.send(None)
+
+
+def _wait_for_branch(source, frame, actions, checkpoint, out, *, timeout=600):
+    context = get_context("spawn")
+    receive, send = context.Pipe(duplex=False)
+    process = context.Process(target=_play_branch, args=(send, source, frame, actions, checkpoint, out))
+    with receive, send:
+        process.start()
+        send.close()
+        received = False
+        try:
+            if not receive.poll(timeout):
+                raise ValueError("Процесс продолжения остановлен по истечении 10 минут")
+            try:
+                error = receive.recv()
+                received = True
+            except EOFError as exc:
+                raise RuntimeError("Процесс продолжения завершился без результата") from exc
+        finally:
+            # The branch is finished when it sends a reply. Terminate only a
+            # process that has timed out or has been interrupted while waiting.
+            if not received and process.is_alive():
+                process.terminate()
+            process.join()
+            process.close()
+    if error:
+        raise error
+
+
 class ManualViewer:
-    def __init__(self, store, policies, project_root):
-        self.store, self.policies, self.root = store, policies, Path(project_root)
+    def __init__(self, store, policies):
+        self.store, self.policies = store, policies
         self.writer = threading.Lock()
 
     def source(self, payload):
@@ -112,43 +155,8 @@ class ManualViewer:
             if payload.get("model") not in models:
                 raise ValueError("Не выбран доступный checkpoint продолжения")
             identifier = "manual-" + uuid.uuid4().hex[:12]
-            transport = self.store.root / ".manual-requests"
-            transport.mkdir(exist_ok=True)
-            request = transport / (identifier + ".json")
-            write_json(request, payload["actions"])
             out = self.store.root / identifier
-            command = [
-                sys.executable,
-                str(self.root / "tools/ctl_rl.py"),
-                "branch-replay",
-                "--source",
-                str(path),
-                "--command",
-                str(frame + 1),
-                "--actions",
-                str(request),
-                "--checkpoint",
-                models[payload["model"]]["checkpoint"],
-                "--out",
-                str(out),
-            ]
-            try:
-                try:
-                    result = subprocess.run(
-                        command,
-                        cwd=self.root,
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        errors="replace",
-                        timeout=600,
-                    )
-                except subprocess.TimeoutExpired as exc:
-                    raise ValueError("Процесс продолжения остановлен по истечении 10 минут") from exc
-                if result.returncode:
-                    raise ValueError("Продолжение не создано: " + result.stderr[-2000:])
-            finally:
-                request.unlink(missing_ok=True)
+            _wait_for_branch(path, frame, payload["actions"], models[payload["model"]]["checkpoint"], out)
             return {"id": (out / "replay.json").relative_to(self.store.root).as_posix(), "frame": frame}
         finally:
             self.writer.release()

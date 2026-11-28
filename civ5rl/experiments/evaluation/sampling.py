@@ -301,6 +301,11 @@ def _summarize_modes(settings, cases, identity, out):
         key = mode_key(identity, setting)
         rows, decisions = _load_mode_results(cases, setting, key, out)
         if len(rows) != len(cases):
+            write_json(out / "summary.json", {
+                "status": "incomplete",
+                "mode": setting["label"],
+                "completed": len(rows),
+            })
             write_incomplete_report(out, setting, rows)
             return None
         slices = _sampling_slices(cases, rows)

@@ -24,7 +24,8 @@ from civ5rl.experiments._shared.lifecycle import (
     PersistedActiveSessionClock,
     experiment_run_guard,
 )
-from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl, render_table
+from civ5rl.reporting.core.fmt import fmt_wdl
+from civ5rl.reporting.core.markdown import MarkdownReport, render_table
 from civ5rl.provenance.identity import policy_hash
 from civ5rl.provenance.common import read_json, write_json
 
@@ -230,7 +231,7 @@ class SharedWorkflowTests(unittest.TestCase):
 
     def test_markdown_preserves_table_dividers_and_trailing_newline(self) -> None:
         headers = ("Соперник", "Итог")
-        rows = [("CP", format_wdl({"W": 1, "D": 2, "L": 3}))]
+        rows = [("CP", fmt_wdl({"W": 1, "D": 2, "L": 3}))]
         expected = "| Соперник | Итог |\n|---|---:|\n| CP | 1/2/3 |"
         self.assertEqual(
             "\n".join(render_table(headers, ("left", "right"), rows)), expected

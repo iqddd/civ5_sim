@@ -2,20 +2,16 @@
 
 from __future__ import annotations
 
-import json
 import statistics
 from pathlib import Path
 
-from civ5rl.engine.runtime.telemetry_analysis import read_live_jsonl, summarize_performance
-from civ5rl.provenance.common import write_json
-from civ5rl.reporting.core.markdown import format_wdl
+from civ5rl.engine.runtime.telemetry_analysis import summarize_performance
+from civ5rl.provenance.common import read_json, write_json
+from civ5rl.provenance.jsonl import read_live_jsonl
+from civ5rl.reporting.core.fmt import fmt_num, fmt_pct, fmt_wdl
 from civ5rl.provenance.paths import derived_output
-from civ5rl.reporting.core.plot import pyplot
+from civ5rl.reporting.core.plot import save_subplots
 from civ5rl.reporting.stats.telemetry import performance_markdown
-
-
-def _read(path, default):
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
 
 
 def build_snapshot(directory, *, block_size=10, last=None):
@@ -32,10 +28,10 @@ def build_snapshot(directory, *, block_size=10, last=None):
     ):
         raise ValueError("block_size and last must be positive integers")
     directory = Path(directory)
-    state = _read(directory / "state.json", {})
-    status = _read(directory / "status.json", {})
-    record = _read(directory / "run.json", {})
-    config = _read(directory / "resolved-config.json", record.get("config", {}))
+    state = read_json(directory / "state.json", default={})
+    status = read_json(directory / "status.json", default={})
+    record = read_json(directory / "run.json", default={})
+    config = read_json(directory / "resolved-config.json", default=record.get("config", {}))
     path = directory / "updates.jsonl"
     rows = read_live_jsonl(path)
     if last:
@@ -71,7 +67,7 @@ def build_snapshot(directory, *, block_size=10, last=None):
     points = {}
     evaluated = state.get("evaluated", {})
     sources = list(evaluated.values()) if isinstance(evaluated, dict) else list(evaluated)
-    extra = _read(directory / "evaluations.json", {})
+    extra = read_json(directory / "evaluations.json", default={})
     sources += list(extra.values()) if isinstance(extra, dict) else list(extra)
     for item in sources:
         if not isinstance(item, dict) or item.get("purpose", "development") not in (
@@ -136,7 +132,7 @@ def build_snapshot(directory, *, block_size=10, last=None):
         "training_blocks": blocks,
         "training_aggregation": "W/D/L pooled over episodes; numeric PPO fields are unweighted means over updates",
         "development_argmax_cp": evals,
-        "confirmation": _read(directory / "confirmation.json", None),
+        "confirmation": read_json(directory / "confirmation.json", default=None),
         "performance": performance,
     }
 
@@ -151,7 +147,7 @@ def render_snapshot(result):
     boundary, budget = result["state_boundary"], result["budget"]
 
     def shown(value):
-        return "n/a" if value is None else f"{value:.2f}" if isinstance(value, float) else str(value)
+        return fmt_num(value, ".2f" if isinstance(value, float) else "")
 
     lines = [
         "# Derived run snapshot",
@@ -173,15 +169,11 @@ def render_snapshot(result):
         "|---:|---:|---:|---:|",
     ]
     for block in result["training_blocks"]:
-        rate = f"{block['win_rate']:.2%}" if block["win_rate"] is not None else "n/a"
+        rate = fmt_pct(block["win_rate"])
         lines.append(
-            f"| {block['last_update']} | {block['total_decisions']} | {format_wdl(block)} | {rate} |"
+            f"| {block['last_update']} | {block['total_decisions']} | {fmt_wdl(block)} | {rate} |"
         )
     if result["training_blocks"]:
-
-        def metric(value):
-            return "n/a" if value is None else f"{value:.4g}"
-
         lines += [
             "",
             "PPO metrics below are means per update; step counts are totals per block.",
@@ -197,7 +189,7 @@ def render_snapshot(result):
                 "sampled_kl_mean",
                 "full_kl_free_mean",
             )
-            values = " | ".join(metric(block[field]) for field in fields)
+            values = " | ".join(fmt_num(block[field], ".4g") for field in fields)
             lines.append(
                 f"| {block['last_update']} | {values} | {block['attempted_steps']} | {block['rejected_steps']} |"
             )
@@ -211,7 +203,7 @@ def render_snapshot(result):
     for point in result["development_argmax_cp"]:
         rate = f"{point['win_rate']:.2%}" if point["win_rate"] is not None else "n/a"
         lines.append(
-            f"| {point['purpose']} | {point['checkpoint']} | {point['decisions']} | {point['epoch']} | {format_wdl(point)} | {rate} |"
+            f"| {point['purpose']} | {point['checkpoint']} | {point['decisions']} | {point['epoch']} | {fmt_wdl(point)} | {rate} |"
         )
     no_coordinates = _missing_coordinates(result)
     if no_coordinates:
@@ -246,7 +238,6 @@ def _plot_series(axis, series_points, field):
 
 
 def _plot_snapshot(result, output):
-    plt = pyplot()
     blocks = result["training_blocks"]
     points = result["development_argmax_cp"]
     x = [b["total_decisions"] for b in blocks]
@@ -254,48 +245,44 @@ def _plot_snapshot(result, output):
     has_decisions = training_has_x or any(p["decisions"] is not None for p in points)
     has_epoch_only = any(p["decisions"] is None and p["epoch"] is not None for p in points)
     mixed = has_decisions and has_epoch_only
-    fig, axes = plt.subplots(3 if mixed else 2, 2, figsize=(12, 11 if mixed else 8), constrained_layout=True)
-    if training_has_x:
-        axes[0, 0].plot(x, [b["win_rate"] for b in blocks], marker="o", label="Training: pooled W / episodes")
-        for ax, fields in (
-            (axes[0, 1], ("critic_explained_variance_mean", "critic_mse_mean")),
-            (axes[1, 0], ("entropy_mean",)),
-            (axes[1, 1], ("sampled_kl_mean", "full_kl_free_mean")),
-        ):
-            for field in fields:
-                ax.plot(
-                    x, [b[field] for b in blocks], marker="o", label=field.replace("_mean", " (mean/update)")
-                )
-    x_field = "decisions" if has_decisions else "epoch"
-    x_label = "Cumulative learner decisions" if has_decisions else "Completed training epoch"
+    with save_subplots(output / "learning-curves-detailed.png", 3 if mixed else 2, 2, figsize=(12, 11 if mixed else 8), constrained_layout=True, grid_alpha=0.3) as (fig, axes):
+        if training_has_x:
+            axes[0, 0].plot(x, [b["win_rate"] for b in blocks], marker="o", label="Training: pooled W / episodes")
+            for ax, fields in (
+                (axes[0, 1], ("critic_explained_variance_mean", "critic_mse_mean")),
+                (axes[1, 0], ("entropy_mean",)),
+                (axes[1, 1], ("sampled_kl_mean", "full_kl_free_mean")),
+            ):
+                for field in fields:
+                    ax.plot(
+                        x, [b[field] for b in blocks], marker="o", label=field.replace("_mean", " (mean/update)")
+                    )
+        x_field = "decisions" if has_decisions else "epoch"
+        x_label = "Cumulative learner decisions" if has_decisions else "Completed training epoch"
 
-    _plot_series(axes[0, 0], points, x_field)
-    for ax, title, ylabel in zip(
-        axes.flat[:4],
-        ("Win rate", "Critic", "Policy entropy", "KL divergence"),
-        ("Fraction", "Explained variance / MSE", "Entropy (nats)", "KL (nats)"),
-    ):
-        ax.set_title(title)
-        ax.set_xlabel(x_label)
-        ax.set_ylabel(ylabel)
-        ax.grid(True, alpha=0.3)
-        if ax.get_legend_handles_labels()[0]:
-            ax.legend(fontsize="small")
-    if mixed:
-        epoch_axis = axes[2, 0]
-        _plot_series(epoch_axis, [p for p in points if p["decisions"] is None], "epoch")
-        epoch_axis.set(
-            title="Win rate (epoch-only points)", xlabel="Completed training epoch", ylabel="Fraction"
-        )
-        epoch_axis.grid(True, alpha=0.3)
-        if epoch_axis.get_legend_handles_labels()[0]:
-            epoch_axis.legend(fontsize="small")
-        axes[2, 1].set_visible(False)
-    no_coordinates = _missing_coordinates(result)
-    if no_coordinates:
-        fig.suptitle(f"{no_coordinates} point(s) without decisions or epoch not plotted", fontsize="small")
-    fig.savefig(output / "learning-curves-detailed.png", dpi=150)
-    plt.close(fig)
+        _plot_series(axes[0, 0], points, x_field)
+        for ax, title, ylabel in zip(
+            axes.flat[:4],
+            ("Win rate", "Critic", "Policy entropy", "KL divergence"),
+            ("Fraction", "Explained variance / MSE", "Entropy (nats)", "KL (nats)"),
+        ):
+            ax.set_title(title)
+            ax.set_xlabel(x_label)
+            ax.set_ylabel(ylabel)
+            if ax.get_legend_handles_labels()[0]:
+                ax.legend(fontsize="small")
+        if mixed:
+            epoch_axis = axes[2, 0]
+            _plot_series(epoch_axis, [p for p in points if p["decisions"] is None], "epoch")
+            epoch_axis.set(
+                title="Win rate (epoch-only points)", xlabel="Completed training epoch", ylabel="Fraction"
+            )
+            if epoch_axis.get_legend_handles_labels()[0]:
+                epoch_axis.legend(fontsize="small")
+            axes[2, 1].set_visible(False)
+        no_coordinates = _missing_coordinates(result)
+        if no_coordinates:
+            fig.suptitle(f"{no_coordinates} point(s) without decisions or epoch not plotted", fontsize="small")
 
 
 def write_snapshot(directory, output=None, *, block_size=10, last=None):

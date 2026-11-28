@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from civ5rl.provenance.common import ROOT, read_json
 from civ5rl.protocols.evaluation_outcomes import collect_summary, select_outcome_representatives
-from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl
+from civ5rl.reporting.core.fmt import fmt_wdl
+from civ5rl.reporting.core.markdown import MarkdownReport
 from civ5rl.reporting.stats.telemetry import (
     LONG_NVML_PHASE_SECONDS,
     build_gpu_telemetry_summary,
@@ -111,7 +112,7 @@ def render_report(data: ReportData) -> MarkdownReport:
     for enemy, row in baselines.items():
         kinds = row["actions"]
         lines.append(
-            f"| epoch-03 / sample | {enemy} | {format_wdl(row)} | {100 * row['win_rate']:.3f}% | — | "
+            f"| epoch-03 / sample | {enemy} | {fmt_wdl(row)} | {100 * row['win_rate']:.3f}% | — | "
             + " / ".join(str(kinds.get(k, 0)) for k in ("move", "ranged", "melee", "skip"))
             + " |"
         )
@@ -120,7 +121,7 @@ def render_report(data: ReportData) -> MarkdownReport:
         for enemy, row in result["opponents"].items():
             kinds = row["actions"]
             lines.append(
-                f"| {label}: epoch-{result['epoch']:02} / {result['mode']} | {enemy} | {format_wdl(row)} | {100 * row['win_rate']:.3f}% | {100 * (row['win_rate'] - baselines[enemy]['win_rate']):+.3f} п.п. | "
+                f"| {label}: epoch-{result['epoch']:02} / {result['mode']} | {enemy} | {fmt_wdl(row)} | {100 * row['win_rate']:.3f}% | {100 * (row['win_rate'] - baselines[enemy]['win_rate']):+.3f} п.п. | "
                 + " / ".join(str(kinds.get(k, 0)) for k in ("move", "ranged", "melee", "skip"))
                 + " |"
             )

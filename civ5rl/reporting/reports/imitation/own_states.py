@@ -5,8 +5,8 @@ from __future__ import annotations
 from civ5rl.protocols.imitation import load_episode
 from civ5rl.provenance.common import ROOT, read_json, write_json
 from civ5rl.protocols.evaluation_bootstrap import compare_paired_directories
-from civ5rl.reporting.core.markdown import format_wdl
-from civ5rl.reporting.core.plot import pyplot
+from civ5rl.reporting.core.fmt import fmt_wdl
+from civ5rl.reporting.core.plot import save_subplots
 
 
 def relative(path):
@@ -103,36 +103,32 @@ def report(config, out, parent):
                 lines.append(
                     f"| {dataset} | move {detail} | {100 * before['move'][detail]:.2f}% | {100 * after['move'][detail]:.2f}% |"
                 )
-        plt = pyplot()
 
-        figure, axes = plt.subplots(1, 2, figsize=(11, 4))
-        for dataset, label in (
-            ("old_holdout", "Old holdout"),
-            ("own_state_dev", "Own-state dev"),
-        ):
-            for cycle_number in (1, 2):
-                points = [measurement for cycle, measurement in all_measurements if cycle == cycle_number]
-                if points:
-                    axes[0].plot(
-                        [measurement["steps_performed"] for measurement in points],
-                        [measurement[dataset]["ce"] for measurement in points],
-                        marker="o",
-                        label=f"{label}, cycle {cycle_number}",
-                    )
-                    axes[1].plot(
-                        [measurement["steps_performed"] for measurement in points],
-                        [100 * measurement[dataset]["accuracy"] for measurement in points],
-                        marker="o",
-                        label=f"{label}, cycle {cycle_number}",
-                    )
-        for ax, ylabel in zip(axes, ("CE", "Accuracy, %")):
-            ax.set_xlabel("Actually performed Adam steps")
-            ax.set_ylabel(ylabel)
-            ax.grid(alpha=0.2)
-            ax.legend(fontsize=7)
-        figure.tight_layout()
-        figure.savefig(out / "learning-curves.png", dpi=150)
-        plt.close(figure)
+        with save_subplots(out / "learning-curves.png", 1, 2, figsize=(11, 4), grid_alpha=0.2) as (figure, axes):
+            for dataset, label in (
+                ("old_holdout", "Old holdout"),
+                ("own_state_dev", "Own-state dev"),
+            ):
+                for cycle_number in (1, 2):
+                    points = [measurement for cycle, measurement in all_measurements if cycle == cycle_number]
+                    if points:
+                        axes[0].plot(
+                            [measurement["steps_performed"] for measurement in points],
+                            [measurement[dataset]["ce"] for measurement in points],
+                            marker="o",
+                            label=f"{label}, cycle {cycle_number}",
+                        )
+                        axes[1].plot(
+                            [measurement["steps_performed"] for measurement in points],
+                            [100 * measurement[dataset]["accuracy"] for measurement in points],
+                            marker="o",
+                            label=f"{label}, cycle {cycle_number}",
+                        )
+            for ax, ylabel in zip(axes, ("CE", "Accuracy, %")):
+                ax.set_xlabel("Actually performed Adam steps")
+                ax.set_ylabel(ylabel)
+                ax.legend(fontsize=7)
+            figure.tight_layout()
         lines += ["", "![Learning curves](learning-curves.png)"]
     lines += [
         "",
@@ -155,7 +151,7 @@ def report(config, out, parent):
                 before, after = previous["opponents"][enemy], run["opponents"][enemy]
                 low, high = comparison["CI95"]
                 lines.append(
-                    f"| {cycle} | {mode} | {enemy} | {format_wdl(before)} | {format_wdl(after)} | {100 * comparison['delta']:.2f} | [{100 * low:.2f}; {100 * high:.2f}] |"
+                    f"| {cycle} | {mode} | {enemy} | {fmt_wdl(before)} | {fmt_wdl(after)} | {100 * comparison['delta']:.2f} | [{100 * low:.2f}; {100 * high:.2f}] |"
                 )
     write_json(out / "battle-comparisons.json", comparisons)
     checks = read_json(out / "replay-verification.json", default=[])

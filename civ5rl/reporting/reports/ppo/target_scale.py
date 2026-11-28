@@ -9,7 +9,8 @@ from typing import Any
 
 from civ5rl.provenance.common import read_json
 from civ5rl.provenance.jsonl import read_jsonl
-from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl
+from civ5rl.reporting.core.fmt import fmt_wdl
+from civ5rl.reporting.core.markdown import MarkdownReport
 
 
 def _report_update_rows(rows: list[dict[str, Any]]) -> Iterator[tuple[object, ...]]:
@@ -17,7 +18,7 @@ def _report_update_rows(rows: list[dict[str, Any]]) -> Iterator[tuple[object, ..
         ppo = row["ppo"]
         yield (
             row["update"],
-            format_wdl(row),
+            fmt_wdl(row),
             ppo.get("final_accepted_kl"),
             f"{ppo.get('critic_mse')}/{ppo.get('critic_explained_variance')}",
             ppo.get("gradient_norm_mean"),
@@ -35,7 +36,7 @@ def _report_evaluation_rows(
         yield (
             point["decisions"],
             point["checkpoint"],
-            format_wdl(summary),
+            fmt_wdl(summary),
             f"{summary['win_rate']:.2%}",
         )
 

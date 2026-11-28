@@ -5,6 +5,8 @@ not expose wrong scope, double-counted evaluations or poll-dependent EMA.
 """
 
 import json
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,6 +15,7 @@ from civ5rl.reporting.progress.model import Observation, Sample, Stage, estimate
 from civ5rl.reporting.progress.adapters import ADAPTERS
 from civ5rl.reporting.progress.process import ProcessProgress, collect_progress
 from civ5rl.reporting.progress.source import ArtifactSource
+from tools.ctl_rl import main
 
 
 class ProgressTests(unittest.TestCase):
@@ -32,6 +35,14 @@ class ProgressTests(unittest.TestCase):
             self.assertEqual(result['details']['attempts'],3)
             self.assertEqual([s['name'] for s in result['stages']],['paired_development_512'])
             self.assertIsNone(result['eta_total_seconds'])
+
+            output = StringIO()
+            with redirect_stdout(output):
+                main(["progress", "--run", str(root)])
+            self.assertIn("attempts 3, rejected 2, LR 2.5e-06", output.getvalue())
+            with redirect_stdout(StringIO()):
+                payload = main(["progress", "--run", str(root), "--json"])
+            self.assertNotIn("badges", payload)
 
     def write(self, root, name, data):
         path = root / name
