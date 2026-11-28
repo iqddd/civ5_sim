@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from civ5rl.provenance.common import read_json, write_json
-from civ5rl.reporting.evaluation_audit import classify_outcome, summarize_wdl
-from civ5rl.reporting.markdown import MarkdownReport, format_wdl
+from civ5rl.protocols.evaluation_outcomes import classify_outcome, summarize_wdl
+from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl
 
 
 def _evaluation_cost(sample: dict[str, Any], latency: dict[str, Any]) -> dict[str, Any]:

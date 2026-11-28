@@ -16,8 +16,17 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def read_json(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+_MISSING = object()
+
+
+def read_json(path, *, default=_MISSING, encoding="utf-8"):
+    """Read JSON, optionally supplying a default only for a missing file."""
+    try:
+        return json.loads(Path(path).read_text(encoding=encoding))
+    except FileNotFoundError:
+        if default is _MISSING:
+            raise
+        return default
 
 
 def read_gzip_json(path):
@@ -27,14 +36,9 @@ def read_gzip_json(path):
 
 
 def write_json(path, value):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(
-        json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
-        encoding="utf-8",
-    )
-    os.replace(tmp, path)
+    payload = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    with atomic_output(path) as temporary:
+        temporary.write_text(payload, encoding="utf-8")
 
 
 @contextmanager

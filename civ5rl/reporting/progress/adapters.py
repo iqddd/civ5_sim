@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from statistics import median
 
-from civ5rl.reporting.progress import Observation, Sample, Stage
+from civ5rl.reporting.progress.model import Observation, Sample, Stage
 
 
 def _status(source):

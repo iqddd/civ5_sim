@@ -52,8 +52,8 @@ from civ5rl.provenance.common import (
     write_json,
 )
 from civ5rl.provenance.lineage import current_parent_lineage, verify_existing_run
-from civ5rl.reporting.evaluation_audit import collect_summary
-from civ5rl.reporting.imitation_own_states import report as write_report
+from civ5rl.protocols.evaluation_outcomes import collect_summary
+from civ5rl.reporting.reports.imitation.own_states import report as write_report
 from civ5sim.engine import digest
 
 SAMPLER_AFTER_LAST_STEP = "sampler_after_last_step"

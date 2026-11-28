@@ -15,13 +15,14 @@ from civ5rl.provenance.common import (
     read_json,
     write_json,
 )
-from civ5rl.reporting.evaluation_audit import (
-    collect_paired_outcomes,
+from civ5rl.protocols.dual_selection import (
     dual_promotion_decision,
-    paired_world_bootstrap,
     select_dual_milestone,
+    dual_candidates,
 )
-from civ5rl.reporting.ppo_after_target_bc import report
+from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap, bot_comparison
+from civ5rl.protocols.evaluation_outcomes import collect_paired_outcomes
+from civ5rl.reporting.reports.ppo.after_target_bc import report
 
 
 def development(config, plan, out, state, shuffle, clock=None):
@@ -83,24 +84,7 @@ def development(config, plan, out, state, shuffle, clock=None):
                 if reason == triple.EARLY_GOAL:
                     state["dual_target_boundary"] = {"milestone": max(map(int, points)), "checkpoint": state["latest"]}
         elif dual:
-            candidates = []
-            for p_hash, item in state["evaluated"].items():
-                cp_sum = item["runs"]["argmax"]["cp"]["summary"]
-                h2h_sum = item["h2h"]["summary"]
-                candidates.append(
-                    {
-                        "path": item["checkpoint"],
-                        "update": int(item.get("update", 0)),
-                        "decisions": int(item.get("decisions", 0)),
-                        "policy_hash": p_hash,
-                        "cp_wins": int(cp_sum["W"]),
-                        "h2h_wins": int(h2h_sum["W"]),
-                        "h2h_losses": int(h2h_sum["L"]),
-                        "cp_summary": cp_sum,
-                        "h2h_summary": h2h_sum,
-                    }
-                )
-            state["best"] = select_dual_milestone(candidates, state["baseline_wins"])
+            state["best"] = select_dual_milestone(dual_candidates(state), state["baseline_wins"])
         elif wins > state["best"]["wins"]:
             state["best"] = {
                 "path": result["checkpoint"],
@@ -199,19 +183,6 @@ def finish(config, plan, out):
     if dev_comparison is not None:
         payload[f"{dev_purpose}_comparison"] = dev_comparison
     write_json(out / "confirmation.json", payload)
-
-
-def bot_comparison(out, before, after, opponent):
-    def outcomes(result):
-        directory = out / result["runs"]["argmax"][opponent]["directory"]
-        return collect_paired_outcomes(directory)[:2]
-
-    old, cases = outcomes(before)
-    new, paired = outcomes(after)
-    if cases != paired:
-        raise ValueError("Bot evaluation cases are not paired")
-    return paired_world_bootstrap(old, new, samples=10000, seed=20261103,
-                                  cases=cases, cases_per_world=len(old) // 16)
 
 
 def _confirm_three(config, plan, out, path, purpose):

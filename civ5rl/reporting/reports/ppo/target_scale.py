@@ -9,7 +9,7 @@ from typing import Any
 
 from civ5rl.provenance.common import read_json
 from civ5rl.provenance.jsonl import read_jsonl
-from civ5rl.reporting.markdown import MarkdownReport, format_wdl
+from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl
 
 
 def _report_update_rows(rows: list[dict[str, Any]]) -> Iterator[tuple[object, ...]]:

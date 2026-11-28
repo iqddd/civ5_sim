@@ -20,7 +20,7 @@ from civ5rl.experiments.comparison.turn_protocol import (
 )
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
-from civ5rl.reporting.evaluation_audit import Outcome, classify_outcome
+from civ5rl.protocols.evaluation_outcomes import Outcome, classify_outcome
 
 INTERPRETATION = {
     "primary": "Equal-position mean paired win difference over all fixed candidates, including identical boundary states.",

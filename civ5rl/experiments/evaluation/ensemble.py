@@ -24,8 +24,9 @@ from civ5rl.engine.evaluation.storage import archive_evaluations, readable_evalu
 from civ5rl.engine.runtime.control import RunLock
 from civ5rl.experiments.evaluation.ensemble_match import checked_match
 from civ5rl.provenance.common import configure, file_sha256, read_json, write_json
-from civ5rl.reporting.ensemble_report import report
-from civ5rl.reporting.evaluation_audit import clustered_paired_bootstrap, eval_wdl_summary, load_eval_rows
+from civ5rl.reporting.reports.comparison.ensemble import report
+from civ5rl.protocols.evaluation_bootstrap import clustered_paired_bootstrap
+from civ5rl.protocols.evaluation_outcomes import EvaluationPlan, eval_wdl_summary, load_eval_rows
 from civ5sim.combat_ai import LIBRARY_PATH
 from civ5sim.engine import digest
 
@@ -117,7 +118,7 @@ def _evaluate_side(config, cases, output, runtime, purpose, label, paths):
             output / f"{purpose}-{label}-timing.json",
             {"seconds": perf_counter() - started, "inference": executor.statistics()},
         )
-    return load_eval_rows(folder, plan=cases)
+    return load_eval_rows(folder, plan=EvaluationPlan.from_cases(cases))
 
 
 def _historical_parent(run, cases):
@@ -127,7 +128,7 @@ def _historical_parent(run, cases):
             for record in read_json(run / "evaluations.json").values()
             if record["checkpoint"] == "checkpoints/initial.pt" and record["purpose"] == "development_512"
         )
-        return load_eval_rows(run / baseline["runs"]["argmax"]["cp"]["directory"], plan=cases)
+        return load_eval_rows(run / baseline["runs"]["argmax"]["cp"]["directory"], plan=EvaluationPlan.from_cases(cases))
 
 
 def evaluate_ensemble(run, checkpoints, out):

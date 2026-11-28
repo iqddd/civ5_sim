@@ -8,8 +8,9 @@ from civ5rl.engine.evaluation.replay import verify_replay
 from civ5rl.engine.runtime.telemetry_analysis import analyze_telemetry
 from civ5rl.protocols.imitation import load_episode, validate_case
 from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
-from civ5rl.reporting.evaluation_audit import collect_summary, compare_paired_directories
-from civ5rl.reporting.markdown import format_wdl
+from civ5rl.protocols.evaluation_bootstrap import compare_paired_directories
+from civ5rl.protocols.evaluation_outcomes import collect_summary
+from civ5rl.reporting.core.markdown import format_wdl
 from civ5sim.engine import digest
 
 
@@ -237,11 +238,7 @@ def report(config, out, parent, data, manifest):
                             r
                             for k, r in sorted(actual.items())
                             if (
-                                "D"
-                                if r[0]["winner"] is None
-                                else "W"
-                                if r[0]["winner"] == r[0]["side"]
-                                else "L"
+                                r.outcome
                             )
                             == desired
                         ),
@@ -250,7 +247,7 @@ def report(config, out, parent, data, manifest):
                     if selected is None:
                         checks.append({"group": key, "outcome": desired, "present": False})
                         continue
-                    metric_row, case, path = selected
+                    path = selected.path
                     replay_check = verify_replay(path)
                     checks.append(
                         {

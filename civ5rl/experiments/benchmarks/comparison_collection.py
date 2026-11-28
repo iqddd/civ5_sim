@@ -36,7 +36,7 @@ from civ5rl.experiments.comparison.rollout_collection import KIND as COLLECTION_
 from civ5rl.experiments.comparison.rollout_collection import load_config
 from civ5rl.experiments.comparison.rollout_fit import KIND as FIT_KIND
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, seed_for, write_json
-from civ5rl.reporting.comparison_benchmarks import write_collection_report
+from civ5rl.reporting.reports.comparison.benchmarks import write_collection_report
 
 
 class FixedBudget:

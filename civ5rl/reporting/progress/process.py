@@ -1,4 +1,4 @@
-"""Process lifecycle recording and local/SSH viewing of normalized progress."""
+"""Process lifecycle recording and viewing of normalized progress."""
 
 from __future__ import annotations
 
@@ -9,13 +9,12 @@ import sys
 import threading
 import time
 from datetime import UTC, datetime
-from pathlib import Path
 from uuid import uuid4
 
-from civ5rl.deploy.remote import _connection, _read, _remote_path, _ssh_json
-from civ5rl.reporting.progress import estimate, format_progress
-from civ5rl.reporting.progress_adapters import adapter_for
-from civ5rl.reporting.progress_source import ArtifactSource
+from civ5rl.provenance.common import write_json
+from civ5rl.reporting.progress.model import estimate, format_progress
+from civ5rl.reporting.progress.adapters import adapter_for
+from civ5rl.reporting.progress.source import ArtifactSource
 
 
 def collect_progress(source, *, alpha=0.1, exclude_compilation=False):
@@ -47,13 +46,6 @@ def collect_progress(source, *, alpha=0.1, exclude_compilation=False):
                     "Process heartbeat is stale; a fresh artifact read does not confirm that training is alive."
                 )
     return result
-
-
-def _atomic_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
 
 
 class ProcessProgress:
@@ -111,7 +103,7 @@ class ProcessProgress:
             return  # Do not create output before the runner initializes it.
         directory = self.source.directory / "derived/progress"
         if not self.published:
-            _atomic_json(directory / "session.json", self.session)
+            write_json(directory / "session.json", self.session)
             self.published = True
         result = collect_progress(self.source)
         result["process"] = {**self.session, "running": running, "error": error}
@@ -126,7 +118,7 @@ class ProcessProgress:
             result["status"] = "interrupted" if error == "KeyboardInterrupt" else "technical_error"
             result["eta_assumes_resume"] = True
             result["estimated_finish_at"] = None
-        _atomic_json(directory / "latest.json", result)
+        write_json(directory / "latest.json", result)
 
     def _safe_publish(self, running, error=None):
         try:
@@ -149,39 +141,9 @@ class ProcessProgress:
             self._safe_publish(False, exc_type.__name__ if exc_type else None)
 
 
-def remote_progress(deployment_dir, *, alpha=0.1, exclude_compilation=False):
-    deployment = _read(Path(deployment_dir) / "deployment.json")
-    if deployment.get("instance_deleted"):
-        raise ValueError("Instance was deleted; inspect the pulled local run with --run")
-    root = _remote_path(deployment["remote_project"])
-    # Compute on the host: only the small normalized result crosses SSH, without
-    # pulling ledgers, checkpoints, or starting models/simulations.
-    code = """
-import json, sys
-from pathlib import Path
-p = json.load(sys.stdin)
-sys.path.insert(0, p['root'])
-from civ5rl.reporting.progress_source import ArtifactSource
-from civ5rl.reporting.progress_process import collect_progress
-source = ArtifactSource(Path(p['root']) / p['output'])
-print(json.dumps(collect_progress(source, alpha=p['alpha'], exclude_compilation=p['exclude_compilation']), allow_nan=False))
-"""
-    return _ssh_json(
-        _connection(deployment["instance"]),
-        code,
-        {
-            "root": root,
-            "output": deployment["output"],
-            "alpha": alpha,
-            "exclude_compilation": exclude_compilation,
-        },
-    )
-
-
 def watch_progress(
     *,
-    run=None,
-    deployment=None,
+    fetch,
     watch=False,
     interval=900,
     alpha=0.1,
@@ -192,16 +154,11 @@ def watch_progress(
         raise ValueError("Interval must be positive and finite")
     if not math.isfinite(alpha) or not 0 < alpha <= 1:
         raise ValueError("Require 0 < alpha <= 1")
-    source = ArtifactSource(run) if run is not None else None
     result = None
     try:
         while True:
             try:
-                result = (
-                    collect_progress(source, alpha=alpha, exclude_compilation=exclude_compilation)
-                    if source
-                    else remote_progress(deployment, alpha=alpha, exclude_compilation=exclude_compilation)
-                )
+                result = fetch(alpha=alpha, exclude_compilation=exclude_compilation)
             except Exception as error:  # noqa: BLE001 - watch mode retries transport and observation errors
                 if not watch:
                     raise

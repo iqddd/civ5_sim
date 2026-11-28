@@ -5,9 +5,9 @@ from __future__ import annotations
 from civ5rl.engine.evaluation.replay import verify_replay
 from civ5rl.protocols.imitation import load_episode
 from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
-from civ5rl.reporting.evaluation_audit import compare_paired_directories
-from civ5rl.reporting.markdown import format_wdl
-from civ5rl.reporting.plot import pyplot
+from civ5rl.protocols.evaluation_bootstrap import compare_paired_directories
+from civ5rl.reporting.core.markdown import format_wdl
+from civ5rl.reporting.core.plot import pyplot
 
 
 def relative(path):

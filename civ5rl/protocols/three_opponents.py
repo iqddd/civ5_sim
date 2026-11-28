@@ -20,6 +20,11 @@ def meets(entry, minimum):
     return cpv2 >= minimum and cp >= minimum and balance >= 0
 
 
+def joint_score(cpv2_wins, cp_wins, h2h_balance):
+    """Score a Development checkpoint against the two CP win targets."""
+    return 2 * (cpv2_wins - DEV_TARGET) + (cp_wins - DEV_TARGET) + h2h_balance / 2
+
+
 def select(points, *, continuation=None):
     baseline = points["0"]
     baseline_v2, baseline_cp, _ = results(baseline)
@@ -38,8 +43,7 @@ def select(points, *, continuation=None):
             continue
         minimum_slice = min(series["slices"]["placement"][placement]["W"]
                             for series in (item, item["cpv2"]) for placement in ("contact", "separated"))
-        twice_j = 4 * (cpv2 - DEV_TARGET) + 2 * (cp - DEV_TARGET) + balance
-        rank = (meets(item, DEV_TARGET), twice_j, minimum_slice, int(point))
+        rank = (meets(item, DEV_TARGET), joint_score(cpv2, cp, balance), minimum_slice, int(point))
         candidates.append((rank, item, cpv2, cp, balance))
     if not candidates:
         return {"path": baseline["checkpoint"], "wins": baseline_cp, "update": 0,
@@ -47,7 +51,7 @@ def select(points, *, continuation=None):
     rank, item, cpv2, cp, balance = max(candidates, key=lambda candidate: candidate[0])
     return {"path": item["checkpoint"], "wins": cp, "update": item["update"],
             "policy_hash": item["policy_hash"], "selection_rule": "three_opponents", "milestone": rank[-1],
-            "J": rank[1] / 2, "cpv2_wins": cpv2, "cp_wins": cp, "h2h_balance": balance,
+            "J": rank[1], "cpv2_wins": cpv2, "cp_wins": cp, "h2h_balance": balance,
             "cpv2_gain": cpv2 - baseline_v2, "cp_gain": cp - baseline_cp}
 
 

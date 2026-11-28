@@ -39,7 +39,7 @@ from civ5rl.engine.runtime.transactions import atomic_torch_save
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.rng import capture_rng, restore_rng
-from civ5rl.reporting.action_value import report
+from civ5rl.reporting.reports.comparison.action_value import report
 
 KIND = "rl01.action_value"
 SHUFFLE_NAMESPACE = "c2p_action_value_shuffle_v1"

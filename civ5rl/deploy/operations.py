@@ -668,10 +668,14 @@ def extend_remote_budget(directory, additional_seconds, reason, *, request_id=No
     print(f"Budget request ID: {request_id}", file=sys.stderr, flush=True)
     code = """
 import json, sys
+from importlib.util import find_spec
 from pathlib import Path
 p=json.load(sys.stdin)
 sys.path.insert(0,p['root'])
-from civ5rl.reporting.operations import extend_budget
+if find_spec("civ5rl.reporting.operations") is None:
+    from civ5rl.engine.runtime.budget import extend_budget
+else:
+    from civ5rl.reporting.operations import extend_budget
 result=extend_budget(Path(p['root'])/p['output'],p['seconds'],p['reason'],request_id=p['request_id'])
 print(json.dumps(result,allow_nan=False))
 """
@@ -760,11 +764,11 @@ def pull(directory, *, delete_instance=False, transport=None):
             if final_run:
                 audit = _read(audit_dir / "audit.json")
             else:
-                from civ5rl.reporting.operations import audit_run
+                from civ5rl.reporting.snapshots.audit_report import audit_run
 
                 audit = audit_run(destination, audit_dir)
                 if audit["status"] == "passed" and _read(destination / "status.json").get("status") in ("complete", "completed", "finished", "closed"):
-                    from civ5rl.reporting.evaluation_storage import archive_evaluations
+                    from civ5rl.engine.evaluation.storage import archive_evaluations
 
                     archive_evaluations(destination)
             deployment["run_started"] = any(

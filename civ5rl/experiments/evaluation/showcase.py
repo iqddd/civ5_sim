@@ -13,8 +13,8 @@ from civ5rl.engine.evaluation.replay import verify_replay
 from civ5rl.protocols.imitation import search_config
 from civ5rl.protocols.turn_reset import mode
 from civ5rl.provenance.common import configure, file_sha256, read_json, write_json
-from civ5rl.reporting.evaluation_audit import classify_outcome
-from civ5rl.reporting.markdown import format_wdl
+from civ5rl.protocols.evaluation_outcomes import classify_outcome
+from civ5rl.reporting.core.markdown import format_wdl
 from civ5sim.combat_ai import LIBRARY_PATH, Planner
 from civ5sim.cp_agent import CPAgent
 from civ5sim.cpv2_agent import CPv2Agent

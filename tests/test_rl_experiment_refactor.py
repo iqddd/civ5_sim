@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 
 from civ5rl.engine.runtime.telemetry_analysis import analyze_telemetry
-from civ5rl.reporting.evaluation_audit import paired_world_bootstrap
+from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
+from civ5rl.protocols.evaluation_outcomes import CaseKey
 from civ5rl.provenance.lineage import verify_parent_lineage
 
 
@@ -32,7 +33,7 @@ class ExperimentRefactorTests(unittest.TestCase):
             self.assertEqual(analyze_telemetry(path)["windows"], [])
 
     def test_bootstrap_requires_pairs_and_records_arguments(self):
-        before = {(i, j, j % 2): 0 for i in range(16) for j in range(4)}
+        before = {CaseKey(i, j, j % 2): 0 for i in range(16) for j in range(4)}
         after = {key: 1 for key in before}
         result = paired_world_bootstrap(before, after, samples=29, seed=77)
         self.assertEqual((result["delta"], result["CI95"]), (1, [1, 1]))

@@ -1,0 +1,1 @@
+"""Shared reports interfaces."""

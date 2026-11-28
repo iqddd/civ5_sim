@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from time import monotonic, sleep
 
 from civ5rl.engine.runtime import is_int_at_least
 from civ5rl.engine.runtime.counters import TrainingCounters as TrainingCounters
-from civ5rl.provenance.common import file_sha256, write_json
+from civ5rl.provenance.common import file_sha256, read_json, write_json
 
 if os.name == "nt":
     import msvcrt
@@ -20,6 +22,18 @@ else:
 class RunLock:
     def __init__(self, directory, filename="run.lock"):
         self.path = Path(directory) / filename
+
+    @classmethod
+    @contextmanager
+    def try_lock(cls, directory, filename="run.lock"):
+        """Yield the acquisition error or None, holding the lock on success."""
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(cls(directory, filename))
+            except (RuntimeError, OSError) as exc:
+                yield exc
+            else:
+                yield None
 
     def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -224,3 +238,36 @@ def close_run(directory, reason):
             {"status": "closed_by_user", "closure": "closure.json"},
         )
         return closure
+
+
+@contextmanager
+def wait_for_terminal_boundary(directory, *, timeout=60, poll=1):
+    """Yield the saved terminal status with the writer lock still held."""
+    if timeout < 0 or poll <= 0:
+        raise ValueError("timeout must be nonnegative and poll must be positive")
+    directory = Path(directory)
+    lock_path = directory / "run.lock"
+    if not lock_path.is_file() or not lock_path.stat().st_size:
+        raise ValueError("Existing run lock file is required to wait safely")
+    deadline = monotonic() + timeout
+    terminal = {
+        "paused",
+        "complete",
+        "closed_by_user",
+        "technical_error",
+        "invalid_dataset",
+        "training_complete",
+    }
+    while True:
+        with RunLock.try_lock(directory) as error:
+            if error is None:
+                status = read_json(directory / "status.json", default={}).get("status")
+                if status in terminal:
+                    yield status
+                    return
+            elif not isinstance(error, RuntimeError):
+                raise error
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"Run did not reach an inactive terminal boundary in {timeout}s")
+        sleep(min(poll, remaining))

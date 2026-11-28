@@ -8,7 +8,7 @@ from pathlib import Path
 
 from civ5rl.provenance.common import read_json, write_json
 from civ5rl.provenance.jsonl import read_jsonl
-from civ5rl.reporting.output_paths import derived_output
+from civ5rl.provenance.paths import derived_output
 
 
 def _account(rows, active_seconds):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from civ5rl.provenance.common import write_json
-from civ5rl.reporting.markdown import MarkdownReport, format_wdl
+from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl
 
 
 def write_incomplete_report(out, setting, rows):

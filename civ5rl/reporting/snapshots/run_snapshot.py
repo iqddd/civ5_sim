@@ -8,10 +8,10 @@ from pathlib import Path
 
 from civ5rl.engine.runtime.telemetry_analysis import read_live_jsonl, summarize_performance
 from civ5rl.provenance.common import write_json
-from civ5rl.reporting.markdown import format_wdl
-from civ5rl.reporting.output_paths import derived_output
-from civ5rl.reporting.plot import pyplot
-from civ5rl.reporting.telemetry import performance_markdown
+from civ5rl.reporting.core.markdown import format_wdl
+from civ5rl.provenance.paths import derived_output
+from civ5rl.reporting.core.plot import pyplot
+from civ5rl.reporting.stats.telemetry import performance_markdown
 
 
 def _read(path, default):

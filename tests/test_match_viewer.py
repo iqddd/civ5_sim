@@ -214,7 +214,7 @@ class MatchViewerTests(unittest.TestCase):
         from civ5rl.core.observation import ObservationEncoder
         from civ5rl.core.schema import GLOBAL
         from civ5rl.core.variants import PolicyVariant
-        from civ5rl.reporting.viewer_policy import ViewerPolicies
+        from civ5rl.viewer.policy import ViewerPolicies
 
         path, _, _ = self.write_replay(self.root / "continued")
         replay = json.loads(path.read_text(encoding="utf-8"))

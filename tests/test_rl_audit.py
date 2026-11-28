@@ -9,13 +9,13 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from civ5rl.reporting.evaluation_audit import clustered_paired_bootstrap
+from civ5rl.protocols.evaluation_bootstrap import clustered_paired_bootstrap
 from civ5rl.provenance.audit import (
     verify_checkpoint_chain,
     verify_ppo_ledger,
     write_artifact_hashes,
 )
-from civ5rl.reporting.evaluation_audit import eval_wdl_summary, load_eval_rows
+from civ5rl.protocols.evaluation_outcomes import CaseKey, EvaluationPlan, LoadedMatch, eval_wdl_summary, load_eval_rows
 from civ5sim.engine import digest
 
 
@@ -25,19 +25,21 @@ class AuditTests(unittest.TestCase):
         for world in range(2):
             for case_id, placement in enumerate(("contact", "separated")):
                 for side in (0, 1):
-                    key = (world, case_id, side)
+                    key = CaseKey(world, case_id, side)
                     case = {"placement": placement}
-                    before[key] = ({"side": side, "winner": 1 - side}, case, None)
-                    after[key] = (
+                    before[key] = LoadedMatch(key, {"side": side, "winner": 1 - side}, case, Path("before"))
+                    after[key] = LoadedMatch(
+                        key,
                         {"side": side, "winner": side if world else 1 - side},
                         case,
-                        None,
+                        Path("after"),
                     )
         result = clustered_paired_bootstrap(before, after, clusters=2, samples=10000)
         assert result["delta"] == 0.5
         assert result["CI95"] == [0.0, 1.0]
         assert result["transitions"]["L"]["W"] == 4
-        after[(0, 0, 0)] = (after[(0, 0, 0)][0], {"placement": "separated"}, None)
+        key = CaseKey(0, 0, 0)
+        after[key] = LoadedMatch(key, after[key].metric, {"placement": "separated"}, after[key].path)
         with self.assertRaisesRegex(ValueError, "metadata"):
             clustered_paired_bootstrap(before, after, clusters=2)
 
@@ -71,7 +73,7 @@ class AuditTests(unittest.TestCase):
             root = Path(temp)
             write_match(root / "m0", 0, 0, 0, winner=0)
             write_match(root / "m1", 0, 0, 1, winner=0)
-            plan = {"validation_cases": [{"parent_world": 0, "case_id": 0}]}
+            plan = EvaluationPlan.from_manifest({"validation_cases": [{"parent_world": 0, "case_id": 0}]})
             rows = load_eval_rows(root, expected_n=2, plan=plan)
             self.assertEqual(
                 eval_wdl_summary(rows),
@@ -79,7 +81,7 @@ class AuditTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "do not match evaluation plan"):
                 load_eval_rows(
-                    root, plan={"cases": [{"parent_world": 0, "case_id": 0, "learner_side": 0}]}
+                    root, plan=EvaluationPlan.from_cases([{"parent_world": 0, "case_id": 0, "learner_side": 0}])
                 )
             write_match(root / "dup", 0, 0, 0, winner=0)
             with self.assertRaisesRegex(ValueError, "Duplicate evaluation match"):

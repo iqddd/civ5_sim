@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from civ5rl.provenance.common import ROOT, read_json
-from civ5rl.reporting.markdown import MarkdownReport
-from civ5rl.reporting.plot import pyplot
+from civ5rl.reporting.core.markdown import MarkdownReport
+from civ5rl.reporting.core.plot import pyplot
 
 
 def _acceptance_rows(rows: Sequence[dict[str, Any]]) -> Iterable[tuple[object, ...]]:

@@ -11,7 +11,7 @@ from pathlib import Path
 import torch
 
 from civ5rl.provenance.common import read_json
-from civ5rl.reporting.storage import pack_verified
+from civ5rl.engine.runtime.storage import pack_verified
 
 
 def top_cuda_operators(trace, limit=12):

@@ -8,10 +8,10 @@ from typing import Any
 from civ5rl.protocols.ppo_after_imitation import controlled
 from civ5rl.provenance.common import read_json
 from civ5rl.provenance.jsonl import read_jsonl
-from civ5rl.reporting.markdown import MarkdownReport, format_wdl
-from civ5rl.reporting.plot import pyplot
-from civ5rl.reporting.ppo_controlled_checks import extend_report
-from civ5rl.reporting.telemetry import write_ppo_gpu_analysis
+from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl
+from civ5rl.reporting.core.plot import pyplot
+from civ5rl.reporting.reports.ppo.controlled import extend_report
+from civ5rl.reporting.stats.telemetry import write_ppo_gpu_analysis
 
 
 def _render_report(

@@ -9,10 +9,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from civ5rl.reporting.progress import Observation, Sample, Stage, estimate
-from civ5rl.reporting.progress_adapters import ADAPTERS
-from civ5rl.reporting.progress_process import ProcessProgress, collect_progress
-from civ5rl.reporting.progress_source import ArtifactSource
+from civ5rl.reporting.progress.model import Observation, Sample, Stage, estimate
+from civ5rl.reporting.progress.adapters import ADAPTERS
+from civ5rl.reporting.progress.process import ProcessProgress, collect_progress
+from civ5rl.reporting.progress.source import ArtifactSource
 
 
 class ProgressTests(unittest.TestCase):

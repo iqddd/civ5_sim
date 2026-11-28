@@ -49,13 +49,13 @@ from civ5rl.provenance.common import file_sha256 as file_hash
 from civ5rl.provenance.identity import policy_hash
 from civ5rl.provenance.jsonl import append_jsonl
 from civ5rl.provenance.validation import validate_config
-from civ5rl.reporting.evaluation_audit import (
+from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
+from civ5rl.protocols.evaluation_outcomes import (
     collect_paired_outcomes,
     match_summary,
-    paired_world_bootstrap,
     select_outcome_representatives,
 )
-from civ5rl.reporting.ppo_after_imitation import report
+from civ5rl.reporting.reports.ppo.after_imitation import report
 from civ5sim.engine import digest
 
 if TYPE_CHECKING:

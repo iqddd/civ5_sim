@@ -11,8 +11,8 @@ from civ5rl.engine.ppo.adam import expected_counters, uses_grouped_adam
 from civ5rl.engine.runtime.telemetry_analysis import summarize_performance
 from civ5rl.provenance.common import read_json, write_json
 from civ5rl.provenance.jsonl import read_jsonl
-from civ5rl.reporting.markdown import MarkdownReport, format_wdl
-from civ5rl.reporting.telemetry import performance_markdown
+from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl
+from civ5rl.reporting.stats.telemetry import performance_markdown
 
 
 def _development_rows(state: dict[str, Any], *, dual: bool) -> Iterator[tuple[object, ...]]:
@@ -66,7 +66,7 @@ def _write_performance_reports(out: Path) -> None:
 
 
 def _report_three(out, state):
-    from civ5rl.protocols.three_opponents import results
+    from civ5rl.protocols.three_opponents import joint_score, results
 
     lines = MarkdownReport(["# C2PA против CPv2, CP и u0", "",
                             f"{state['decisions']:,} решений learner, {state['rollouts']} rollout, {state['optimizer_steps']} принятых шагов Adam.",
@@ -77,7 +77,7 @@ def _report_three(out, state):
                     ("right", "left", "right", "right", "right", "right"),
                     ((point, row["checkpoint"], format_wdl(row["cpv2"]["runs"]["argmax"]["cpv2"]["summary"]),
                       format_wdl(row["runs"]["argmax"]["cp"]["summary"]), format_wdl(row["h2h"]["summary"]),
-                      2 * (v2 - 384) + (cp - 384) + balance / 2)
+                      joint_score(v2, cp, balance))
                      for point, row in points.items() for v2, cp, balance in (results(row),)))
         lines += ["", f"Выбран `{state['best']['path']}`."]
     for filename in ("confirmation-first.json", "confirmation.json"):

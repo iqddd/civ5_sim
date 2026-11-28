@@ -44,12 +44,9 @@ from civ5rl.provenance.common import (
     seed_for,
     write_json,
 )
-from civ5rl.reporting.evaluation_audit import (
-    collect_paired_outcomes,
-    paired_world_bootstrap,
-    select_outcome_representatives,
-)
-from civ5rl.reporting.ppo_target_scale import report, write_invalid_dataset_report
+from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
+from civ5rl.protocols.evaluation_outcomes import collect_paired_outcomes, select_outcome_representatives
+from civ5rl.reporting.reports.ppo.target_scale import report, write_invalid_dataset_report
 from civ5sim.engine import UNIT_TYPES, digest
 
 

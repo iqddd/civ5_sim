@@ -40,8 +40,8 @@ from civ5rl.protocols.imitation_invariants import (
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.lineage import current_parent_lineage, verify_existing_run
-from civ5rl.reporting.evaluation_audit import collect_summary
-from civ5rl.reporting.imitation_continuation import report as write_report
+from civ5rl.protocols.evaluation_outcomes import collect_summary
+from civ5rl.reporting.reports.imitation.continuation import report as write_report
 
 
 def initialize(config, out):

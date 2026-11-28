@@ -104,7 +104,7 @@ def main(argv=None):
         config = module.load_config(args.config)
     from civ5rl.provenance.execution import execution_session
     execution_session(out,args.phase)
-    from civ5rl.reporting.progress_process import ProcessProgress
+    from civ5rl.reporting.progress.process import ProcessProgress
     from civ5rl.engine.evaluation.executor import evaluation_options
 
     progress = ProcessProgress(out, config) if args.phase in ("collect", "train", "run", "resume", "evaluate") else nullcontext()
@@ -118,7 +118,7 @@ def _execute(args, config, kind, module, out, workers):
         return module.run(args.phase, config, out, workers, args.device, args.cycle)
     if kind != "rl01.cp_imitation":
         return module.run(args.phase, config, out, workers, args.device)
-    from civ5rl.reporting.cp_imitation import report
+    from civ5rl.reporting.reports.imitation.pilot import report
 
     if args.phase != "report":
         manifest, identity = module.initialize(config, out)

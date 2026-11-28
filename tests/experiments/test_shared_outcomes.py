@@ -10,7 +10,8 @@ from civ5rl.experiments.evaluation.paired import (
     evaluate_paired_dev512,
     run_chunked_pool,
 )
-from civ5rl.reporting.evaluation_audit import (
+from civ5rl.protocols.evaluation_outcomes import (
+    CaseKey,
     MatchRow,
     classify_outcome,
     collect_paired_outcomes,
@@ -75,16 +76,16 @@ def test_pair_key_source_is_independent_of_outcome(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Duplicate evaluation case"):
         collect_paired_outcomes(tmp_path, check_duplicates=True)
     assert collect_paired_outcomes(tmp_path) == (
-        {(9, "01", 0): 0},
-        {(9, "01", 0): case},
-        {(9, "01", 0): "D"},
+        {CaseKey(9, "01", 0): 0},
+        {CaseKey(9, "01", 0): case},
+        {CaseKey(9, "01", 0): "D"},
     )
     assert collect_paired_outcomes(
         tmp_path, side_source="metrics", check_duplicates=True
     ) == (
-        {(9, "01", 0): 1, (9, "01", 1): 0},
-        {(9, "01", 0): case, (9, "01", 1): case},
-        {(9, "01", 0): "W", (9, "01", 1): "D"},
+        {CaseKey(9, "01", 0): 1, CaseKey(9, "01", 1): 0},
+        {CaseKey(9, "01", 0): case, CaseKey(9, "01", 1): case},
+        {CaseKey(9, "01", 0): "W", CaseKey(9, "01", 1): "D"},
     )
     assert select_outcome_representatives(tmp_path) == {"W": winning, "D": drawing}
     assert not verify_match_artifacts(winning)

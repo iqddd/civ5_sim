@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from civ5rl.deploy import operations as remote
 from civ5rl.deploy import worker
 from civ5rl.engine.runtime.control import RunLock
-from civ5rl.reporting.operations import audit_run
+from civ5rl.reporting.snapshots.audit_report import audit_run
 from tools.ctl_rl import main as ctl
 from tools.remote_rl import main as remote_cli
 
@@ -295,7 +295,7 @@ class ManagementTests(unittest.TestCase):
                     "local_dir": str(mirror), "remote_sync_dir": transfer["remote_upload"],
                 },
             }
-            with patch("civ5rl.reporting.operations.audit_run", side_effect=server_audit) as run_audit:
+            with patch("civ5rl.reporting.snapshots.audit_report.audit_run", side_effect=server_audit) as run_audit:
                 publish_final_run(server, mirror, transfer["token"])
                 archive = (mirror / "final/run/evaluation.storage/json.7z").read_bytes()
                 write(deploy / job["result"], result)

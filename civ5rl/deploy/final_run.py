@@ -23,7 +23,7 @@ def _link_or_copy(source, destination):
 
 def publish_final_run(run, mirror, token):
     """Prepare an immutable post-sync bundle after the runner has exited."""
-    from civ5rl.reporting.operations import audit_run
+    from civ5rl.reporting.snapshots.audit_report import audit_run
 
     run, mirror = Path(run).resolve(), Path(mirror)
     status_path = run / "status.json"

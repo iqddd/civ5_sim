@@ -24,7 +24,7 @@ from civ5rl.experiments._shared.lifecycle import (
     PersistedActiveSessionClock,
     experiment_run_guard,
 )
-from civ5rl.reporting.markdown import MarkdownReport, format_wdl, render_table
+from civ5rl.reporting.core.markdown import MarkdownReport, format_wdl, render_table
 from civ5rl.provenance.identity import policy_hash
 from civ5rl.provenance.common import read_json, write_json
 

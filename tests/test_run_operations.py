@@ -11,7 +11,7 @@ from civ5rl.engine.runtime.control import (
     request_pause,
     target_bc_evaluation_due,
 )
-from civ5rl.reporting.snapshot import build_snapshot
+from civ5rl.reporting.snapshots.run_snapshot import build_snapshot
 
 
 def write(path, value):
@@ -21,7 +21,7 @@ def write(path, value):
 class OperationsTest(unittest.TestCase):
     def test_budget_extension_preserves_config_and_spent_time(self):
         from civ5rl.experiments.ppo.after_target_bc.boundary import ActiveClock
-        from civ5rl.reporting.operations import extend_budget
+        from civ5rl.engine.runtime.budget import extend_budget
 
         with tempfile.TemporaryDirectory() as tmp:
             root, state = self.fixture(tmp)
@@ -135,7 +135,7 @@ class OperationsTest(unittest.TestCase):
 
     def test_snapshot_preserves_purpose_series_in_data_and_plot(self):
         from matplotlib.axes import Axes
-        from civ5rl.reporting.snapshot import write_snapshot
+        from civ5rl.reporting.snapshots.run_snapshot import write_snapshot
 
         with tempfile.TemporaryDirectory() as tmp:
             root, state = self.fixture(tmp)

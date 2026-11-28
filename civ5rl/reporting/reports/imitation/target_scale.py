@@ -10,8 +10,8 @@ from typing import Any
 from civ5rl.engine.runtime.telemetry_analysis import analyze_telemetry
 from civ5rl.protocols.imitation_target_scale import C2_KIND, MORE_DATA_KIND
 from civ5rl.provenance.common import read_json, write_json
-from civ5rl.reporting.markdown import Alignment, MarkdownReport, format_wdl
-from civ5rl.reporting.plot import pyplot
+from civ5rl.reporting.core.markdown import Alignment, MarkdownReport, format_wdl
+from civ5rl.reporting.core.plot import pyplot
 
 
 def render_learning_curves_plot(

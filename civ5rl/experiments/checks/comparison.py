@@ -33,7 +33,7 @@ from civ5rl.experiments.comparison.rollout_fit import collect, prepare
 from civ5rl.experiments.imitation.helpers import assert_equal
 from civ5rl.provenance.common import configure, file_sha256, read_json, write_json
 from civ5rl.provenance.rng import capture_rng, restore_rng
-from civ5rl.reporting.comparison_benchmarks import write_precheck_report
+from civ5rl.reporting.reports.comparison.benchmarks import write_precheck_report
 
 
 def check_fit_gate(cfg, out, example, anchors):

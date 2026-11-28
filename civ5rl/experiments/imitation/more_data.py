@@ -48,8 +48,8 @@ from civ5rl.protocols.imitation_invariants import (
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.lineage import current_parent_lineage, verify_existing_run
-from civ5rl.reporting.evaluation_audit import collect_summary
-from civ5rl.reporting.imitation_more_data import report
+from civ5rl.protocols.evaluation_outcomes import collect_summary
+from civ5rl.reporting.reports.imitation.more_data import report
 from civ5sim.engine import digest
 
 

@@ -98,7 +98,7 @@ def main(argv=None):
 
     execution_session(out, args.phase, reopening=args.continue_after_dual_target)
     from civ5rl.engine.evaluation.executor import evaluation_options
-    from civ5rl.reporting.progress_process import ProcessProgress
+    from civ5rl.reporting.progress.process import ProcessProgress
 
     progress = (
         ProcessProgress(out, config)
