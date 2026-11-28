@@ -209,6 +209,7 @@ class ThreeOpponentTests(unittest.TestCase):
         for epochs, steps, replay_kl, passed, retry in (
             (1, 36, 0.0, True, False), (0, 36, 0.0, False, True),
             (1, 35, 0.0, False, True), (1, 36, None, False, False),
+            (None, 0, None, False, True),
         ):
             with self.subTest(epochs=epochs, steps=steps, replay_kl=replay_kl), TemporaryDirectory() as directory:
                 out = Path(directory)
@@ -221,12 +222,12 @@ class ThreeOpponentTests(unittest.TestCase):
                     "M4": {"explained_variance": 0.45, "mse": 0.15},
                     "after_R2": {"explained_variance": 0.5, "mse": 0.14},
                 }})
-                for rollout in (1, 2, 3):
-                    append_jsonl(out / "updates.jsonl", {"rollout": rollout, "ppo": {
-                        "optimizer_steps": steps if rollout == 2 else 54,
-                        "epochs_completed": epochs if rollout == 2 else 3,
-                        "pre_update_kl": replay_kl if rollout == 2 else 0.0, "PPO_skipped": False,
-                    }})
+                complete = {"optimizer_steps": 54, "epochs_completed": 3, "pre_update_kl": 0.0, "PPO_skipped": False}
+                middle = {"optimizer_steps": steps, "pre_update_kl": replay_kl, "PPO_skipped": epochs is None}
+                if epochs is not None:
+                    middle["epochs_completed"] = epochs
+                for rollout, ppo in enumerate((complete, middle, complete), start=1):
+                    append_jsonl(out / "updates.jsonl", {"rollout": rollout, "ppo": ppo})
                 report = pilot_report(out)
                 self.assertEqual(report["passed"], passed)
                 self.assertEqual(report["retry_for_update_completeness"], retry)

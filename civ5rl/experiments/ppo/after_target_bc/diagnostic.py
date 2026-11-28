@@ -270,7 +270,7 @@ def _round_exchange_pilot_report(out, rows, updates, first, config):
     steps = [item["optimizer_steps"] for item in ppo]
     minimum = config["experiment"].get("pilot_min_accepted_steps")
     if minimum is not None:
-        completed = [item["epochs_completed"] for item in ppo]
+        completed = [item.get("epochs_completed", 0) for item in ppo]
         complete = all(epochs >= 1 and accepted >= minimum for epochs, accepted in zip(completed, steps, strict=True))
         # A non-skipped update only produces precheck metrics after replay validation succeeds.
         replay_ok = all(not item["PPO_skipped"] and item.get("pre_update_kl") is not None for item in ppo)
