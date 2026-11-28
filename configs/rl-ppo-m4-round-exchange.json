@@ -41,8 +41,8 @@
       "target_gpu_step_seconds": 0.35,
       "target_gpu_kl_check_seconds": 1.25,
       "target_collection_decisions_per_second": 2200,
-      "expected_kl_checks_per_rollout": 7,
-      "expected_replayed_steps_per_rollout": null
+      "expected_kl_checks_per_rollout": 17,
+      "expected_replayed_steps_per_rollout": 10
     }
   }
 }

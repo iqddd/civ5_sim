@@ -4,6 +4,7 @@
   "self_play": {"namespace": "ppo_m4_round_exchange_pilot_v1_opponent"},
   "experiment": {
     "pilot_only": true,
+    "time_budget_check": {"expected_kl_checks_per_rollout": 7, "expected_replayed_steps_per_rollout": null},
     "training_namespace": "ppo_m4_round_exchange_pilot_v1_training",
     "shuffle_namespace": "ppo_m4_round_exchange_pilot_v1_shuffle",
     "torch_namespace": "ppo_m4_round_exchange_pilot_v1_torch",

@@ -216,7 +216,7 @@ class ThreeOpponentTests(unittest.TestCase):
             result["decisions"] = int(point)
             result["cpv2"].update(purpose="development_512", checkpoint=result["checkpoint"],
                                   policy_hash=result["policy_hash"])
-        experiment = {"milestones": milestones, "early_gain_decisions": 3, "early_gain_rule": rule}
+        config = {"experiment": {"milestones": milestones, "early_gain_decisions": 3, "early_gain_rule": rule}}
         state = {"three_opponent_points": points,
                  "development_points": {key: points[key]["policy_hash"] for key in ("1", "2", "3")},
                  "decisions": 3, "latest": points["3"]["checkpoint"], "early_gain_required_wins": 288,
@@ -227,15 +227,59 @@ class ThreeOpponentTests(unittest.TestCase):
             write_json(directory / "manifest.json", {})
             write_json(directory / "selected.json", {**state["best"], "model_name": "example@3Mi"})
             append_jsonl(directory / "updates.jsonl", {"rollout": 3, "total_decisions": 3})
-            _three_opponent_confirmation_check(directory, state, confirmation, experiment)
+            _three_opponent_confirmation_check(directory, state, confirmation, config)
             with self.assertRaisesRegex(ValueError, "threshold differs"):
                 _three_opponent_confirmation_check(directory, {**state, "early_gain_required_wins": 287},
-                                                   confirmation, experiment)
+                                                   confirmation, config)
             with self.assertRaisesRegex(ValueError, "stop differs"):
                 _three_opponent_confirmation_check(directory, {**state, "stop_reason": "decision_limit"},
-                                                   confirmation, experiment)
+                                                   confirmation, config)
             with self.assertRaisesRegex(ValueError, "last committed rollout"):
-                _three_opponent_confirmation_check(directory, {**state, "decisions": 4}, confirmation, experiment)
+                _three_opponent_confirmation_check(directory, {**state, "decisions": 4}, confirmation, config)
+
+    def test_confirmation_uses_the_evaluation_reference_for_branches_and_extensions(self):
+        from civ5rl.provenance import audit
+        from civ5rl.provenance.common import write_json
+
+        points = {"0": entry(0, 273, 394, 0), "1": entry(1, 302, 395, 2)}
+        best = protocol.select(points)
+        state = {"three_opponent_points": points, "development_points": {}, "best": best}
+        comparison = {"delta": 0.1, "CI95": [0.05, 0.15]}
+        bootstrap = {"W": 132, "D": 10, "L": 114, **comparison}
+        promotion = {"promoted": True, "dual_target_confirmed": True}
+
+        def bot(path, fingerprint, opponent):
+            return {"checkpoint": path, "policy_hash": fingerprint, "purpose": "confirmation",
+                    "runs": {"argmax": {opponent: {"directory": f"evaluation/{fingerprint}/{opponent}",
+                                                    "summary": {"W": 195}}}}}
+
+        with TemporaryDirectory() as directory:
+            directory = Path(directory)
+            write_json(directory / "manifest.json", {"confirmation": [{"case_hash": "case"}]})
+            write_json(directory / "selected.json", best)
+            with (
+                patch.object(audit, "collect_paired_outcomes", return_value=({}, {0: {"case_hash": "case"}}, {})),
+                patch.object(audit, "bot_comparison", return_value=comparison),
+                patch.object(audit, "h2h_world_bootstrap", return_value=bootstrap),
+            ):
+                for extension, reference in ((None, "checkpoints/initial.pt"),
+                                             ("action_context_pre_gelu_v1", "checkpoints/reference-u0.pt")):
+                    with self.subTest(extension=extension):
+                        config = {"experiment": {"model_extension": extension, "early_gain_decisions": 3,
+                                                 "three_opponent_evaluation": True}}
+                        h2h = {"checkpoint": best["path"], "reference": reference, "purpose": "confirmation",
+                               "policy_hash": "new", "reference_policy_hash": "old", "directory": "evaluation/h2h",
+                               "summary": bootstrap, "bootstrap": bootstrap}
+                        additional = {
+                            "baseline": {**bot(reference, "old", "cp"), "cpv2": bot(reference, "old", "cpv2")},
+                            "candidate": {**bot(best["path"], "new", "cp"), "cpv2": bot(best["path"], "new", "cpv2"), "h2h": h2h},
+                            "cp": comparison, "cpv2": comparison,
+                        }
+                        confirmation = {"attempt": 1, "additional": additional, "promotion": promotion}
+                        self.assertEqual(audit._confirmation_check(directory, state, confirmation, config), promotion)
+                        h2h["reference"] = "checkpoints/wrong.pt"
+                        with self.assertRaisesRegex(ValueError, "Wrong H2H"):
+                            audit._confirmation_check(directory, state, confirmation, config)
 
     def test_audit_rejects_a_conflicting_cpv2_milestone_summary(self):
         from civ5rl.provenance.common import write_json

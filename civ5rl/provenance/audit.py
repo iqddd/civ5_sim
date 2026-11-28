@@ -735,7 +735,7 @@ def _confirmation_check(directory, state, confirmation, config=None):
     if config is None:
         config = read_json(directory / "run.json", default={}).get("config", {})
     if config.get("experiment", {}).get("three_opponent_evaluation"):
-        return _three_opponent_confirmation_check(directory, state, confirmation, config["experiment"])
+        return _three_opponent_confirmation_check(directory, state, confirmation, config)
     dual = bool(config.get("self_play", {}).get("enabled"))
     status = confirmation.get("status")
     if status == "not_run_parent_selected":
@@ -748,12 +748,14 @@ def _confirmation_check(directory, state, confirmation, config=None):
     return cp_result
 
 
-def _three_opponent_confirmation_check(directory, state, confirmation, experiment):
+def _three_opponent_confirmation_check(directory, state, confirmation, config):
+    from civ5rl.engine.collection.opponents import u0_checkpoint
     from civ5rl.protocols import three_opponents as triple
 
+    experiment = config["experiment"]
     points = state["three_opponent_points"]
     manifest = read_json(directory / "manifest.json")
-    native_u0 = "checkpoints/reference-u0.pt"
+    reference = u0_checkpoint(config)
     continuation = state.get("dual_target_continuation")
     for point, fingerprint in state["development_points"].items():
         entry = points.get(point, {})
@@ -811,7 +813,7 @@ def _three_opponent_confirmation_check(directory, state, confirmation, experimen
     def check_series(series, candidate_path, purpose):
         candidate, baseline = series["candidate"], series["baseline"]
         if (candidate["checkpoint"] != candidate_path or candidate["cpv2"]["checkpoint"] != candidate_path
-                or baseline["checkpoint"] != native_u0 or baseline["cpv2"]["checkpoint"] != native_u0):
+                or baseline["checkpoint"] != reference or baseline["cpv2"]["checkpoint"] != reference):
             raise ValueError("Confirmed checkpoint differs from selected checkpoint")
         for enemy in ("cp", "cpv2"):
             old, new = (baseline, candidate) if enemy == "cp" else (baseline[enemy], candidate[enemy])
@@ -824,7 +826,7 @@ def _three_opponent_confirmation_check(directory, state, confirmation, experimen
                 if not np.allclose(actual[key], series[enemy][key], atol=1e-12, rtol=0):
                     raise ValueError(f"Saved {enemy} bootstrap differs")
         h2h = candidate["h2h"]
-        if (h2h["checkpoint"] != candidate_path or h2h["reference"] != native_u0 or h2h["purpose"] != purpose
+        if (h2h["checkpoint"] != candidate_path or h2h["reference"] != reference or h2h["purpose"] != purpose
                 or h2h["policy_hash"] != candidate["policy_hash"] or h2h["reference_policy_hash"] != baseline["policy_hash"]):
             raise ValueError("Wrong H2H candidate, reference or split")
         check_cases(h2h["directory"], purpose)
