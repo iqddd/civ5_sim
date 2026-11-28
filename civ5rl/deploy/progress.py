@@ -36,4 +36,5 @@ print(json.dumps(collect_progress(source, alpha=p['alpha'], exclude_compilation=
             "alpha": alpha,
             "exclude_compilation": exclude_compilation,
         },
+        python_bin=_remote_path(deployment["remote_root"]) + "/.venv/bin/python",
     )
