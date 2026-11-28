@@ -12,10 +12,7 @@ def format_measurement(aggregates, name, *, scale=1, suffix="", precision=1):
     return fmt_num(value, f".{precision}f", scale=scale, suffix=suffix)
 
 
-def write_performance_report(out):
-    result = read_json(out / "summary.json")
-    hardware = read_json(out / "identity.json")["hardware"]
-    factory_results = read_json(out / "factory.json")
+def render_performance_report(result, hardware, factory_results):
     map_sizes = result["training"]["map_sizes"]
     rows = [
         "# CPU/GPU rollout-comparison benchmark",
@@ -66,11 +63,17 @@ def write_performance_report(out):
         "",
         "Raw match JSON and Kineto traces are stored in the sibling PPMd packet after verified packing; summary, telemetry and this report remain readable.",
     ]
-    (out / "report.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return "\n".join(rows) + "\n"
 
 
-def write_collection_report(out):
-    summary = read_json(out / "summary.json")
+def write_performance_report(out):
+    result = read_json(out / "summary.json")
+    hardware = read_json(out / "identity.json")["hardware"]
+    factory_results = read_json(out / "factory.json")
+    (out / "report.md").write_text(render_performance_report(result, hardware, factory_results), encoding="utf-8")
+
+
+def render_collection_report(summary):
     lines = [
         "# Comparison collection: worker-count measurement",
         "",
@@ -119,11 +122,15 @@ def write_collection_report(out):
             for worker_trial in summary["workers"]
         ),
     ]
-    (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return "\n".join(lines) + "\n"
 
 
-def write_precheck_report(out):
-    result = read_json(out / "precheck.json")
+def write_collection_report(out):
+    summary = read_json(out / "summary.json")
+    (out / "report.md").write_text(render_collection_report(summary), encoding="utf-8")
+
+
+def render_precheck_report(result):
     forks = result["real_completed_forks"]
     collection = (
         f"The precheck reused {forks} completed forks from the frozen collection."
@@ -132,4 +139,9 @@ def write_precheck_report(out):
     )
     report = MarkdownReport().h1("Rollout comparison preparation")
     report.paragraph(collection + " The synthetic fit used a disposable copy.")
-    report.json_block(result, indent=2).write(out / "report.md", trailing_newline=False)
+    return report.json_block(result, indent=2).render(trailing_newline=False)
+
+
+def write_precheck_report(out):
+    result = read_json(out / "precheck.json")
+    (out / "report.md").write_text(render_precheck_report(result), encoding="utf-8")

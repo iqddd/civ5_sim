@@ -935,6 +935,8 @@ def run(phase, config, out, workers, device, cycle=None):
     if workers != 4:
         raise ValueError("Own-state protocol requires four workers")
     if phase == "report":
+        if (out / "passport.json").exists():
+            checkpoint.verify_frozen_passport(out, config=config, manifest=read_json(out / "manifest.json"))
         return write_report(config, out, ROOT / config["own_states"]["parent_run"])
     parent, plan, identity = initialize(config, out)
     if phase in ("collect", "train", "evaluate") and cycle not in (1, 2):

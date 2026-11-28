@@ -43,6 +43,8 @@ deploy.worker ──► tools/run_*.py                 отдельный про
 
 | Операция | Где искать реализацию |
 |---|---|
+| Отчёты и мониторинг | `reporting.reports` формирует отчёты опытов, `reporting.snapshots` — сводки состояния и аудита, `reporting.progress` — срезы выполнения. |
+| Парные оценки и отбор | Загрузка артефактов оценок и bootstrap находятся в `protocols.evaluation_outcomes` и `protocols.evaluation_bootstrap`. Ими пользуются эксперименты, аудит и отчёты. |
 | Показательные матчи | `experiments.evaluation.showcase` вызывает `engine.evaluation.matches`. [Код](../civ5rl/experiments/evaluation/showcase.py) |
 | Ветка сохранённого реплея | `engine.evaluation.branching` проверяет префикс через `engine.evaluation.replay` и продолжает матч через `civ5sim.match`. [Код](../civ5rl/engine/evaluation/branching.py) |
 | Хранение `.storage` | Общая упаковка находится в `engine.runtime.archive`, хранилище оценок — в `engine.evaluation.storage`, транспортный интерфейс — в `deploy.archive`. [Хранилище оценок](../civ5rl/engine/evaluation/storage.py), [упаковка](../civ5rl/engine/runtime/archive.py) |

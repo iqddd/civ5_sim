@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from civ5rl.engine.runtime.telemetry_analysis import analyze_telemetry
+from civ5rl.engine.runtime.telemetry_analysis import analyze_telemetry, summarize_performance
 from civ5rl.provenance.common import write_json
 from civ5rl.reporting.core.fmt import fmt_num
 
@@ -66,3 +66,18 @@ def performance_markdown(result):
         )
     lines += ["", *result["notes"], ""]
     return "\n".join(lines)
+
+
+def load_performance_reports(out: Path) -> dict[str, dict[str, Any]]:
+    if not (out / "updates.jsonl").exists():
+        return {}
+    return {
+        name: summarize_performance(out, last=last)
+        for name, last in (("performance", None), ("performance-last10", 10))
+    }
+
+
+def write_performance_reports(out: Path, reports: dict[str, dict[str, Any]]) -> None:
+    for name, result in reports.items():
+        write_json(out / f"{name}.json", result)
+        (out / f"{name}.md").write_text(performance_markdown(result), encoding="utf-8")

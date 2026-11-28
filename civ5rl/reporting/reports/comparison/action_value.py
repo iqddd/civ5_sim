@@ -7,11 +7,7 @@ from pathlib import Path
 from civ5rl.provenance.common import read_json
 
 
-def report(out):
-    out = Path(out)
-    if not (out / "training.json").exists():
-        return
-    training = read_json(out / "training.json")
+def render_report(training, result):
     lines = [
         "# Action-value fitting",
         "",
@@ -19,8 +15,7 @@ def report(out):
         "",
         f"Best selection: {training['best']}.",
     ]
-    if (out / "result.json").exists():
-        result = read_json(out / "result.json")
+    if result is not None:
         confirmation = result["confirmation"]
         bootstrap = result["bootstrap"]
         lines += ["", "| Confirmation rule | Mean win fraction |", "|---|---:|"]
@@ -33,4 +28,13 @@ def report(out):
             "",
             "This assesses the new head on held-out training worlds; u171 has used these worlds. It does not establish full-battle policy improvement. Working policy: u171.",
         ]
-    (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return "\n".join(lines) + "\n"
+
+
+def report(out):
+    out = Path(out)
+    if not (out / "training.json").exists():
+        return
+    training = read_json(out / "training.json")
+    result = read_json(out / "result.json", default=None)
+    (out / "report.md").write_text(render_report(training, result), encoding="utf-8")

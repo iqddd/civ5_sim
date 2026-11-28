@@ -20,15 +20,17 @@ from civ5rl.reporting.stats.telemetry import (
 class ReportData:
     training: dict
     evaluation: dict
+    final_labels: tuple[str, ...]
     baselines: dict
     checks: dict
     telemetry: dict
 
 
-def load_report_data(out, parent):
+def load_report_data(out, parent, *, require_argmax):
     training = read_json(out / "training.json")
     evaluation = read_json(out / "evaluations.json")
-    if not {"final_sample", "final_argmax"} <= evaluation["labels"].keys():
+    final_labels = ("final_sample", "final_argmax") if require_argmax else ("final_sample",)
+    if any(label not in evaluation["labels"] for label in final_labels):
         raise ValueError("Missing final evaluation")
 
     baselines = {
@@ -39,7 +41,7 @@ def load_report_data(out, parent):
         for row in read_json(out / "replay-verification.json", default=[])
     }
     checks = {}
-    for label in ("final_sample", "final_argmax"):
+    for label in final_labels:
         result = evaluation["runs"][evaluation["labels"][label]]
         for enemy, directory in result["directories"].items():
             representatives = select_outcome_representatives(ROOT / directory, wdl_order=True)
@@ -47,13 +49,11 @@ def load_report_data(out, parent):
                 (desired, saved_checks.get((label, enemy, desired)), desired in representatives)
                 for desired in ("W", "D", "L")
             ]
-    return ReportData(training, evaluation, baselines, checks, build_gpu_telemetry_summary(out))
+    return ReportData(training, evaluation, final_labels, baselines, checks, build_gpu_telemetry_summary(out))
 
 
 def render_report(data: ReportData) -> MarkdownReport:
-    training, evaluation = data.training, data.evaluation
-    initial_metrics = training["offline_metrics"][0]
-    chosen = next(m for m in training["offline_metrics"] if m["epoch"] == training["best"]["epoch"])
+    training = data.training
     lines = MarkdownReport([
         "# CP imitation: продолжение обучения",
         "",
@@ -69,13 +69,25 @@ def render_report(data: ReportData) -> MarkdownReport:
         "",
         f"Новых шагов Adam: **{training['new_Adam_steps']}**, суммарно **{training['Adam_steps_total']}**. Новый optimizer work: **{training['new_optimizer_seconds']:.3f} с**. Начальная подготовка: {training['preparation_seconds']:.3f} с; прогрев и измерения родителя: {training['warmup_and_parent_metrics_seconds']:.3f} с. Компиляция по callbacks: {training['compile_seconds']:.3f} с, не входит в optimizer work. Offline-метрики: {sum(m.get('wall_seconds', 0) for m in training['offline_metrics']):.3f} с. Боевая оценка учитывается отдельно.",
         "",
+    ])
+    _append_offline_metrics(lines, training)
+    _append_battles(lines, data)
+    _append_replay_checks(lines, data)
+    _append_telemetry(lines, data)
+    return lines
+
+
+def _append_offline_metrics(lines: MarkdownReport, training: dict) -> None:
+    initial_metrics = training["offline_metrics"][0]
+    chosen = next(m for m in training["offline_metrics"] if m["epoch"] == training["best"]["epoch"])
+    lines += [
         "## CE и accuracy фиксированных весов",
         "",
         "Training subset: целые эпизоды в порядке ID, до первого достижения ≥2000 свободных меток; точные ID и хеши — `fixed-training-subset.json`. Training CE эпохи считается на меняющихся весах и не заменяет этот контроль.",
         "",
         "| Epoch | Fixed train CE | Fixed train accuracy | Holdout CE | Holdout accuracy |",
         "|---|---:|---:|---:|---:|",
-    ])
+    ]
     for row in training["offline_metrics"]:
         t, h = row["fixed_training"], row["holdout"]
         lines.append(
@@ -101,6 +113,12 @@ def render_report(data: ReportData) -> MarkdownReport:
         "",
         "Accuracy означает точный выбор команды вместе с целевой клеткой/юнитом, а не только совпадение типа команды. Минимальный фактический CE определяет best; уменьшение 0,01 применяется только к plateau. Ни LR, ни веса классов по ходу не менялись.",
         "",
+    ]
+
+
+def _append_battles(lines: MarkdownReport, data: ReportData) -> None:
+    evaluation = data.evaluation
+    lines += [
         "## Бои",
         "",
         "Все оценки: CPU / 4 процесса, прежние случаи/стороны/seeds и SearchConfig. CP сохраняет привилегированные запросы; policy видит только публичные входы.",
@@ -130,7 +148,7 @@ def render_report(data: ReportData) -> MarkdownReport:
         "При совпадении checkpoint оценки повторно не выполнялись. Initial и CP–greedy взяты из родительского опыта. Argmax не участвует в выборе checkpoint и не заменяет sampling. Все причины ничьих и точные каталоги результатов — `evaluations.json`.",
         "",
     ]
-    for label in ("final_sample", "final_argmax"):
+    for label in data.final_labels:
         result = evaluation["runs"][evaluation["labels"][label]]
         wins = sum(v["W"] for v in result["opponents"].values())
         lines.append(f"{label}: {wins}/128 побед, checkpoint epoch-{result['epoch']}.")
@@ -141,6 +159,9 @@ def render_report(data: ReportData) -> MarkdownReport:
         "## Проверка реплеев и состояний",
         "",
     ]
+
+
+def _append_replay_checks(lines: MarkdownReport, data: ReportData) -> None:
     for (label, enemy), checks in data.checks.items():
         for desired, verification, present in checks:
             if verification is None:
@@ -153,6 +174,10 @@ def render_report(data: ReportData) -> MarkdownReport:
             lines.append(
                 f"- {label} / {enemy}, {match}: {desired}, {verification['rounds']} раундов; {verification['commands']} команд, все результаты и state hashes совпали; атак выбрано {verification['attacks_chosen']}, решений с атакой {verification['attack_available_decisions']}, иных команд при доступной атаке {verification['non_attack_when_available']}."
             )
+
+
+def _append_telemetry(lines: MarkdownReport, data: ReportData) -> None:
+    training = data.training
     iterative = data.telemetry["active"]
     lines += [
         "",
@@ -175,10 +200,10 @@ def render_report(data: ReportData) -> MarkdownReport:
         "",
         "",
     ]
-    return lines
 
 
-def report(out, parent):
-    data = load_report_data(out, parent)
+
+def report(out, parent, *, require_argmax=True):
+    data = load_report_data(out, parent, require_argmax=require_argmax)
     write_gpu_analysis(out, data.telemetry)
     render_report(data).write(out / "report.md")

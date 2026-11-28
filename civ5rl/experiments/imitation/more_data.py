@@ -706,10 +706,10 @@ def run(phase, config, out, workers, device):
     if phase not in ("prepare", "collect", "train", "evaluate", "report"):
         raise ValueError("Unsupported expanded-data phase")
     if phase == "report":
-        return report(
-            config, out, ROOT / config["more_data"]["parent_run"],
-            read_json(out / "manifest.json"),
-        )
+        manifest = read_json(out / "manifest.json")
+        if (out / "passport.json").exists():
+            checkpoint.verify_frozen_passport(out, config=config, manifest=manifest)
+        return report(config, out, ROOT / config["more_data"]["parent_run"], manifest)
     parent, data, manifest, identity = initialize(config, out)
     start = perf_counter()
     try:

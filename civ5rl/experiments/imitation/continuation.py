@@ -445,7 +445,10 @@ def run(phase, config, out, workers, device):
     if phase not in ("prepare", "train", "evaluate", "report"):
         raise ValueError("Continuation does not allow collection or benchmark")
     if phase == "report":
-        return write_report(out, ROOT / config["continuation"]["parent_run"])
+        if (out / "passport.json").exists():
+            checkpoint.verify_frozen_passport(out, config=config, manifest=read_json(out / "manifest.json"))
+        settings = config["continuation"]
+        return write_report(out, ROOT / settings["parent_run"], require_argmax=settings.get("final_argmax", True))
     parent, manifest, identity = initialize(config, out)
     started = perf_counter()
     try:
@@ -485,11 +488,12 @@ def _verify_selected_checkpoint(config, out, parent):
 def finalize_run(config, out, parent):
     training = read_json(out / "training.json")
     evaluation = read_json(out / "evaluations.json")
-    if not {"final_sample", "final_argmax"} <= evaluation["labels"].keys():
+    final_labels = ("final_sample", "final_argmax") if config["continuation"]["final_argmax"] else ("final_sample",)
+    if any(label not in evaluation["labels"] for label in final_labels):
         raise ValueError("Missing final evaluation")
     _verify_selected_checkpoint(config, out, parent)
     checks = []
-    for label in ("final_sample", "final_argmax"):
+    for label in final_labels:
         result = evaluation["runs"][evaluation["labels"][label]]
         for enemy, directory in result["directories"].items():
             for outcome, path in select_outcome_representatives(ROOT / directory, wdl_order=True).items():

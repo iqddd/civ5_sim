@@ -2,14 +2,31 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from civ5rl.provenance.common import read_json
 from civ5rl.reporting.core.fmt import fmt_ci95, fmt_pp
 
 
-def report(out):
-    out = Path(out)
+Record = dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ReportData:
+    artifacts: dict[str, Record]
+
+    @classmethod
+    def load(cls, out: Path) -> ReportData:
+        return cls({
+            name: read_json(out / name)
+            for name in ("collection.json", "dataset.json", "training.json", "result.json")
+            if (out / name).is_file()
+        })
+
+
+def render_report(data: ReportData) -> str:
     sections = []
     keys = (
         "status",
@@ -40,10 +57,7 @@ def report(out):
         "inherited_seconds",
         "parent_evaluation_reused",
     )
-    for name in ("collection.json", "dataset.json", "training.json", "result.json"):
-        if not (out / name).exists():
-            continue
-        value = read_json(out / name)
+    for name, value in data.artifacts.items():
         compact = {key: value[key] for key in keys if key in value}
         if name == "collection.json":
             compact.update(
@@ -51,7 +65,7 @@ def report(out):
                 completed_forks=sum(fork["status"] == "completed" for fork in value["forks"]),
             )
         sections.extend([f"## {name}", "", str(compact), ""])
-    training = read_json(out / "training.json") if (out / "training.json").exists() else {}
+    training = data.artifacts.get("training.json", {})
     if training.get("learning"):
         baseline = training["baseline_learning"]
         current = training["learning"]
@@ -76,7 +90,7 @@ def report(out):
         for label, row in current["anchors"].items():
             sections.append(f"| {label} | {row['changed']} / {row['count']} | {row['fraction']:.2%} |")
         sections.append("")
-    result = read_json(out / "result.json") if (out / "result.json").exists() else {}
+    result = data.artifacts.get("result.json", {})
     if "parent_development" in result and "development" in result:
         sections.extend(["## Paired Development", "", "| Policy | W / D / L | Win rate |", "|---|---:|---:|"])
         for label, key in (("Parent", "parent_development"), ("Candidate", "development")):
@@ -90,4 +104,9 @@ def report(out):
                 "",
             ]
         )
-    (out / "report.md").write_text("# Rollout comparison\n\n" + "\n".join(sections), encoding="utf-8")
+    return "# Rollout comparison\n\n" + "\n".join(sections)
+
+
+def report(out):
+    out = Path(out)
+    (out / "report.md").write_text(render_report(ReportData.load(out)), encoding="utf-8")

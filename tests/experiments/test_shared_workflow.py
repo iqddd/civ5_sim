@@ -286,3 +286,13 @@ def test_continuation_report_leaves_saved_run_evidence_unchanged(tmp_path):
         "evaluations.json", "gpu-analysis.json", "report.md",
         "replay-verification.json", "status.json", "training.json",
     }
+
+
+    write_json(out / "evaluations.json", {
+        "labels": {"final_sample": "sample"},
+        "runs": {"sample": series},
+    })
+    config["continuation"]["final_argmax"] = False
+    run("report", config, out, 4, "cpu")
+    assert b"final_sample" in (out / "report.md").read_bytes()
+    assert b"final_argmax" not in (out / "report.md").read_bytes()
