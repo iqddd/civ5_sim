@@ -4,6 +4,7 @@ import math
 
 from civ5rl.config import load_config as resolve_config
 from civ5rl.core.preview import model_extension
+from civ5rl.core.variants import variant_spec
 from civ5rl.engine.ppo.metrics import ADAPTIVE_KL
 from civ5rl.engine.runtime.control import TrainingCounters
 from civ5rl.protocols import three_opponents
@@ -27,6 +28,12 @@ def validate_profile(config):
         raise ValueError("performance.kl_sequences_per_batch must be a positive integer")
     if type(performance.get("kl_sort_sequences_by_length", False)) is not bool:
         raise ValueError("performance.kl_sort_sequences_by_length must be boolean")
+    shaping = ppo.get("round_exchange_reward", False)
+    if type(shaping) is not bool or (shaping and (
+        config["environment"].get("turn_reset_mode") != "end_turn"
+        or (ppo["gamma"], ppo["gae_lambda"]) != (0.99, 0.67)
+    )):
+        raise ValueError("Round exchange rewards require end_turn, gamma=0.99 and gae_lambda=0.67")
     experiment = config["experiment"]
     mode = experiment["initial_value"]
     inherited = experiment.get("parent_optimizer") == "preserve"
@@ -48,7 +55,7 @@ def validate_profile(config):
     ):
         raise ValueError("Invalid PPO Adam group learning rates")
     if experiment.get("three_opponent_evaluation"):
-        if not (extension and extension.adds_action_context and config["self_play"]["enabled"]
+        if not (variant_spec(config["model"]["variant"]).action_context and config["self_play"]["enabled"]
                 and config["self_play"]["cpv2_share"] > 0 and config["self_play"]["cp_share"] > 0
                 and config["ppo"]["evaluation_purpose"] == "development_512"
                 and "evaluation_manifest" in experiment and "evaluation_manifest_sha256" in experiment):

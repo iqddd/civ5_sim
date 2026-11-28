@@ -198,6 +198,16 @@ def main(argv=None, *, root=ROOT):
             command += ["--diagnostic-cpv2", "--max-updates", "3"]
 
     code = subprocess.run(command, cwd=root, check=False).returncode
+    if (code == 0 and args.diagnostic_cpv2 and args.mode in ("run", "resume")
+            and cfg["ppo"].get("round_exchange_reward") and _read(output / "state.json")["rollouts"] == 3
+            and not (output / "pilot-kl/benchmark.json").is_file()):
+        benchmark = [
+            sys.executable, "tools/bench_rl.py", "ppo-update", "--config", args.config,
+            "--checkpoint", str(output / "checkpoints/pending.pt"),
+            "--rollout", str(output / "rollouts/latest.pt"), "--out", str(output / "pilot-kl"),
+            "--device", "cuda", "--configured-epochs", "--compare-kl-schedules", "--warmup", "1", "--repeats", "2",
+        ]
+        code = subprocess.run(benchmark, cwd=root, check=False).returncode
     if code == 0 and args.final_run_bundle and args.mode in ("run", "resume"):
         from civ5rl.deploy.final_run import publish_final_run
 

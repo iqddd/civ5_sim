@@ -55,6 +55,7 @@ class BaseScenarioSpec(TypedDict):
     diagnostics: NotRequired[bool]
     learner_decision_limit: NotRequired[int]
     record_step_events: NotRequired[bool]
+    round_exchange_reward: NotRequired[bool]
 
 
 class ProvenanceFields(TypedDict, total=False):
@@ -117,6 +118,14 @@ class FinishedState(TypedDict):
     done: Literal[True]
     result: EpisodeResult
     joint_commands: list[dict[str, Any]]
+    round_exchange: NotRequired[RoundExchange]
+
+
+class RoundExchange(TypedDict):
+    # Each row is (next learner decision index, alive0, alive1, hp0, hp1).
+    states: list[tuple[int, int, int, int, int]]
+    final: tuple[int, int, int, int]
+    answered_at_terminal: bool
 
 
 WorkerState = DecisionState | FinishedState
@@ -174,3 +183,4 @@ class Episode(TypedDict):
     encoded_variant: NotRequired[str]
     result: NotRequired[EpisodeResult]
     joint_commands: NotRequired[list[dict[str, Any]]]
+    round_exchange: NotRequired[RoundExchange]

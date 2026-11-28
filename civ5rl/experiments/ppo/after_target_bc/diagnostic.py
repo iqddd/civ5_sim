@@ -8,7 +8,7 @@ from civ5rl.core.variants import variant_spec
 from civ5rl.engine.ppo.core import encode_episode, episode_returns
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.experiments.imitation.helpers import isolated_rng
-from civ5rl.experiments.ppo.critic import cpv2_contact_mask, critic_statistics
+from civ5rl.experiments.ppo.critic import batched_recurrent_features, cpv2_contact_mask, critic_statistics
 from civ5rl.provenance.common import file_sha256, read_json, write_json
 from civ5rl.provenance.jsonl import read_jsonl
 
@@ -106,6 +106,11 @@ def record_pre_update(policy, episodes, config, out, device, rollout):
     key = str(rollout)
     if key in rows:
         return
+    if config["ppo"].get("round_exchange_reward"):
+        if rollout == 3:
+            rows[key] = _round_exchange_critic(policy, episodes, config, out, device)
+            write_json(path, rows)
+        return
     returns = np.concatenate(episode_returns(episodes, gamma=config["ppo"]["gamma"]))
     predictions = np.concatenate([ep["old_value"] for ep in episodes])
     contact = cpv2_contact_mask(episodes)
@@ -117,9 +122,50 @@ def record_pre_update(policy, episodes, config, out, device, rollout):
     write_json(path, rows)
 
 
+@torch.no_grad()
+def _round_exchange_critic(policy, episodes, config, out, device):
+    selected = [episode for episode in episodes if episode["spec"]["opponent"] == "cpv2"
+                and 5 <= len(episode["spec"]["armies"][episode["spec"]["learner_side"]]) <= 10
+                and len(episode["chosen"]) >= 3]
+    if not selected:
+        raise ValueError("R3 has no eligible CPv2 critic positions")
+    masks = []
+    for episode in selected:
+        count = len(episode["chosen"])
+        mask = np.zeros(count, dtype=bool)
+        mask[count // 3 : 2 * count // 3] = True
+        masks.append(mask)
+    mask = np.concatenate(masks)
+    returns = np.concatenate(episode_returns(selected, gamma=config["ppo"]["gamma"]))[mask]
+
+    def predict():
+        values = [torch.empty(len(ep["chosen"]), device=device) for ep in selected]
+        for i, start, features in batched_recurrent_features(policy, selected, device):
+            values[i][start : start + len(features)] = policy.value_from_features(features)
+        return torch.cat(values).cpu().numpy()[mask]
+
+    parent = out / "checkpoints/initial.pt"
+    state = {key: value.detach().clone() for key, value in policy.state_dict().items()}
+    training = policy.training
+    try:
+        policy.eval()
+        after = predict()
+        policy.load_state_dict(torch.load(parent, map_location="cpu", weights_only=False)["model"])
+        before = predict()
+    finally:
+        policy.load_state_dict(state)
+        policy.train(training)
+    return {"matches": len(selected), "positions": int(mask.sum()),
+            "M4": critic_statistics(before, returns), "after_R2": critic_statistics(after, returns),
+            "checkpoint_sha256": file_sha256(out / "checkpoints/pending.pt"),
+            "rollout_sha256": read_json(out / "rollouts/latest.json")["sha256"]}
+
+
 def record_post_r3(session, monitor=None):
     """Bind the attention measurement to the committed R3 boundary, also on resume."""
     policy, state, out = session.policy, session.state, session.out
+    if getattr(session, "config", {}).get("ppo", {}).get("round_exchange_reward"):
+        return
     if not (policy.variant_spec.action_context_pre_gelu and state["rollouts"] == 3 and state["phase"] == "collect"):
         return
     path = out / "diagnostic-rollouts.json"
@@ -155,9 +201,11 @@ def pilot_report(out):
     rows = read_json(out / "diagnostic-rollouts.json")
     first = read_json(out / "critic-preparation.json")
     updates = read_jsonl(out / "updates.jsonl")
+    config = read_json(out / "run.json")["config"]
+    if config.get("ppo", {}).get("round_exchange_reward"):
+        return _round_exchange_pilot_report(out, rows, updates)
     if [row["rollout"] for row in updates] != [1, 2, 3] or {"2", "3"} - rows.keys():
         raise ValueError("Pilot requires three committed rollouts")
-    config = read_json(out / "run.json")["config"]
     post_gelu_pilot = not variant_spec(config["model"]["variant"]).action_context_pre_gelu
     r3 = rows["3"]
     r3_attention = r3 if post_gelu_pilot else rows.get("3_post", {})
@@ -208,3 +256,25 @@ def pilot_report(out):
             "cpv2_contact_EV": {"post_R1": ev1, "pre_R2": ev2, "pre_R3": ev3},
             **({"retry_overrides": {"critic": critic_change, "optimizer": {"group_lrs": optimizer_change}}}
                if post_gelu_pilot else {"R3_post": r3_attention or None})}
+
+
+def _round_exchange_pilot_report(out, rows, updates):
+    if [row["rollout"] for row in updates] != [1, 2, 3] or "3" not in rows:
+        raise ValueError("Round exchange pilot requires three committed rollouts and pre-R3 critic metrics")
+    r3 = rows["3"]
+    before, after = r3["M4"], r3["after_R2"]
+    ev_before, ev_after = before["explained_variance"], after["explained_variance"]
+    critic_ok = (ev_before is not None and ev_after is not None and ev_after > ev_before
+                 and after["mse"] <= before["mse"])
+    steps = [row["ppo"]["optimizer_steps"] for row in updates]
+    trained = all(steps) and all(not row["ppo"]["PPO_skipped"] for row in updates)
+    benchmark_path = out / "pilot-kl/benchmark.json"
+    comparison = None
+    if benchmark_path.is_file():
+        benchmark = read_json(benchmark_path)
+        inputs = benchmark["conditions"]["input_sha256"]
+        if inputs["rollout"] != r3["rollout_sha256"] or inputs["checkpoint"] != r3["checkpoint_sha256"]:
+            raise ValueError("KL comparison does not match the pre-R3 PPO inputs")
+        comparison = benchmark.get("kl_comparison")
+    return {"passed": bool(critic_ok and trained and comparison and comparison["passed"]),
+            "critic_passed": critic_ok, "accepted_ppo_steps": steps, "R3_pre": r3, "KL": comparison}

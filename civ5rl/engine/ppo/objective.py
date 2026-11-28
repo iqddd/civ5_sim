@@ -35,10 +35,69 @@ def encode_episode(episode: Episode, variant, *, reuse_cached=True):
     return result
 
 
+def _has_round_exchange(episode):
+    enabled = episode.get("spec", {}).get("round_exchange_reward", False)
+    if enabled != ("round_exchange" in episode):
+        raise ValueError("Rollout material boundaries do not match its reward mode")
+    return enabled
+
+
+def _round_exchange_targets(episode, gamma, gae_lambda=None):
+    """Compute discounted returns and optionally GAE from the same reward transitions."""
+    count = len(episode["chosen"])
+    returns = np.empty(count, dtype=np.float64)
+    advantages = None if gae_lambda is None else np.empty_like(returns)
+    if count == 0:
+        return returns.astype(np.float32), None if advantages is None else advantages.astype(np.float32)
+    trace = episode["round_exchange"]
+    indices, *material = zip(*trace["states"], strict=True)
+    if indices[0] != 0 or indices[-1] >= count or any(a >= b for a, b in zip(indices, indices[1:])):
+        raise ValueError("Invalid rollout material boundary indices")
+    side = episode["spec"]["learner_side"]
+    n = len(episode["spec"]["armies"][side])
+    values = episode["old_value"] if advantages is not None else None
+    if values is not None and len(values) != count:
+        raise ValueError("Rollout value count differs from decisions")
+
+    def potential(alive0, alive1, hp0, hp1):
+        return (1 - 2 * side) * ((alive0 - alive1) + (hp0 - hp1) / 100) / (8 * n)
+
+    potentials = [potential(*row) for row in zip(*material)]
+    next_phi = potential(*trace["final"])
+    block = len(indices) - 1
+    discounted = gae = next_value = 0.0
+    for index in range(count - 1, -1, -1):
+        boundary = index == count - 1 or index == indices[block] - 1
+        reward = 0.0
+        step_gamma = step_lambda = 1.0
+        if boundary:
+            if index == count - 1:
+                reward = float(episode["result"]["reward"])
+                step_gamma = gamma if trace["answered_at_terminal"] else 1.0
+            else:
+                block -= 1
+                step_gamma = gamma
+                step_lambda = gae_lambda
+            phi = potentials[block]
+            reward += step_gamma * next_phi - phi
+            next_phi = phi
+        discounted = reward + step_gamma * discounted
+        returns[index] = discounted
+        if advantages is not None:
+            delta = reward + step_gamma * next_value - values[index]
+            gae = delta + step_gamma * step_lambda * gae
+            advantages[index] = gae
+            next_value = values[index]
+    return returns.astype(np.float32), None if advantages is None else advantages.astype(np.float32)
+
+
 def episode_returns(episodes, gamma=1.0):
     gamma = float(gamma)
     result = []
     for e in episodes:
+        if _has_round_exchange(e):
+            result.append(_round_exchange_targets(e, gamma)[0])
+            continue
         t = len(e["chosen"])
         if t == 0:
             result.append(np.empty(0, dtype=np.float32))
@@ -57,15 +116,16 @@ def episode_returns(episodes, gamma=1.0):
 def raw_gae_advantages(episodes, gamma=1.0, gae_lambda=1.0):
     gamma = float(gamma)
     gae_lambda = float(gae_lambda)
-    if gamma == 1.0 and gae_lambda == 1.0:
-        return [
-            np.asarray([e["result"]["reward"]] * len(e["chosen"]), np.float32)
-            - np.asarray(e["old_value"], np.float32)
-            for e in episodes
-        ]
     discount = gamma * gae_lambda
     advantages = []
     for e in episodes:
+        if _has_round_exchange(e):
+            advantages.append(_round_exchange_targets(e, gamma, gae_lambda)[1])
+            continue
+        if gamma == 1.0 and gae_lambda == 1.0:
+            advantages.append(np.full(len(e["chosen"]), e["result"]["reward"], np.float32)
+                              - np.asarray(e["old_value"], np.float32))
+            continue
         t = len(e["chosen"])
         if t == 0:
             advantages.append(np.empty(0, dtype=np.float32))
@@ -86,7 +146,19 @@ def raw_gae_advantages(episodes, gamma=1.0, gae_lambda=1.0):
 
 
 def targets(episodes, *, gamma=1.0, gae_lambda=1.0):
-    advantages = raw_gae_advantages(episodes, gamma=gamma, gae_lambda=gae_lambda)
+    return _normalize_advantages(raw_gae_advantages(episodes, gamma=gamma, gae_lambda=gae_lambda))
+
+
+def returns_and_targets(episodes, *, gamma=1.0, gae_lambda=1.0):
+    if not any(_has_round_exchange(episode) for episode in episodes):
+        return episode_returns(episodes, gamma), targets(episodes, gamma=gamma, gae_lambda=gae_lambda)
+    if not all(_has_round_exchange(episode) for episode in episodes):
+        raise ValueError("Mixed reward modes within a rollout")
+    returns, advantages = zip(*(_round_exchange_targets(e, gamma, gae_lambda) for e in episodes))
+    return returns, _normalize_advantages(advantages)
+
+
+def _normalize_advantages(advantages):
     all_advantages = np.concatenate(advantages) if advantages else np.empty(0, np.float32)
     if not len(all_advantages):
         raise ValueError("Empty PPO rollout")

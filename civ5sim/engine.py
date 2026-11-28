@@ -543,6 +543,15 @@ class Battle:
             "destroyed": [info.alive0 == 0, info.alive1 == 0],
         }
 
+    def army_material(self) -> tuple[int, int, int, int]:
+        """Read privileged material without constructing terrain or visibility snapshots."""
+        alive = [0, 0]
+        hp = [0, 0]
+        for unit in self._units():
+            alive[unit.side] += unit.hp > 0
+            hp[unit.side] += unit.hp
+        return alive[0], alive[1], hp[0], hp[1]
+
     def replay(self):
         if not self._logging:
             raise RuntimeError("Enable log=True to collect a replay")

@@ -85,6 +85,19 @@ def _compute_evaluation_slices(
                 "mean_rounds": summary["mean_rounds"],
                 "draw_reasons": summary["draw_reasons"],
             }
+    if all("round_exchange" in row for row in rows):
+        slices["round_exchange"] = {}
+        for placement in ("contact", "separated"):
+            selected = [row for row in rows if row["placement"] == placement and 5 <= row["army_size"] <= 7]
+            summary = summarize_wdl(selected)
+            eligible = [row for row in selected if row["round_exchange"]["early_exchanges"]]
+            leads = [row for row in selected if row["round_exchange"]["learner_first_advantage"]]
+            slices["round_exchange"][placement] = {
+                "W": summary["W"], "D": summary["D"], "L": summary["L"],
+                "one_sided_loss": sum(row["round_exchange"]["one_sided_loss"] for row in eligible),
+                "early_exchange_matches": len(eligible), "learner_first_advantage": len(leads),
+                "wins_from_advantage": sum(row["winner"] == row["side"] for row in leads),
+            }
     return slices
 
 
@@ -121,8 +134,10 @@ def _evaluate_target_scale(config, plan, out, path, purpose, *, opponent="cp"):
     for case in cases:
         case_dir = directory / f"case-{case['case_id']:03}-side-{case['learner_side']}"
         metrics_path = case_dir / "metrics.json"
-        if metrics_path.is_file() and "units_lost" in read_json(metrics_path):
-            continue
+        if metrics_path.is_file():
+            metrics = read_json(metrics_path)
+            if "units_lost" in metrics and (not config.get("ppo", {}).get("round_exchange_reward") or "round_exchange" in metrics):
+                continue
         # Older workers could publish ordinary metrics before adding combat totals.
         tasks.append((config, case, checkpoint_arg, str(case_dir), opponent))
     inference_statistics = None

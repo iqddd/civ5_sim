@@ -105,6 +105,12 @@ python tools/run_ppo.py pilot-report --config PILOT_CONFIG --out PILOT_RUN
 Пилот ограничен тремя роллаутами на тренировочных мирах. Development и
 Additional отключены. `pilot-report` читает сохранённый R3, показывает вклад
 внимания после PPO R3, число принятых шагов и хеши входов в `R3_post`.
+Для [пилота M4](../configs/rl-ppo-m4-round-exchange-pilot.json) отчёт сравнивает
+M4 и критик после R2 на средней трети решений в одних и тех же боях R3.
+Удалённый диагностический запуск также сохраняет `pilot-kl/benchmark.json`
+с прогретыми замерами обоих режимов KL и проверкой восстановления пачки.
+При отдельном запуске стенда используйте `ppo-update --configured-epochs
+--compare-kl-schedules` с предобновлённым `checkpoints/pending.pt` и `rollouts/latest.pt` пилота.
 Для текущего смешанного PPO порог ранней остановки виден в JSON прогресса как
 `early_gain_required_wins`. [Правило расчёта](rl-architecture.md#смешанный-ppo-с-cpv2)
 

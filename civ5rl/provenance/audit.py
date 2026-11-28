@@ -529,7 +529,7 @@ def verify_checkpoint_chain(directory, *, adam_offset=0, parent_checkpoint=None)
                 for group in initial["optimizer"]["param_groups"]:
                     for name, index in zip(group["parameter_names"], group["params"], strict=True):
                         item = initial["optimizer"]["state"].get(index, {})
-                        if name.startswith("value.") or (extension and name in extension.new_parameters):
+                        if group["name"] in ("value", "value_actions") or (extension and name in extension.new_parameters):
                             if item:
                                 raise ValueError("Initial value Adam was not reset")
                         elif not _equal(item, parent["optimizer"]["state"][parent_named[name]]):

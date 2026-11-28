@@ -405,7 +405,7 @@ class _AdaptiveKLGate(_KLGate):
         k3 = float(getattr(self.backend, "last_minibatch_approx_kl", 0.0))
         record["minibatch_approx_kl"] = k3
         self.pending.append((minibatch, record))
-        if len(self.pending) == self.stride or k3 > 0.008 or deadline_reached(deadline):
+        if len(self.pending) == self.stride or k3 > self.limit or deadline_reached(deadline):
             steps = self.metrics.steps
             count = len(self.pending)
             reason = self._verify(deadline)

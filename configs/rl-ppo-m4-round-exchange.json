@@ -1,0 +1,48 @@
+{
+  "base_config": "configs/rl-ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts.json",
+  "output": "artifacts/rl/ppo-m4-round-exchange",
+  "optimizer": {
+    "lr": 0.000008,
+    "group_lrs": {"shared_actor": 0.000016, "action_context": 0.0001, "value_actions": 0.00002}
+  },
+  "ppo": {
+    "entropy_coefficient": 0,
+    "entropy_schedule": null,
+    "gamma": 0.99,
+    "gae_lambda": 0.67,
+    "round_exchange_reward": true,
+    "kl_measurement": "whole_rollout_adaptive_kl_rollback"
+  },
+  "performance": {"kl_sequences_per_batch": 8, "kl_sort_sequences_by_length": false},
+  "self_play": {"namespace": "ppo_m4_round_exchange_v1_opponent"},
+  "experiment": {
+    "model_extension": null,
+    "parent_label": "M4-c2pa-clean",
+    "parent": "artifacts/rl/ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts/checkpoints/update-0088.pt",
+    "parent_sha256": "22509409d867c6378974ea5adf18ad20baaa2e3cbfe0a6d39d4c984b5ae86693",
+    "parent_policy_hash": "8f0fd9a127141e86acb24c9e461e731fe31b90a7181753e1e88cfd7ad4e3e287",
+    "parent_run": "artifacts/rl/ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts",
+    "parent_run_sha256": "b0330f798388071cb83818178fff7ee13d950443220b4388ef3cdbd8c670bbc0",
+    "parent_manifest": "artifacts/rl/ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts/manifest.json",
+    "parent_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+    "parent_final_state": "artifacts/rl/ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts/state.json",
+    "parent_final_state_sha256": "ad9ab78d06b94cdd8517d979e5e6457383b7ab5d71c5b92d8aa0b50fb72ab0d1",
+    "parent_optimizer_lr": null,
+    "parent_optimizer_steps": 4668,
+    "parent_optimizer_counters": {"shared_actor": 51305, "value": 4812, "attack_preview": 21915, "action_context": 4668, "value_actions": 4812},
+    "parent_optimizer_group_lrs": {"shared_actor": 0.000008, "value": 0.000008, "attack_preview": 0.000008, "action_context": 0.0001, "value_actions": 0.00002},
+    "episode_id_source": null,
+    "start_episode": 175324,
+    "training_namespace": "ppo_m4_round_exchange_v1_training",
+    "shuffle_namespace": "ppo_m4_round_exchange_v1_shuffle",
+    "torch_namespace": "ppo_m4_round_exchange_v1_torch",
+    "critic_namespace": "ppo_m4_round_exchange_v1_critic",
+    "time_budget_check": {
+      "target_gpu_step_seconds": 0.35,
+      "target_gpu_kl_check_seconds": 1.25,
+      "target_collection_decisions_per_second": 2200,
+      "expected_kl_checks_per_rollout": 7,
+      "expected_replayed_steps_per_rollout": null
+    }
+  }
+}

@@ -13,6 +13,7 @@ import torch
 
 from civ5rl.core.model import Policy
 from civ5rl.core.preview import ModelExtension, inherited_model, model_extension
+from civ5rl.core.variants import variant_spec
 from civ5rl.engine.collection.opponents import U0_CHECKPOINT, u0_checkpoint
 from civ5rl.engine.evaluation.executor import runtime_for
 from civ5rl.engine.ppo.adam import adapts_value
@@ -311,7 +312,7 @@ def _initial_training_state(config: dict[str, Any], *, inherited: bool, extensio
     if adapts_value(config) and "origin_Adam_counters" in state:
         state["value_optimizer"] = "reset_then_preserve"
         state["origin_Adam_counters"]["value"] = 0
-        if extension and extension.adds_action_context:
+        if variant_spec(config["model"]["variant"]).action_context:
             state["origin_Adam_counters"]["value_actions"] = 0
     if config.get("self_play", {}).get("enabled"):
         state["self_play_archive"] = []

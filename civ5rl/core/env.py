@@ -74,6 +74,8 @@ class DecisionEnv:
         self.history = []
         self.timings = {"simulation_seconds": 0, "opponent_seconds": 0}
         self.reward_profile = spec.get("reward_profile", "symmetric")
+        self.exchange_states = [] if spec.get("round_exchange_reward") else None
+        self.last_acting_side = None
         if self.reward_profile not in ("symmetric", "win_probability"):
             self.battle.close()
             raise ValueError("Unknown terminal reward profile")
@@ -159,6 +161,10 @@ class DecisionEnv:
         if action.kind == END_TURN:
             self.turns += 1
             self.calls = 0
+            if self.exchange_states and prepared.acting_side != self.side:
+                self.exchange_states.append((self.learner_decisions, *self.battle.army_material()))
+        if self.exchange_states is not None:
+            self.last_acting_side = prepared.acting_side
 
     def step(self, action):
         prepared = self.prepare_step(action)
@@ -257,9 +263,16 @@ class DecisionEnv:
             return None
         if self.terminal:
             final = self.battle.snapshot()
+            hp = [sum(u["hp"] for u in final["units"] if u["side"] == s) for s in range(NUM_SIDES)]
+            lost = [sum(u["hp"] <= 0 for u in final["units"] if u["side"] == s) for s in range(NUM_SIDES)]
             return {
                 "done": True,
                 "joint_commands": self.history,
+                **({"round_exchange": {
+                    "states": [row for row in self.exchange_states if row[0] < self.learner_decisions],
+                    "final": (len(self.spec["armies"][0]) - lost[0], len(self.spec["armies"][1]) - lost[1], *hp),
+                    "answered_at_terminal": self.last_acting_side == 1 - self.side,
+                }} if self.exchange_states is not None else {}),
                 "result": {
                     **self.terminal,
                     "reward": _terminal_reward(self.terminal["winner"], self.side, self.reward_profile),
@@ -268,13 +281,9 @@ class DecisionEnv:
                     "rounds": self.turns / NUM_SIDES,
                     "timings": self.timings.copy(),
                     "first_contact_turn": self.first_contact_turn,
-                    "remaining_hp": [
-                        sum(u["hp"] for u in final["units"] if u["side"] == s) for s in range(NUM_SIDES)
-                    ],
+                    "remaining_hp": hp,
                     "damage_dealt": self.damage.copy(),
-                    "units_lost": [
-                        sum(u["hp"] <= 0 for u in final["units"] if u["side"] == s) for s in range(NUM_SIDES)
-                    ],
+                    "units_lost": lost,
                     **(
                         {"diagnostic_events": self.diagnostic_events}
                         if self.spec.get("record_step_events", False)
@@ -284,6 +293,8 @@ class DecisionEnv:
             }
         if self.calls >= self.spec["max_calls_per_turn"]:
             raise RuntimeError("Learner action limit")
+        if self.exchange_states is not None and not self.exchange_states:
+            self.exchange_states.append((0, *self.battle.army_material()))
         observation = self.battle.observe(self.side)
         if self.first_contact_turn is None and any(u["side"] != self.side for u in observation["units"]):
             self.first_contact_turn = self.turns

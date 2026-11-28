@@ -110,6 +110,10 @@ def _preflight(args, parser, config, inputs):
         parser.error("--minibatch-tokens must be positive")
     if args.check_rollback and config["ppo"].get("step_acceptance") != "full_categorical_kl_rollback":
         parser.error("--check-rollback requires full_categorical_kl_rollback")
+    if args.compare_kl_schedules and (
+        config["ppo"].get("kl_measurement") != ADAPTIVE_KL or args.baseline_result is not None
+    ):
+        parser.error("--compare-kl-schedules requires an adaptive config and its own integrated baseline")
 
     protected = dict(zip(("config", "checkpoint", "rollout"), map(file_sha256, inputs)))
     cuda = torch.device(args.device).type == "cuda"
@@ -344,6 +348,60 @@ def _measure_trials(trial, config, args, baseline, expected, problems):
     return timing
 
 
+def _check_batch_recovery(trial, config):
+    """Inject a nonmonotone KL sequence while running real minibatches and Adam."""
+    fixture = copy.deepcopy(config)
+    fixture["ppo"].update(stop_kl=0.004, epochs=1)
+
+    def run(per_step):
+        trial.reset()
+        parameter = trial.optimizer.param_groups[0]["params"][0]
+        origin = int(trial.optimizer.state[parameter]["step"])
+
+        class FixtureBackend(BatchedBackend):
+            def read_backward(self, diagnostics, norm=None):
+                result = super().read_backward(diagnostics, norm)
+                self.last_minibatch_approx_kl = 0.0045 if per_step else 0.0
+                return result
+
+            def measure_step_replay(self):
+                step = int(trial.optimizer.state[parameter]["step"]) - origin
+                kl = {0: self.replay["full_kl_free"], 1: 0.0005, 3: 0.001}.get(step, 0.0045)
+                return StepReplay(kl, {"full_kl_free": kl})
+
+        result = trial.run(fixture, _backend=partial(FixtureBackend, pinned_replay=trial.pinned_replay))
+        return {
+            "accepted": result["accepted_optimizer_steps"], "attempted": result["attempted_optimizer_steps"],
+            "replayed": result["replayed_optimizer_steps"], "stop_reason": result["stop_reason"],
+            "final_kl": result["final_accepted_kl"], "model": _fingerprint(trial.policy.state_dict()),
+            "adam": _fingerprint(trial.optimizer.state_dict()), "rng": _fingerprint(capture_rng(trial.shuffle)),
+        }
+
+    batch, reference = run(False), run(True)
+    passed = (batch["accepted"] == reference["accepted"] == 1 and batch["replayed"] == 2
+              and batch["attempted"] >= 4 and batch["stop_reason"] == "rejected_full_kl"
+              and all(batch[k] == reference[k] for k in ("final_kl", "model", "adam", "rng")))
+    return {"passed": passed, "stop_kl": 0.004, "batch": batch, "per_step": reference}
+
+
+def _compare_kl_schedules(trial, config, args, adaptive_timing):
+    recovery = _check_batch_recovery(trial, config)
+    legacy = copy.deepcopy(config)
+    legacy["ppo"].update(kl_measurement="whole_rollout_after_epoch_or_minibatch_spike",
+                         minibatch_kl_spike_threshold=0.005)
+    for _ in range(args.warmup):
+        trial.reset()
+        trial.run(legacy)
+    expected = _parity(trial, legacy)
+    problems = []
+    legacy_timing = _measure_trials(trial, legacy, args, None, expected, problems)
+    before, after = legacy_timing["median_seconds"], adaptive_timing["median_seconds"]
+    return {"passed": bool(recovery["passed"] and not problems and before and after and after < before),
+            "recovery": recovery, "legacy_issues": problems,
+            "legacy_accepted_steps": expected["metrics"]["accepted_optimizer_steps"],
+            "legacy_timing": legacy_timing, "adaptive_timing": adaptive_timing}
+
+
 def run_benchmark(args, parser, config, inputs):
     out, protected, conditions, baseline = _preflight(args, parser, config, inputs)
     config = copy.deepcopy(config)
@@ -361,6 +419,9 @@ def run_benchmark(args, parser, config, inputs):
         prefix_audit = _audit_prefixes(trial, config, checks["update"])
         if not prefix_audit["trajectory_unchanged"]:
             problems.append("prefix_audit.changed_trajectory")
+    kl_comparison = None
+    if args.compare_kl_schedules and not problems:
+        kl_comparison = _compare_kl_schedules(trial, config, args, timing)
 
     if list(protected.values()) != list(map(file_sha256, inputs)):
         raise RuntimeError("PPO benchmark input changed")
@@ -386,6 +447,7 @@ def run_benchmark(args, parser, config, inputs):
             "differences": problems,
             "timing": timing,
             "prefix_audit": prefix_audit,
+            "kl_comparison": kl_comparison,
         },
     )
     print({"differences": problems, "timing": timing, "result": str(out / "benchmark.json")})

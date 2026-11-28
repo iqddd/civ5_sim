@@ -63,6 +63,17 @@ def render_report(data: ReportData) -> MarkdownReport:
                       fmt_wdl(row["runs"]["argmax"]["cp"]["summary"]), fmt_wdl(row["h2h"]["summary"]),
                       joint_score(v2, cp, balance))
                      for point, row in points.items() for v2, cp, balance in (results(row),)))
+        exchange_rows = []
+        for point, row in points.items():
+            for opponent, result in (("CPv2", row["cpv2"]), ("CP", row)):
+                for placement, item in result.get("slices", {}).get("round_exchange", {}).items():
+                    exchange_rows.append((point, opponent, placement, fmt_wdl(item),
+                                          f"{item['one_sided_loss']}/{item['early_exchange_matches']}",
+                                          f"{item['wins_from_advantage']}/{item['learner_first_advantage']}"))
+        if exchange_rows:
+            lines += ["", "## Армии из 5–7 юнитов", ""]
+            lines.table(("Веха", "Соперник", "Расстановка", "W/D/L", "Бои с односторонней потерей", "Победы после первого численного перевеса"),
+                        ("right", "left", "left", "right", "right", "right"), exchange_rows)
     for record in data.confirmations:
         lines += ["", f"## Подтверждение {record['attempt']}", ""]
         if record.get("status"):

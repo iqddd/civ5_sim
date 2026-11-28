@@ -10,6 +10,7 @@ from civ5rl.engine.evaluation.proxy import evaluation_agent
 from civ5rl.protocols.imitation import search_config
 from civ5rl.provenance.common import write_json
 from civ5sim import MatchConfig
+from civ5sim.engine import Action, Battle
 from civ5sim.cp_agent import CPAgent
 from civ5sim.match import run_match
 
@@ -92,6 +93,8 @@ def run_policy_match(
         }
         if include_combat_metrics:
             result.update(combat_metrics(case, outcome.replay, outcome.final))
+            if config.get("ppo", {}).get("round_exchange_reward"):
+                result["round_exchange"] = round_exchange_metrics(case, outcome.replay)
         if metric_fields is not None:
             result.update(metric_fields)
         if collect_selection_metrics:
@@ -128,3 +131,37 @@ def combat_metrics(case, replay, final):
         "damage_dealt": damage,
         "units_lost": [sum(u["side"] == s and u["hp"] <= 0 for u in final["units"]) for s in (0, 1)],
     }
+
+
+def round_exchange_metrics(case, replay):
+    """Summarize completed learner-first exchanges from the saved command replay."""
+    learner = case["learner_side"]
+    side = replay["initial"]["state"]["side"]
+    enemy = 1 - learner
+    contacted = one_sided_loss = False
+    early_exchanges = 0
+    first_advantage = None
+    start = None
+    with Battle(replay["initial"], log=False) as battle:
+        for step in replay["steps"]:
+            if side == learner:
+                if start is None:
+                    start = battle.army_status()["alive"]
+                if not contacted:
+                    contacted = any(unit["side"] == enemy for unit in battle.observe(learner)["units"])
+            action = Action(**step["action"])
+            if not battle.step(action).ok:
+                raise RuntimeError("Saved evaluation replay contains an illegal command")
+            if action.kind != "end_turn":
+                continue
+            if side == enemy and start is not None:
+                alive = battle.army_status()["alive"]
+                if first_advantage is None and alive[learner] != alive[enemy]:
+                    first_advantage = alive[learner] > alive[enemy]
+                if contacted and early_exchanges < 3:
+                    early_exchanges += 1
+                    one_sided_loss |= alive[learner] < start[learner] and alive[enemy] == start[enemy]
+                start = None
+            side = 1 - side
+    return {"early_exchanges": early_exchanges, "one_sided_loss": one_sided_loss,
+            "learner_first_advantage": first_advantage is True}

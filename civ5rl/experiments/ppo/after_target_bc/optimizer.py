@@ -83,9 +83,10 @@ def _reset_value_optimizer(
     policy: Policy, config: dict[str, Any], inherited: torch.optim.Adam
 ) -> torch.optim.Adam:
     if len(inherited.param_groups) > 1:
-        value_group = next(group for group in inherited.param_groups if group["name"] == "value")
-        for parameter in value_group["params"]:
-            inherited.state.pop(parameter, None)
+        for group in inherited.param_groups:
+            if group["name"] in ("value", "value_actions"):
+                for parameter in group["params"]:
+                    inherited.state.pop(parameter, None)
         return inherited
 
     optimizer: torch.optim.Adam = grouped_optimizer(policy, config, "cpu")
@@ -141,16 +142,20 @@ def load_initial_optimizer(policy: Policy, saved: dict[str, Any], config: dict[s
         raise ValueError("Parent ledger and configured Adam counter differ")
     _validate_adam_state_tensors(policy, optimizer, origins, expected, extension=extension)
     parent_lr = experiment.get("parent_optimizer_lr", config["optimizer"]["lr"])
+    parent_group_lrs = experiment.get("parent_optimizer_group_lrs")
+    if parent_group_lrs is not None and set(parent_group_lrs) != {g.get("name") for g in saved["optimizer"]["param_groups"]}:
+        raise ValueError("Parent Adam learning rates must name all inherited groups")
     for group in optimizer.param_groups:
         is_new = extension and set(group.get("parameter_names", ())) <= extension.new_parameters
-        if not is_new and group["lr"] != parent_lr:
-            raise ValueError("Parent Adam lr differs from experiment")
-        for name in ("eps", "weight_decay"):
-            if group[name] != config["optimizer"][name]:
-                raise ValueError(f"Parent Adam {name} differs from experiment")
+        name = group.get("name", "shared_actor")
+        if not is_new and group["lr"] != (parent_lr if parent_group_lrs is None else parent_group_lrs[name]):
+            raise ValueError(f"Parent Adam lr differs from experiment for {name}")
+        for option in ("eps", "weight_decay"):
+            if group[option] != config["optimizer"][option]:
+                raise ValueError(f"Parent Adam {option} differs from experiment")
         if tuple(group["betas"]) != tuple(config["optimizer"]["betas"]):
             raise ValueError("Parent Adam betas differ from experiment")
-        group["lr"] = group_lr(config, group.get("name", "shared_actor"))
+        group["lr"] = group_lr(config, name)
     if adapts_value(config):
         return _reset_value_optimizer(policy, config, optimizer)
     return optimizer

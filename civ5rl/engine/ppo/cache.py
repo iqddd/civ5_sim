@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from civ5rl.engine.ppo import replay
-from civ5rl.engine.ppo.objective import encode_episode, episode_returns, targets
+from civ5rl.engine.ppo.objective import encode_episode, returns_and_targets
 from civ5rl.engine.runtime.sequence import (
     DEFAULT_GPU_RESERVE_BYTES,
     DEFAULT_PINNED_REPLAY_BYTES,
@@ -70,8 +70,7 @@ class RolloutCache(SequenceBuffer):
 
     def _prepare_labels(self, episodes, *, gamma, gae_lambda):
         label_device = "cpu" if self.cpu_labels else self.device
-        returns = episode_returns(episodes, gamma=gamma)
-        advantages = targets(episodes, gamma=gamma, gae_lambda=gae_lambda)
+        returns, advantages = returns_and_targets(episodes, gamma=gamma, gae_lambda=gae_lambda)
         self.labels = {
             "indices": torch.tensor([v for ep in episodes for v in ep["chosen"]], device=label_device),
             "old_logp": torch.tensor([v for ep in episodes for v in ep["old_logp"]], device=label_device),

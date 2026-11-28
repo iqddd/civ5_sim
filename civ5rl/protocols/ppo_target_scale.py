@@ -318,6 +318,8 @@ class TargetFactory:
             namespace,
             crop=relative // len(worlds),
         )
+        if self.config.get("ppo", {}).get("round_exchange_reward"):
+            spec["round_exchange_reward"] = True
         if self.config.get("self_play", {}).get("enabled"):
             from civ5rl.engine.collection.opponents import select_opponent
 
