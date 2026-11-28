@@ -62,8 +62,9 @@ from civ5rl.provenance.common import (
     seed_for,
     write_json,
 )
-from civ5rl.reporting.comparison_report import report
-from civ5rl.reporting.evaluation_audit import clustered_paired_bootstrap, load_eval_rows, outcome
+from civ5rl.reporting.reports.comparison.rollout import report
+from civ5rl.protocols.evaluation_bootstrap import clustered_paired_bootstrap
+from civ5rl.protocols.evaluation_outcomes import EvaluationPlan, load_eval_rows
 
 KIND = "rl01.rollout_comparison"
 
@@ -560,8 +561,8 @@ def evaluate(cfg, out):
     ):
         candidate = ordinary_evaluate(config, plan, out, "candidate.pt", "development_512")
         before, after = _historical_development_rows(cfg, out, plan, candidate)
-        parent_wins = sum(outcome(metric) == "W" for metric, _, _ in before.values())
-        candidate_wins = sum(outcome(metric) == "W" for metric, _, _ in after.values())
+        parent_wins = sum(row.outcome == "W" for row in before.values())
+        candidate_wins = sum(row.outcome == "W" for row in after.values())
         improved = candidate_wins > parent_wins
         result = {
             "status": "complete",
@@ -580,7 +581,7 @@ def evaluate(cfg, out):
 
 
 def _argmax_rows(run, record, plan):
-    return load_eval_rows(run / record["runs"]["argmax"]["cp"]["directory"], plan=plan)
+    return load_eval_rows(run / record["runs"]["argmax"]["cp"]["directory"], plan=EvaluationPlan.from_cases(plan))
 
 
 def _historical_development_rows(cfg, out, plan, candidate):

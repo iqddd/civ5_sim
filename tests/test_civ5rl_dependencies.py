@@ -46,6 +46,8 @@ def test_civ5rl_dependency_direction():
             forbidden.append("civ5rl.experiments")
         if layer in LOWER_LAYERS:
             forbidden.append("civ5rl.reporting")
+        if layer == "reporting":
+            forbidden.extend(("civ5rl.deploy", "civ5rl.viewer"))
         if layer == "engine":
             forbidden.extend(("deploy", "civ5rl.deploy"))
         if relative.parts[:2] == ("engine", "imitation"):

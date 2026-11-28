@@ -19,7 +19,7 @@ from civ5rl.engine.evaluation.matches import combat_metrics, run_saved_match
 from civ5rl.engine.evaluation.proxy import ProxyAgent
 from civ5rl.engine.runtime.shared import EncodedSlots
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
-from civ5rl.reporting.evaluation_audit import h2h_world_bootstrap
+from civ5rl.protocols.evaluation_bootstrap import h2h_world_bootstrap
 from civ5sim.engine import digest
 
 

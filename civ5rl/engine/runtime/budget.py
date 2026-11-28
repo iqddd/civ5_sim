@@ -10,8 +10,10 @@ from pathlib import Path
 from threading import Event, Lock, Thread
 from time import monotonic, perf_counter, sleep
 from typing import Protocol
+from uuid import uuid4
 
 from civ5rl.engine.runtime import is_int_at_least
+from civ5rl.engine.runtime.control import RunLock
 from civ5rl.provenance.common import read_json, write_json
 
 
@@ -70,7 +72,7 @@ def budget_base(record) -> float:
 
 def read_extension(directory, record):
     path = Path(directory) / "active-budget.json"
-    value = read_json(path) if path.exists() else {}
+    value = read_json(path, default={})
     if value and (
         value.get("schema") != 1
         or value.get("run_id") != record["run_id"]
@@ -79,6 +81,66 @@ def read_extension(directory, record):
     ):
         raise ValueError("Invalid recorded active-budget extension")
     return value
+
+
+def extend_budget(directory, additional_seconds, reason, *, request_id=None):
+    """Record an authorized operational extension without rewriting saved config."""
+    if type(additional_seconds) is not int or additional_seconds <= 0 or not reason.strip():
+        raise ValueError("A positive integer extension and reason are required")
+    directory = Path(directory)
+    request_id = request_id or uuid4().hex
+    if not isinstance(request_id, str) or not request_id.strip():
+        raise ValueError("Request ID must be a nonempty string")
+    with RunLock(directory, "budget.lock"):
+        record = read_json(directory / "run.json", default=None)
+        state = read_json(directory / "state.json", default=None)
+        status = read_json(directory / "status.json", default={})
+        base = budget_base(record)
+        previous = read_extension(directory, record)
+        existing = next((r for r in previous.get("requests", []) if r.get("request_id") == request_id), None)
+        if existing:
+            if existing["additional_seconds"] != additional_seconds or existing["reason"] != reason:
+                raise ValueError("Request ID already used for a different extension")
+            value = previous
+        else:
+            if (
+                status.get("status") not in ("training", "running", "evaluating", "paused", "technical_error")
+                or state.get("stop_reason")
+                or (directory / "closure.json").exists()
+                or read_json(directory / "training.json", default={}).get("status") == "complete"
+            ):
+                raise ValueError("Cannot extend a completed, closed or stopped training run")
+            value = {
+                "schema": 1,
+                "run_id": record["run_id"],
+                "base_active_seconds": base,
+                "additional_active_seconds": previous.get("additional_active_seconds", 0)
+                + additional_seconds,
+                "requests": [
+                    *previous.get("requests", []),
+                    {
+                        "at_utc": datetime.now(UTC).isoformat(),
+                        "additional_seconds": additional_seconds,
+                        "request_id": request_id,
+                        "reason": reason,
+                        "update": state.get("updates"),
+                        "epoch": state.get("epoch"),
+                        "active_seconds": state.get("active_seconds", 0),
+                    },
+                ],
+            }
+            write_json(directory / "active-budget.json", value)
+        receipt = read_json(directory / "budget-applied.json", default={})
+        revision = next(
+            i for i, request in enumerate(value["requests"], 1) if request.get("request_id") == request_id
+        )
+        return {
+            **value,
+            "request_id": request_id,
+            "requested_revision": revision,
+            "applied_revision": receipt.get("revision"),
+            "applied": receipt.get("run_id") == record["run_id"] and receipt.get("revision", -1) >= revision,
+        }
 
 
 class ActiveBudget:

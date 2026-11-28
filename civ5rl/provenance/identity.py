@@ -21,11 +21,14 @@ def is_readonly_source(path):
     belongs in the reporting, deploy, and benchmark namespaces or non-execution CLI.
     """
     name = str(path).replace("\\", "/")
-    if name.startswith(("civ5rl/reporting/", "civ5rl/deploy/", "civ5rl/experiments/benchmarks/", "tests/")):
+    if name.startswith(("civ5rl/reporting/", "civ5rl/deploy/", "civ5rl/viewer/", "civ5rl/experiments/benchmarks/", "tests/")):
         return True
     if name in (
         "civ5rl/engine/ppo/benchmark.py",
         "civ5rl/provenance/audit.py",
+        "civ5rl/provenance/paths.py",
+        "civ5rl/engine/evaluation/branching.py",
+        "civ5rl/experiments/evaluation/showcase.py",
         "civ5rl/evaluation/audit.py",
         "civ5rl/experiments/report_cp_imitation.py",
     ):

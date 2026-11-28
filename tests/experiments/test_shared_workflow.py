@@ -24,7 +24,8 @@ from civ5rl.experiments._shared.lifecycle import (
     PersistedActiveSessionClock,
     experiment_run_guard,
 )
-from civ5rl.reporting.markdown import MarkdownReport, format_wdl, render_table
+from civ5rl.reporting.core.fmt import fmt_wdl
+from civ5rl.reporting.core.markdown import MarkdownReport, render_table
 from civ5rl.provenance.identity import policy_hash
 from civ5rl.provenance.common import read_json, write_json
 
@@ -39,6 +40,7 @@ class _Policy(torch.nn.Module):
         super().__init__()
         self.actor = torch.nn.Parameter(torch.zeros(1))
         self.value = torch.nn.Linear(1, 1, bias=False)
+        self.hidden_size = self.value.in_features
         with torch.no_grad():
             self.value.weight.fill_(2)
 
@@ -230,7 +232,7 @@ class SharedWorkflowTests(unittest.TestCase):
 
     def test_markdown_preserves_table_dividers_and_trailing_newline(self) -> None:
         headers = ("Соперник", "Итог")
-        rows = [("CP", format_wdl({"W": 1, "D": 2, "L": 3}))]
+        rows = [("CP", fmt_wdl({"W": 1, "D": 2, "L": 3}))]
         expected = "| Соперник | Итог |\n|---|---:|\n| CP | 1/2/3 |"
         self.assertEqual(
             "\n".join(render_table(headers, ("left", "right"), rows)), expected
@@ -241,3 +243,57 @@ class SharedWorkflowTests(unittest.TestCase):
         self.assertEqual(
             report.render(trailing_newline=False), f"# Результат\n\n{expected}"
         )
+
+
+def test_continuation_report_leaves_saved_run_evidence_unchanged(tmp_path):
+    from civ5rl.experiments.imitation.continuation import run
+
+    out = tmp_path / "run"
+    parent = tmp_path / "parent"
+    baseline = {"status": "completed", "winner": 0, "side": 0, "actions_by_kind": {}}
+    for enemy in ("cp", "greedy"):
+        for case in range(64):
+            write_json(parent / "evaluation" / f"final-{enemy}" / str(case) / "metrics.json", baseline)
+    metrics = {"ce": 1.0, "accuracy": 0.5, "by_kind": {}}
+    write_json(out / "training.json", {
+        "stop_reason": "epoch_limit", "last_completed_epoch": 0,
+        "best": {"epoch": 0}, "new_Adam_steps": 0, "Adam_steps_total": 60,
+        "new_optimizer_seconds": 0.0, "preparation_seconds": 0.0,
+        "warmup_and_parent_metrics_seconds": 0.0, "compile_seconds": 0.0,
+        "offline_metrics": [{"epoch": 0, "fixed_training": metrics, "holdout": metrics}],
+    })
+    series = {
+        "opponents": {"cp": {"W": 64, "D": 0, "L": 0, "win_rate": 1.0, "actions": {}}},
+        "directories": {"cp": str(parent / "evaluation/final-cp")},
+        "epoch": 0, "mode": "sample", "new_matches": 0, "wall_seconds": 0.0,
+    }
+    write_json(out / "evaluations.json", {
+        "labels": {"final_sample": "sample", "final_argmax": "argmax"},
+        "runs": {"sample": series, "argmax": {**series, "mode": "argmax"}},
+    })
+    write_json(out / "status.json", {"status": "paused"})
+    write_json(out / "replay-verification.json", [])
+    evidence = {path: path.read_bytes() for path in out.iterdir()}
+
+    config = {"continuation": {"parent_run": str(parent)}}
+    run("report", config, out, 4, "cpu")
+    report = (out / "report.md").read_bytes()
+    run("report", config, out, 4, "cpu")
+
+    assert b"final_sample" in report
+    assert (out / "report.md").read_bytes() == report
+    assert {path: path.read_bytes() for path in evidence} == evidence
+    assert {path.name for path in out.iterdir()} == {
+        "evaluations.json", "gpu-analysis.json", "report.md",
+        "replay-verification.json", "status.json", "training.json",
+    }
+
+
+    write_json(out / "evaluations.json", {
+        "labels": {"final_sample": "sample"},
+        "runs": {"sample": series},
+    })
+    config["continuation"]["final_argmax"] = False
+    run("report", config, out, 4, "cpu")
+    assert b"final_sample" in (out / "report.md").read_bytes()
+    assert b"final_argmax" not in (out / "report.md").read_bytes()

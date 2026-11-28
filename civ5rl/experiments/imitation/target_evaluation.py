@@ -19,11 +19,12 @@ from civ5rl.experiments.imitation.selection import (
 )
 from civ5rl.protocols.imitation_target_scale import C2_KIND, MORE_DATA_KIND
 from civ5rl.provenance.common import ROOT, read_json, write_json
-from civ5rl.reporting.evaluation_audit import (
+from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
+from civ5rl.protocols.evaluation_outcomes import (
     CaseKey,
+    EvaluationPlan,
     collect_paired_outcomes,
     load_eval_rows,
-    paired_world_bootstrap,
     verify_match_artifacts,
 )
 
@@ -86,9 +87,9 @@ def _try_reuse_saved_evaluation(
     src_dir = (source_run_dir / rel_dir).resolve()
     if not src_dir.is_relative_to(source_run_dir.resolve()) or not complete_eval_dir(src_dir, len(cases)):
         return None
-    rows = load_eval_rows(src_dir, len(cases), plan=cases)
-    expected = {(case["parent_world"], case["case_id"], case["learner_side"]): case for case in cases}
-    if any(case != expected[key] for key, (_, case, _) in rows.items()):
+    rows = load_eval_rows(src_dir, len(cases), plan=EvaluationPlan.from_cases(cases))
+    expected = {CaseKey.from_case(case): case for case in cases}
+    if any(row.case != expected[key] for key, row in rows.items()):
         return None
     dst_dir = out / rel_dir
     if src_dir.resolve() != dst_dir.resolve():

@@ -18,7 +18,8 @@
 | `civ5rl.provenance` | Идентичность запусков, паспорта, чекпоинты, родословная и миграции |
 | `civ5rl.engine` | Общие алгоритмы, исполнители, хранилища и механизмы восстановления |
 | `civ5rl.experiments` | Сценарии обучения и оценки, предстартовые проверки и бенчмарки |
-| `civ5rl.reporting` | Статистика, отчёты, графики, мониторинг и работа с реплеями |
+| `civ5rl.reporting` | Отчёты, графики и мониторинг сохранённых артефактов |
+| `civ5rl.viewer` | Просмотр реплеев, инференс и ручные вариации в веб-панели |
 | `civ5rl.deploy` | Подготовка удалённого запуска, передача и упаковка артефактов |
 | `tools/` | Точки входа CLI. [Команды и параметры](rl-operations.md) |
 
@@ -42,9 +43,11 @@ deploy.worker ──► tools/run_*.py                 отдельный про
 
 | Операция | Где искать реализацию |
 |---|---|
-| Показательные матчи | `reporting.showcase` вызывает `engine.evaluation.matches`. [Код](../civ5rl/reporting/showcase.py) |
-| Ветка сохранённого реплея | `reporting.replay_branch` проверяет префикс через `engine.evaluation.replay` и продолжает матч через `civ5sim.match`. [Код](../civ5rl/reporting/replay_branch.py) |
-| Хранение `.storage` | Интерфейсы `reporting.*_storage` переэкспортируют хранилища `engine`. Общая упаковка находится в `engine.runtime.archive`, транспортный интерфейс — в `deploy.archive`. [Хранилище оценок](../civ5rl/reporting/evaluation_storage.py), [упаковка](../civ5rl/engine/runtime/archive.py) |
+| Отчёты и мониторинг | `reporting.reports` формирует отчёты опытов, `reporting.snapshots` — сводки состояния и аудита, `reporting.progress` — срезы выполнения. |
+| Парные оценки и отбор | Загрузка артефактов оценок и bootstrap находятся в `protocols.evaluation_outcomes` и `protocols.evaluation_bootstrap`. Ими пользуются эксперименты, аудит и отчёты. |
+| Показательные матчи | `experiments.evaluation.showcase` вызывает `engine.evaluation.matches`. [Код](../civ5rl/experiments/evaluation/showcase.py) |
+| Ветка сохранённого реплея | `engine.evaluation.branching` проверяет префикс через `engine.evaluation.replay` и продолжает матч через `civ5sim.match`. [Код](../civ5rl/engine/evaluation/branching.py) |
+| Хранение `.storage` | Общая упаковка находится в `engine.runtime.archive`, хранилище оценок — в `engine.evaluation.storage`, транспортный интерфейс — в `deploy.archive`. [Хранилище оценок](../civ5rl/engine/evaluation/storage.py), [упаковка](../civ5rl/engine/runtime/archive.py) |
 | Удалённое исполнение | `deploy.worker` выбирает скрипт CLI по типу запуска. [Воркер](../civ5rl/deploy/worker.py) |
 
 ### Правила импорта
@@ -52,7 +55,7 @@ deploy.worker ──► tools/run_*.py                 отдельный про
 | Откуда | Запрещённые импорты |
 |---|---|
 | `civ5rl.core`, `civ5rl.provenance`, `civ5rl.protocols`, `civ5rl.engine` | `civ5rl.reporting`, `civ5rl.experiments` |
-| `civ5rl.reporting` | `civ5rl.experiments` |
+| `civ5rl.reporting` | `civ5rl.experiments`, `civ5rl.deploy`, `civ5rl.viewer` |
 | `civ5rl.engine` | `civ5rl.deploy`, `deploy` |
 | `civ5rl.engine.imitation` | `civ5rl.engine.ppo` (включая алиасы `civ5rl.ppo`, `civ5rl.ppo_fast`) |
 | Весь `civ5rl` | `tools`, `civ5rl.tools`, `tests` |
@@ -512,8 +515,8 @@ PPO принимает числовой либо callable deadline; сбор, п
 optimizer loop разрешают его заново на безопасных проверках. BC проверяет
 эффективный лимит в эпохах и шагах. Оценки приостанавливают active clock.
 Config/checkpoints и накопленный расход не переписываются; лимиты решений/эпох
-не увеличиваются. CLI управления и SSH находятся в reporting/deploy;
-исполняемый механизм бюджета и deadline hooks относятся к коду запуска.
+не увеличиваются. CLI управления вызывает `engine.runtime`, транспорт SSH находится в `deploy`.
+Исполняемый механизм бюджета и deadline hooks относятся к коду запуска.
 
 Для продолжения от уже адаптированного gamma=1 parent группы Adam сохраняются
 без новой подготовки critic. `experiment.parent_optimizer_counters` задаёт

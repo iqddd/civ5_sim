@@ -16,7 +16,8 @@ from civ5rl.engine.ppo.metrics import StepReplay
 from civ5rl.protocols.ppo_after_imitation import TrainingFactory, prepare_cases
 from civ5rl.provenance.common import ROOT, configure, read_json
 from civ5rl.provenance.validation import validate_config
-from civ5rl.reporting.evaluation_audit import paired_world_bootstrap
+from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
+from civ5rl.protocols.evaluation_outcomes import CaseKey
 
 
 class PPOAfterTests(unittest.TestCase):
@@ -239,7 +240,7 @@ class PPOAfterTests(unittest.TestCase):
 
     def test_confirmation_bootstrap_keeps_sixteen_cases_per_world(self):
         cases = {
-            (w, i, s): {"placement": "contact" if i < 4 else "separated"}
+            CaseKey(w, i, s): {"placement": "contact" if i < 4 else "separated"}
             for w in range(16)
             for i in range(8)
             for s in (0, 1)

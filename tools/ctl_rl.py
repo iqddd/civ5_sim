@@ -5,21 +5,19 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from civ5rl.engine.runtime.control import close_run, request_pause
+from civ5rl.engine.runtime.budget import extend_budget
+from civ5rl.engine.runtime.control import close_run, request_pause, wait_for_terminal_boundary
 from civ5rl.engine.runtime.telemetry_analysis import summarize_performance
 from civ5rl.provenance.common import write_json
-from civ5rl.reporting.operations import (
-    audit_run,
-    compare,
-    extend_budget,
-    wait_and_finalize,
-)
-from civ5rl.reporting.snapshot import write_snapshot
-from civ5rl.reporting.telemetry import performance_markdown
+from civ5rl.protocols.evaluation_bootstrap import compare
+from civ5rl.reporting.snapshots.audit_report import audit_run
+from civ5rl.reporting.snapshots.run_snapshot import write_snapshot
+from civ5rl.reporting.stats.telemetry import performance_markdown
 
 
 def main(argv=None):
@@ -155,27 +153,26 @@ def main(argv=None):
 
         result = evaluate_ensemble(args.run, args.checkpoints, args.out)
     elif args.command == "record-host-resume":
-        from civ5rl.reporting.host_resume import record_host_resume
+        from civ5rl.provenance.host_resume import record_host_resume
 
         result = record_host_resume(args.run, args.host_id, args.reason)
     elif args.command in ("archive-evaluations", "restore-evaluations"):
         from civ5rl.engine.evaluation.storage import (
             archive_evaluations,
+            extract_evaluation_match,
             restore_evaluations,
         )
 
         if args.command == "archive-evaluations":
             result = archive_evaluations(args.run)
         elif args.match is not None and args.out is not None:
-            from civ5rl.reporting.evaluation_storage import extract_evaluation_match
-
             result = extract_evaluation_match(args.run, args.match, args.out)
         elif args.match is not None or args.out is not None:
             parser.error("--match and --out must be used together")
         else:
             result = restore_evaluations(args.run)
     elif args.command == "play-cases":
-        from civ5rl.reporting.showcase import play_cases
+        from civ5rl.experiments.evaluation.showcase import play_cases
 
         result = play_cases(
             args.manifest,
@@ -185,7 +182,7 @@ def main(argv=None):
             opponent=args.opponent,
         )
     elif args.command == "branch-replay":
-        from civ5rl.reporting.replay_branch import branch_replay
+        from civ5rl.engine.evaluation.branching import branch_replay
         from civ5sim import Action
 
         source = args.source / "replay.json" if args.source.is_dir() else args.source
@@ -229,11 +226,17 @@ def main(argv=None):
             continue_to_round=args.continue_to_round,
         )
     elif args.command == "progress":
-        from civ5rl.reporting.progress_process import watch_progress
+        from civ5rl.reporting.progress.process import collect_progress, watch_progress
+        from civ5rl.reporting.progress.source import ArtifactSource
 
+        if args.run is not None:
+            fetch = partial(collect_progress, ArtifactSource(args.run))
+        else:
+            from civ5rl.deploy.progress import remote_progress
+
+            fetch = partial(remote_progress, args.deployment)
         return watch_progress(
-            run=args.run,
-            deployment=args.deployment,
+            fetch,
             watch=args.watch,
             interval=args.interval,
             alpha=args.alpha,
@@ -252,7 +255,7 @@ def main(argv=None):
     elif args.command == "audit":
         result = audit_run(args.run, args.out)
     elif args.command == "overhead":
-        from civ5rl.reporting.overhead import write_overhead
+        from civ5rl.reporting.snapshots.overhead_report import write_overhead
 
         result = write_overhead(
             args.run,
@@ -284,13 +287,9 @@ def main(argv=None):
             args.run, args.additional_seconds, args.reason, request_id=args.request_id
         )
     else:
-        result = wait_and_finalize(
-            args.run,
-            args.out,
-            timeout=args.timeout,
-            last=args.last,
-            block_size=args.block_size,
-        )
+        with wait_for_terminal_boundary(args.run, timeout=args.timeout) as status:
+            write_snapshot(args.run, args.out, last=args.last, block_size=args.block_size)
+        result = {"status": status, "snapshot": str(args.out.resolve())}
     print(json.dumps(result, indent=2, allow_nan=False))
     return result
 

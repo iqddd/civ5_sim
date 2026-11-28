@@ -11,7 +11,11 @@ from civ5rl.experiments.evaluation.paired import run_chunked_pool
 from civ5rl.protocols.imitation import MatchTask, match_task
 from civ5rl.protocols.turn_reset import validate_case
 from civ5rl.provenance.common import read_json, write_json
-from civ5rl.reporting.evaluation_audit import MatchRow, match_summary, summarize_wdl
+from civ5rl.protocols.evaluation_outcomes import (
+    MatchRow,
+    match_summary,
+    summarize_wdl,
+)
 from civ5sim.engine import digest
 
 

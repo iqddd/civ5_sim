@@ -51,6 +51,12 @@ class CPAgent:
         if self.planner is not None:
             self.planner.close()
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
     def reset(self, context):
         self._decision_recorder = None
         self.close()

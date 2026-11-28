@@ -17,7 +17,7 @@ from civ5rl.experiments.ppo.after_target_bc.training import train
 from civ5rl.protocols.ppo_after_target_bc import validate_profile
 from civ5rl.protocols.turn_reset import validate_case
 from civ5rl.provenance.common import read_json, write_json
-from civ5rl.reporting.ppo_after_target_bc import report
+from civ5rl.reporting.reports.ppo.after_target_bc import report
 
 
 def run(

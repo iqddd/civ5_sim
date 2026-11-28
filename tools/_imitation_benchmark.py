@@ -18,7 +18,7 @@ def benchmark(config, manifest, out, workers):
         return read_json(destination)
     jobs = [
         task_for(config, manifest, "training", i, out / f"data/training/match-{i:06}")
-        for i in range(8)
+        for i in range(config["benchmark_matches"])
     ]
     # Freeze every case before launching any CP decisions.
     write_json(out / "benchmark/cases.json", [job[2] for job in jobs])
@@ -50,7 +50,7 @@ def latency(config, out):
 
     episodes = [
         load_episode(out / f"data/training/match-{i:06}/demonstration.json.gz")
-        for i in range(8)
+        for i in range(config["benchmark_matches"])
     ]
     result = {}
     for device in ("cpu", "cuda"):

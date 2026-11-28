@@ -236,12 +236,12 @@ class ReplayStore:
 
 def create_server(root, port=8765, policies=None):
     store = ReplayStore(root)
-    from civ5rl.reporting.viewer_policy import ViewerPolicies
+    from civ5rl.viewer.policy import ViewerPolicies
 
     policy_store = ViewerPolicies(policies or store.root / "viewer-policies.json", ROOT)
 
-    from civ5rl.reporting.viewer_manual import ManualViewer
-    manual = ManualViewer(store, policy_store, ROOT)
+    from civ5rl.viewer.manual import ManualViewer
+    manual = ManualViewer(store, policy_store)
     shutdown_token = secrets.token_urlsafe(32)
 
     class ViewerServer(ThreadingHTTPServer):

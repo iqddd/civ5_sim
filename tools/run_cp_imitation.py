@@ -104,7 +104,7 @@ def main(argv=None):
         config = module.load_config(args.config)
     from civ5rl.provenance.execution import execution_session
     execution_session(out,args.phase)
-    from civ5rl.reporting.progress_process import ProcessProgress
+    from civ5rl.reporting.progress.process import ProcessProgress
     from civ5rl.engine.evaluation.executor import evaluation_options
 
     progress = ProcessProgress(out, config) if args.phase in ("collect", "train", "run", "resume", "evaluate") else nullcontext()
@@ -118,16 +118,18 @@ def _execute(args, config, kind, module, out, workers):
         return module.run(args.phase, config, out, workers, args.device, args.cycle)
     if kind != "rl01.cp_imitation":
         return module.run(args.phase, config, out, workers, args.device)
-    from civ5rl.reporting.cp_imitation import report
+    from civ5rl.reporting.reports.imitation.pilot import report
 
     if args.phase != "report":
         manifest, identity = module.initialize(config, out)
         if args.phase == "benchmark":
-            from tools._common import write_json
+            from civ5rl.protocols.imitation_pilot import estimate_cost
+            from civ5rl.provenance.common import write_json
             from tools._imitation_benchmark import benchmark, latency
 
-            benchmark(config, manifest, out, workers)
-            latency(config, out)
+            sample = benchmark(config, manifest, out, workers)
+            timings = latency(config, out)
+            write_json(out / "benchmark/cost-estimate.json", estimate_cost(config, manifest, sample, timings))
             write_json(
                 out / "status.json",
                 {

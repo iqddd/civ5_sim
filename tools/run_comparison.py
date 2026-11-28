@@ -79,7 +79,7 @@ def _launch(
     parser, args, module, started, *, check=None, check_requires_cuda=False, **options
 ):
     from civ5rl.provenance.execution import execution_session
-    from civ5rl.reporting.progress_process import ProcessProgress
+    from civ5rl.reporting.progress.process import ProcessProgress
 
     cfg = module.load_config(args.config)
     if args.phase == "precheck":

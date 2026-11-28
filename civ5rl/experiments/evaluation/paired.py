@@ -10,7 +10,8 @@ from typing import Any, Literal, TypedDict, TypeVar
 
 from civ5rl.engine.evaluation.storage import readable_evaluations
 from civ5rl.provenance.common import ROOT, file_sha256
-from civ5rl.reporting.evaluation_audit import clustered_paired_bootstrap, load_eval_rows
+from civ5rl.protocols.evaluation_bootstrap import clustered_paired_bootstrap
+from civ5rl.protocols.evaluation_outcomes import EvaluationPlan, load_eval_rows
 
 Task = TypeVar("Task")
 
@@ -103,12 +104,12 @@ def evaluate_paired_dev512(
         parent_rows = load_eval_rows(
             out / parent["runs"]["argmax"]["cp"]["directory"],
             512,
-            plan=plan[DEVELOPMENT_PURPOSE],
+            plan=EvaluationPlan.from_manifest(plan, field=DEVELOPMENT_PURPOSE),
         )
         candidate_rows = load_eval_rows(
             out / candidate["runs"]["argmax"]["cp"]["directory"],
             512,
-            plan=plan[DEVELOPMENT_PURPOSE],
+            plan=EvaluationPlan.from_manifest(plan, field=DEVELOPMENT_PURPOSE),
         )
         comparison = clustered_paired_bootstrap(parent_rows, candidate_rows)
 

@@ -27,13 +27,10 @@ from civ5rl.protocols.memory import flat_map
 from civ5rl.protocols.ppo_after_target_bc import validate_profile
 from civ5rl.provenance import bound_cases, case_manifest
 from civ5rl.provenance.common import ROOT, configure, write_json
-from civ5rl.reporting.evaluation_audit import (
-    dual_promotion_decision,
-    h2h_world_bootstrap,
-    load_eval_rows,
-    select_dual_milestone,
-)
-from civ5rl.reporting.operations import _confirmation_check
+from civ5rl.protocols.dual_selection import dual_promotion_decision, select_dual_milestone
+from civ5rl.protocols.evaluation_bootstrap import h2h_world_bootstrap
+from civ5rl.protocols.evaluation_outcomes import CaseKey, LoadedMatch, load_eval_rows
+from civ5rl.provenance.audit import _confirmation_check
 from civ5sim.engine import digest
 from tests.test_combat import scenario, unit
 
@@ -339,7 +336,8 @@ class SelfPlayCorrectnessTests(unittest.TestCase):
             for w in range(16):
                 for side in (0, 1):
                     win = side if (w % 4 != 0 or side == 0) else (1 - side)
-                    rows[(20000 + w, w, side)] = ({"winner": win, "side": side}, {}, Path("."))
+                    key = CaseKey(20000 + w, w, side)
+                    rows[key] = LoadedMatch(key, {"winner": win, "side": side}, {}, Path("."))
             boot = h2h_world_bootstrap(rows, 32, samples=500, seed=20261103, clusters=16)
             expected_ci = bootstrap_ci95(
                 [boot["world_deltas"][str(20000 + w)] for w in range(16)],

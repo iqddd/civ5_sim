@@ -48,6 +48,15 @@ def ordered_actions(actions):
     return result
 
 
+def public_decision_actions(battle, observation, *, attack_preview):
+    """Return the public legal order and attach aligned previews when requested."""
+    if attack_preview:
+        # The kernel returns sorted legal actions and features in the same order.
+        actions, observation["attack_previews"] = battle.actions_with_previews()
+        return actions
+    return ordered_actions(battle.available_actions())
+
+
 def axial(m, tile):
     x, y = tile % m["width"], tile // m["width"]
     r = y + m["row_parity"]

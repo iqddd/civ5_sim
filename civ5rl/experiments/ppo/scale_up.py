@@ -47,14 +47,14 @@ from civ5rl.provenance.common import (
 )
 from civ5rl.provenance.identity import policy_hash
 from civ5rl.provenance.jsonl import append_jsonl
-from civ5rl.reporting.evaluation_audit import (
+from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
+from civ5rl.protocols.evaluation_outcomes import (
     collect_paired_outcomes,
     match_summary,
-    paired_world_bootstrap,
     select_outcome_representatives,
     verify_match_artifacts,
 )
-from civ5rl.reporting.ppo_scale_up import report
+from civ5rl.reporting.reports.ppo.scale_up import report
 from civ5sim.engine import digest
 
 

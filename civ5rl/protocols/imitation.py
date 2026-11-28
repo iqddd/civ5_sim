@@ -30,6 +30,9 @@ from civ5sim.engine import digest
 from civ5sim.match import run_match
 
 
+MATCH_MAX_ROUNDS = 30
+
+
 @dataclass(frozen=True)
 class MatchTask:
     config: dict
@@ -151,7 +154,7 @@ def imitation_stage(contact):
         "map_size": [10, 10],
         "units_per_side": [2, 2],
         "roster": ["warrior", "archer"],
-        "max_rounds": 30,
+        "max_rounds": MATCH_MAX_ROUNDS,
         "contact_probability": contact,
         "opponents": {"greedy": 1},
     }

@@ -11,6 +11,7 @@ from time import perf_counter
 import numpy as np
 import torch
 
+from civ5rl.engine.evaluation.replay import verify_replay
 from civ5rl.engine.imitation.core import (
     DemonstrationCache,
     backward_minibatch,
@@ -40,8 +41,8 @@ from civ5rl.protocols.imitation_invariants import (
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.lineage import current_parent_lineage, verify_existing_run
-from civ5rl.reporting.evaluation_audit import collect_summary
-from civ5rl.reporting.imitation_continuation import report as write_report
+from civ5rl.protocols.evaluation_outcomes import collect_summary, select_outcome_representatives
+from civ5rl.reporting.reports.imitation.continuation import report as write_report
 
 
 def initialize(config, out):
@@ -443,9 +444,11 @@ def evaluate(config, out, parent, manifest, workers):
 def run(phase, config, out, workers, device):
     if phase not in ("prepare", "train", "evaluate", "report"):
         raise ValueError("Continuation does not allow collection or benchmark")
-    if phase == "report" and (out / "passport.json").exists():
-        checkpoint.verify_frozen_passport(out, config=config, manifest=read_json(out / "manifest.json"))
-        return report(config, out, ROOT / config["continuation"]["parent_run"])
+    if phase == "report":
+        if (out / "passport.json").exists():
+            checkpoint.verify_frozen_passport(out, config=config, manifest=read_json(out / "manifest.json"))
+        settings = config["continuation"]
+        return write_report(out, ROOT / settings["parent_run"], require_argmax=settings.get("final_argmax", True))
     parent, manifest, identity = initialize(config, out)
     started = perf_counter()
     try:
@@ -453,8 +456,7 @@ def run(phase, config, out, workers, device):
             train(config, out, parent, manifest, identity, workers, device)
         elif phase == "evaluate":
             evaluate(config, out, parent, manifest, workers)
-        elif phase == "report":
-            report(config, out, parent)
+            finalize_run(config, out, parent)
         write_json(
             out / f"{phase}-execution.json",
             {"wall_seconds": perf_counter() - started, "status": "complete"},
@@ -471,7 +473,7 @@ def run(phase, config, out, workers, device):
         raise
 
 
-def _verify_report_checkpoint(config, out, parent):
+def _verify_selected_checkpoint(config, out, parent):
     saved = torch.load(out / "checkpoints/best.pt", weights_only=False, map_location="cpu")
     parent_saved = torch.load(
         parent / config["continuation"]["parent_checkpoint"],
@@ -483,5 +485,33 @@ def _verify_report_checkpoint(config, out, parent):
             assert_equal(value, saved["model"][key])
 
 
-def report(config, out, parent):
-    write_report(config, out, parent, verify_checkpoint=_verify_report_checkpoint)
+def finalize_run(config, out, parent):
+    training = read_json(out / "training.json")
+    evaluation = read_json(out / "evaluations.json")
+    final_labels = ("final_sample", "final_argmax") if config["continuation"]["final_argmax"] else ("final_sample",)
+    if any(label not in evaluation["labels"] for label in final_labels):
+        raise ValueError("Missing final evaluation")
+    _verify_selected_checkpoint(config, out, parent)
+    checks = []
+    for label in final_labels:
+        result = evaluation["runs"][evaluation["labels"][label]]
+        for enemy, directory in result["directories"].items():
+            for outcome, path in select_outcome_representatives(ROOT / directory, wdl_order=True).items():
+                metrics = read_json(path / "metrics.json")
+                checks.append({
+                    **verify_replay(path), "label": label, "enemy": enemy,
+                    "outcome": outcome, "rounds": metrics["rounds"],
+                })
+    write_json(out / "replay-verification.json", checks)
+    write_json(
+        out / "status.json",
+        {
+            "status": "complete",
+            "stop_reason": training["stop_reason"],
+            "last_completed_epoch": training["last_completed_epoch"],
+            "best_epoch": training["best"]["epoch"],
+            "new_Adam_steps": training["new_Adam_steps"],
+            "new_evaluation_matches": sum(r["new_matches"] for r in evaluation["runs"].values()),
+            "closed_test_evaluated": False,
+        },
+    )

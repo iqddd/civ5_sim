@@ -35,13 +35,14 @@ from civ5rl.provenance.common import (
     read_json,
     write_json,
 )
-from civ5rl.reporting.evaluation_audit import (
+from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
+from civ5rl.protocols.evaluation_outcomes import (
+    CaseKey,
     classify_outcome,
-    paired_world_bootstrap,
     summarize_wdl,
     verify_match_artifacts,
 )
-from civ5rl.reporting.target_bc_sampling import render_sampling_report, write_incomplete_report
+from civ5rl.reporting.reports.imitation.sampling import render_sampling_report, write_incomplete_report
 from civ5sim import combat_ai
 from civ5sim.engine import digest
 
@@ -243,7 +244,7 @@ def wdl(rows):
 
 def paired(cases, rows):
     return {
-        (case["parent_world"], case["case_id"], case["learner_side"]): int(
+        CaseKey.from_case(case): int(
             classify_outcome(row["winner"], row["side"]) == "W"
         )
         for case, row in zip(cases, rows, strict=True)
@@ -300,6 +301,11 @@ def _summarize_modes(settings, cases, identity, out):
         key = mode_key(identity, setting)
         rows, decisions = _load_mode_results(cases, setting, key, out)
         if len(rows) != len(cases):
+            write_json(out / "summary.json", {
+                "status": "incomplete",
+                "mode": setting["label"],
+                "completed": len(rows),
+            })
             write_incomplete_report(out, setting, rows)
             return None
         slices = _sampling_slices(cases, rows)
@@ -319,7 +325,7 @@ def _summarize_modes(settings, cases, identity, out):
 
 
 def _build_sampling_summary(settings, cases, modes, outcomes):
-    metadata = {(case["parent_world"], case["case_id"], case["learner_side"]): case for case in cases}
+    metadata = {CaseKey.from_case(case): case for case in cases}
     comparison = paired_world_bootstrap(
         outcomes["sample-t1"],
         outcomes["sample-t0.5"],

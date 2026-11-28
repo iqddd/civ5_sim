@@ -56,7 +56,7 @@ from civ5rl.provenance.common import (
     seed_for,
     write_json,
 )
-from civ5rl.reporting.comparison_report import report
+from civ5rl.reporting.reports.comparison.rollout import report
 
 KIND = "rl01.rollout_comparison_collection"
 

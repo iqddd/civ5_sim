@@ -176,7 +176,7 @@ class ThreeOpponentTests(unittest.TestCase):
     def test_adaptive_gain_threshold_and_saved_stop(self):
         from civ5rl.provenance.common import write_json
         from civ5rl.provenance.jsonl import append_jsonl
-        from civ5rl.reporting.operations import _three_opponent_confirmation_check
+        from civ5rl.provenance.audit import _three_opponent_confirmation_check
 
         rule = protocol.ADAPTIVE_CPV2_GAIN
         for baseline, required in ((245, 285), (255, 288), (275, 303), (300, 321), (320, 340), (390, 384)):
@@ -221,7 +221,7 @@ class ThreeOpponentTests(unittest.TestCase):
 
     def test_audit_rejects_a_conflicting_cpv2_milestone_summary(self):
         from civ5rl.provenance.common import write_json
-        from civ5rl.reporting.operations import _evaluation_check
+        from civ5rl.provenance.audit import _evaluation_check
 
         point = entry(0, 255, 393, 0)
         series = point["cpv2"]["runs"]["argmax"]["cpv2"]

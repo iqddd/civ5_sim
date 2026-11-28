@@ -46,7 +46,7 @@ from civ5rl.experiments.comparison.executor import ProposalExecutor, ProposalInf
 from civ5rl.experiments.comparison.rollout_fit import load_config
 from civ5rl.protocols.ppo_target_scale import TargetFactory
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
-from civ5rl.reporting.comparison_benchmarks import write_performance_report
+from civ5rl.reporting.reports.comparison.benchmarks import write_performance_report
 from civ5sim import Action
 
 

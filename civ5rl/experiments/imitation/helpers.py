@@ -15,7 +15,7 @@ from civ5rl.protocols.imitation import load_episode, make_case
 from civ5rl.provenance.common import file_sha256, read_json
 from civ5rl.provenance.rng import capture_rng
 from civ5rl.provenance.rng import restore_rng as _restore_rng
-from civ5rl.reporting.evaluation_audit import collect_summary as collect_summary
+from civ5rl.protocols.evaluation_outcomes import collect_summary as collect_summary
 
 
 def adam(policy, config, device):

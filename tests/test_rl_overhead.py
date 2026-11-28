@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from civ5rl.reporting.overhead import summarize_overhead
+from civ5rl.reporting.snapshots.overhead_report import summarize_overhead
 
 
 class OverheadAccountingTests(unittest.TestCase):
