@@ -35,6 +35,12 @@ def validate_profile(config):
     )):
         raise ValueError("Round exchange rewards require end_turn, gamma=0.99 and gae_lambda=0.67")
     experiment = config["experiment"]
+    pilot_steps = experiment.get("pilot_min_accepted_steps")
+    if pilot_steps is not None and (
+        not experiment.get("pilot_only") or not shaping
+        or type(pilot_steps) is not int or pilot_steps < 1
+    ):
+        raise ValueError("pilot_min_accepted_steps requires a positive integer and a round exchange pilot")
     mode = experiment["initial_value"]
     inherited = experiment.get("parent_optimizer") == "preserve"
     if (mode in ("preserve_parent", "adapt_parent_first_rollout")) != inherited or (

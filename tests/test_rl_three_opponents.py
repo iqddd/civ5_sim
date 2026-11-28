@@ -191,6 +191,46 @@ class ThreeOpponentTests(unittest.TestCase):
         self.assertEqual(without, [("policy", "u0") if key == "archive:10" else (opponent, key)
                                    for opponent, key in with_archive])
 
+    def test_fixed_gain_threshold_ignores_the_baseline(self):
+        options = {"gain": 301, "gain_boundary": 3, "gain_rule": protocol.FIXED_CPV2_WINS}
+        for baseline in (250, 302):
+            with self.subTest(baseline=baseline):
+                points = {str(point): entry(point, wins, 390, 0)
+                          for point, wins in enumerate((baseline, 300, 299, 298))}
+                self.assertEqual(protocol.stop_reason(points, (1, 2, 3), **options), protocol.NO_DEVELOPMENT_GAIN)
+                points["1"] = entry(1, 301, 390, 0)
+                self.assertIsNone(protocol.stop_reason(points, (1, 2, 3), **options))
+
+    def test_round_exchange_pilot_requires_a_verified_epoch_and_36_steps_in_every_rollout(self):
+        from civ5rl.experiments.ppo.after_target_bc.diagnostic import pilot_report
+        from civ5rl.provenance.common import write_json
+        from civ5rl.provenance.jsonl import append_jsonl
+
+        for epochs, steps, replay_kl, passed, retry in (
+            (1, 36, 0.0, True, False), (0, 36, 0.0, False, True),
+            (1, 35, 0.0, False, True), (1, 36, None, False, False),
+        ):
+            with self.subTest(epochs=epochs, steps=steps, replay_kl=replay_kl), TemporaryDirectory() as directory:
+                out = Path(directory)
+                write_json(out / "run.json", {"config": {
+                    "ppo": {"round_exchange_reward": True}, "critic": {"epochs": 4},
+                    "experiment": {"pilot_only": True, "pilot_min_accepted_steps": 36},
+                }})
+                write_json(out / "critic-preparation.json", {"epochs_completed": 4})
+                write_json(out / "diagnostic-rollouts.json", {"3": {
+                    "M4": {"explained_variance": 0.45, "mse": 0.15},
+                    "after_R2": {"explained_variance": 0.5, "mse": 0.14},
+                }})
+                for rollout in (1, 2, 3):
+                    append_jsonl(out / "updates.jsonl", {"rollout": rollout, "ppo": {
+                        "optimizer_steps": steps if rollout == 2 else 54,
+                        "epochs_completed": epochs if rollout == 2 else 3,
+                        "pre_update_kl": replay_kl if rollout == 2 else 0.0, "PPO_skipped": False,
+                    }})
+                report = pilot_report(out)
+                self.assertEqual(report["passed"], passed)
+                self.assertEqual(report["retry_for_update_completeness"], retry)
+
     def test_adaptive_gain_threshold_and_saved_stop(self):
         from civ5rl.provenance.common import write_json
         from civ5rl.provenance.jsonl import append_jsonl

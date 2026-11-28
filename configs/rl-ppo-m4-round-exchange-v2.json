@@ -1,0 +1,24 @@
+{
+  "base_config": "configs/rl-ppo-m4-round-exchange.json",
+  "output": "artifacts/rl/ppo-m4-round-exchange-v2",
+  "optimizer": {
+    "lr": 0.000008,
+    "group_lrs": {"shared_actor": 0.000008, "action_context": 0.00002, "value_actions": 0.00002}
+  },
+  "self_play": {"namespace": "ppo_m4_round_exchange_v2_opponent"},
+  "experiment": {
+    "episode_id_source": {
+      "state": "artifacts/rl/ppo-m4-round-exchange/state.json",
+      "state_sha256": "2ee768012fd0263c989fd880a418b05972095edd2ee465386df43075d71231bf",
+      "run": "artifacts/rl/ppo-m4-round-exchange/run.json",
+      "run_sha256": "6e15876a76fddcd2fe3ea8e066fcb466a21bc2ce52297acc19b63118d88b89ea"
+    },
+    "start_episode": 194241,
+    "training_namespace": "ppo_m4_round_exchange_v2_training",
+    "shuffle_namespace": "ppo_m4_round_exchange_v2_shuffle",
+    "torch_namespace": "ppo_m4_round_exchange_v2_torch",
+    "critic_namespace": "ppo_m4_round_exchange_v2_critic",
+    "early_gain_rule": "fixed_cpv2_wins",
+    "early_gain_min_wins": 301
+  }
+}

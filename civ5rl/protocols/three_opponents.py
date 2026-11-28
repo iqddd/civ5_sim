@@ -6,6 +6,7 @@ EARLY_TARGET = 392
 EARLY_GOAL = "dual_target_achieved"
 NO_DEVELOPMENT_GAIN = "no_development_gain"
 ADAPTIVE_CPV2_GAIN = "adaptive_cpv2_v1"
+FIXED_CPV2_WINS = "fixed_cpv2_wins"
 
 
 def results(entry):
@@ -60,6 +61,10 @@ def required_gain_wins(baseline, gain, *, gain_rule=None):
         if type(gain) is not int:
             raise ValueError("Three-opponent early gain requires an integer win delta")
         return baseline + gain
+    if gain_rule == FIXED_CPV2_WINS:
+        if type(gain) is not int or not 1 <= gain <= 512:
+            raise ValueError("Fixed CPv2 early gain requires an absolute win count in 1..512")
+        return gain
     if gain_rule != ADAPTIVE_CPV2_GAIN:
         raise ValueError(f"Unknown three-opponent early gain rule: {gain_rule}")
     quarter_gap_target = (3 * baseline + DEV_TARGET + 3) // 4

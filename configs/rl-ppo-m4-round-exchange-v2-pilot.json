@@ -1,0 +1,15 @@
+{
+  "base_config": "configs/rl-ppo-m4-round-exchange-v2.json",
+  "output": "artifacts/rl/ppo-m4-round-exchange-v2-pilot",
+  "optimizer": {"lr": 0.000008, "group_lrs": {"shared_actor": 0.000008}},
+  "self_play": {"namespace": "ppo_m4_round_exchange_v2_pilot_opponent"},
+  "experiment": {
+    "pilot_only": true,
+    "pilot_min_accepted_steps": 36,
+    "time_budget_check": {"expected_kl_checks_per_rollout": 17, "expected_replayed_steps_per_rollout": 10},
+    "training_namespace": "ppo_m4_round_exchange_v2_pilot_training",
+    "shuffle_namespace": "ppo_m4_round_exchange_v2_pilot_shuffle",
+    "torch_namespace": "ppo_m4_round_exchange_v2_pilot_torch",
+    "critic_namespace": "ppo_m4_round_exchange_v2_pilot_critic"
+  }
+}

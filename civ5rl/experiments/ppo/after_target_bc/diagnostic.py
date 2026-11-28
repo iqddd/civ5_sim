@@ -203,7 +203,7 @@ def pilot_report(out):
     updates = read_jsonl(out / "updates.jsonl")
     config = read_json(out / "run.json")["config"]
     if config.get("ppo", {}).get("round_exchange_reward"):
-        return _round_exchange_pilot_report(out, rows, updates)
+        return _round_exchange_pilot_report(out, rows, updates, first, config)
     if [row["rollout"] for row in updates] != [1, 2, 3] or {"2", "3"} - rows.keys():
         raise ValueError("Pilot requires three committed rollouts")
     post_gelu_pilot = not variant_spec(config["model"]["variant"]).action_context_pre_gelu
@@ -258,7 +258,7 @@ def pilot_report(out):
                if post_gelu_pilot else {"R3_post": r3_attention or None})}
 
 
-def _round_exchange_pilot_report(out, rows, updates):
+def _round_exchange_pilot_report(out, rows, updates, first, config):
     if [row["rollout"] for row in updates] != [1, 2, 3] or "3" not in rows:
         raise ValueError("Round exchange pilot requires three committed rollouts and pre-R3 critic metrics")
     r3 = rows["3"]
@@ -266,8 +266,23 @@ def _round_exchange_pilot_report(out, rows, updates):
     ev_before, ev_after = before["explained_variance"], after["explained_variance"]
     critic_ok = (ev_before is not None and ev_after is not None and ev_after > ev_before
                  and after["mse"] <= before["mse"])
-    steps = [row["ppo"]["optimizer_steps"] for row in updates]
-    trained = all(steps) and all(not row["ppo"]["PPO_skipped"] for row in updates)
+    ppo = [row["ppo"] for row in updates]
+    steps = [item["optimizer_steps"] for item in ppo]
+    minimum = config["experiment"].get("pilot_min_accepted_steps")
+    if minimum is not None:
+        completed = [item["epochs_completed"] for item in ppo]
+        complete = all(epochs >= 1 and accepted >= minimum for epochs, accepted in zip(completed, steps, strict=True))
+        # A non-skipped update only produces precheck metrics after replay validation succeeds.
+        replay_ok = all(not item["PPO_skipped"] and item.get("pre_update_kl") is not None for item in ppo)
+        critic_fit = first["epochs_completed"] == config["critic"]["epochs"]
+        return {
+            "passed": critic_ok and critic_fit and replay_ok and complete,
+            "critic_passed": critic_ok, "critic_fit_complete": critic_fit, "behavior_replay_passed": replay_ok,
+            "update_completeness_passed": complete, "retry_for_update_completeness": not complete,
+            "min_accepted_ppo_steps": minimum, "min_completed_ppo_epochs": 1,
+            "accepted_ppo_steps": steps, "completed_ppo_epochs": completed, "R3_pre": r3,
+        }
+    trained = all(steps) and all(not item["PPO_skipped"] for item in ppo)
     benchmark_path = out / "pilot-kl/benchmark.json"
     comparison = None
     if benchmark_path.is_file():

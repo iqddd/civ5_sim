@@ -199,7 +199,8 @@ def main(argv=None, *, root=ROOT):
 
     code = subprocess.run(command, cwd=root, check=False).returncode
     if (code == 0 and args.diagnostic_cpv2 and args.mode in ("run", "resume")
-            and cfg["ppo"].get("round_exchange_reward") and _read(output / "state.json")["rollouts"] == 3
+            and cfg["ppo"].get("round_exchange_reward") and cfg["experiment"].get("pilot_min_accepted_steps") is None
+            and _read(output / "state.json")["rollouts"] == 3
             and not (output / "pilot-kl/benchmark.json").is_file()):
         benchmark = [
             sys.executable, "tools/bench_rl.py", "ppo-update", "--config", args.config,
