@@ -28,6 +28,24 @@ def entry(step, v2, cp, balance, *, cp_contact=None):
 
 
 class ThreeOpponentTests(unittest.TestCase):
+    def test_champion_name_requires_the_registered_checkpoint_identity(self):
+        from civ5rl.provenance.model_registry import ModelRegistry
+
+        registry = ModelRegistry()
+        name = "M4-c2pa-clean"
+        champion = registry.champions[name]
+        config = {"output": champion["run"]}
+        selected = {
+            "path": "checkpoints/update-0088.pt",
+            "policy_hash": champion["policy_hash"],
+            "milestone": 3 << 20,
+        }
+        self.assertEqual(registry.selection_name(config, selected), name)
+        changed = {**selected, "policy_hash": "other-policy"}
+        self.assertEqual(registry.selection_name(config, changed), "c2pa-clean@3Mi")
+        other_run = {"output": "artifacts/rl/ppo-other-run"}
+        self.assertEqual(registry.selection_name(other_run, selected), "other-run@3Mi")
+
     def test_pre_gelu_pilot_uses_committed_r3_and_can_recover_missing_diagnostic(self):
         from civ5rl.experiments.ppo.after_target_bc import diagnostic
         from civ5rl.core.model import Policy
@@ -207,7 +225,7 @@ class ThreeOpponentTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             directory = Path(directory)
             write_json(directory / "manifest.json", {})
-            write_json(directory / "selected.json", state["best"])
+            write_json(directory / "selected.json", {**state["best"], "model_name": "example@3Mi"})
             append_jsonl(directory / "updates.jsonl", {"rollout": 3, "total_decisions": 3})
             _three_opponent_confirmation_check(directory, state, confirmation, experiment)
             with self.assertRaisesRegex(ValueError, "threshold differs"):

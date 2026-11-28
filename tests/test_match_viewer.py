@@ -209,6 +209,29 @@ class MatchViewerTests(unittest.TestCase):
         self.assertEqual(row["resume_after"], 1)
         self.assertEqual(prepare_replay(path)["experiment"], replay["experiment"])
 
+    def test_policy_catalog_uses_registry_labels_and_preserves_series_ids(self):
+        from civ5rl.viewer.policy import ViewerPolicies
+
+        checkpoint = self.root / "checkpoints/update-0059.pt"
+        checkpoint.parent.mkdir()
+        checkpoint.touch()
+        registry = self.root / "configs/model-registry.json"
+        registry.parent.mkdir()
+        registry.write_text(json.dumps({"schema": 1, "candidates": {
+            "c2pa-dirty@2Mi": {"checkpoint": "checkpoints/update-0059.pt"},
+        }}), encoding="utf-8")
+        path = self.root / "viewer-policies.json"
+        default_catalog = ViewerPolicies(path, self.root).catalog()
+        self.assertEqual([row["label"] for row in default_catalog],
+                         ["c2pa-dirty@2Mi (за A)", "c2pa-dirty@2Mi (за B)"])
+
+        path.write_text(json.dumps({"models": [{
+            "id": "u59-A", "label": "u59", "side": 0, "checkpoint": str(checkpoint),
+        }]}), encoding="utf-8")
+        self.assertEqual(ViewerPolicies(path, self.root).catalog(), [{
+            "id": "u59-A", "label": "c2pa-dirty@2Mi (за A)", "side": 0, "available": True,
+        }])
+
     def test_policy_continuation_uses_recorded_horizon_and_historical_fallback(self):
         import torch
         from civ5rl.core.observation import ObservationEncoder

@@ -5,6 +5,7 @@ from __future__ import annotations
 from time import perf_counter
 
 from civ5rl.engine.collection.opponents import u0_checkpoint
+from civ5rl.provenance.model_registry import ModelRegistry
 from civ5rl.engine.runtime.control import target_bc_evaluation_due
 from civ5rl.experiments.evaluation.h2h import evaluate_h2h
 from civ5rl.experiments.evaluation.matches import evaluate_target_scale as evaluate
@@ -116,7 +117,8 @@ def finish(config, plan, out):
         return
     if target_bc_evaluation_due(config, state):
         raise ValueError("Cannot select a candidate while Development is incomplete")
-    write_json(out / "selected.json", state["best"])
+    best = state["best"]
+    write_json(out / "selected.json", {**best, "model_name": ModelRegistry().selection_name(config, best)})
     if state["best"]["path"] == "checkpoints/initial.pt":
         write_json(out / "confirmation.json", {"status": "not_run_parent_selected"})
         return
@@ -207,7 +209,8 @@ def finish_three(config, plan, out, state):
         raise ValueError("Cannot select a candidate while Development is incomplete")
     path = state["best"]["path"]
     attempt = 2 if continuation else 1
-    write_json(out / "selected.json", state["best"])
+    best = state["best"]
+    write_json(out / "selected.json", {**best, "model_name": ModelRegistry().selection_name(config, best)})
     if path == "checkpoints/initial.pt":
         write_json(file, {"status": "not_run_parent_selected", "attempt": attempt})
         return

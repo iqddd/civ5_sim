@@ -14,22 +14,34 @@ from pathlib import Path
 
 from civ5rl.core.observation import public_decision_actions, public_map
 from civ5rl.engine.evaluation.replay import apply_replay_step
+from civ5rl.provenance.model_registry import ModelRegistry
 from civ5sim import Action, Battle
 
 
 class ViewerPolicies:
     def __init__(self, config_path, project_root):
         self.root = Path(project_root)
+        registry = ModelRegistry(self.root)
         self.models = {}
-        if Path(config_path).exists():
-            config = json.loads(Path(config_path).read_text(encoding="utf-8"))
-            for model in config["models"]:
-                checkpoint = Path(model["checkpoint"])
-                if not checkpoint.is_absolute():
-                    checkpoint = self.root / checkpoint
-                if model["id"] in self.models:
-                    raise ValueError("Duplicate viewer policy id")
-                self.models[model["id"]] = {**model, "checkpoint": checkpoint.resolve()}
+        config_path = Path(config_path)
+        if config_path.exists():
+            models = json.loads(config_path.read_text(encoding="utf-8"))["models"]
+        else:
+            models = [
+                {"id": f"{name}-{letter}", "checkpoint": model["checkpoint"], "side": side}
+                for name, model in registry.models.items()
+                if (self.root / model["checkpoint"]).is_file()
+                for side, letter in enumerate("AB")
+            ]
+        for model in models:
+            checkpoint = (self.root / model["checkpoint"]).resolve()
+            if model["id"] in self.models:
+                raise ValueError("Duplicate viewer policy id")
+            name = registry.checkpoint_name(checkpoint)
+            if name:
+                side = "AB"[int(model.get("side", 1))]
+                model = {**model, "label": f"{name} (за {side})"}
+            self.models[model["id"]] = {**model, "checkpoint": checkpoint}
         self.lock = threading.Lock()
         self.policies = {}
         self.cache = OrderedDict()

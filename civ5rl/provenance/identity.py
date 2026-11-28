@@ -26,11 +26,13 @@ def is_readonly_source(path):
     if name in (
         "civ5rl/engine/ppo/benchmark.py",
         "civ5rl/provenance/audit.py",
+        "civ5rl/provenance/model_registry.py",
         "civ5rl/provenance/paths.py",
         "civ5rl/engine/evaluation/branching.py",
         "civ5rl/experiments/evaluation/showcase.py",
         "civ5rl/evaluation/audit.py",
         "civ5rl/experiments/report_cp_imitation.py",
+        "configs/model-registry.json",
     ):
         return True
     if name.startswith("tools/"):

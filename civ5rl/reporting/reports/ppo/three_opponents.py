@@ -1,4 +1,4 @@
-"""Saved PPO report for the CPv2, CP and u0 evaluation protocol."""
+"""Saved PPO report for CPv2, CP and the reference policy."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -6,6 +6,7 @@ from typing import Any
 
 from civ5rl.protocols.three_opponents import joint_score, results
 from civ5rl.provenance.common import read_json
+from civ5rl.provenance.model_registry import ModelRegistry
 from civ5rl.reporting.core.fmt import fmt_wdl
 from civ5rl.reporting.core.markdown import MarkdownReport
 from civ5rl.reporting.stats.telemetry import load_performance_reports, write_performance_reports
@@ -18,34 +19,50 @@ class ReportData:
     state: Record
     confirmations: list[Record]
     performance: dict[str, Record]
+    run_name: str
+    reference_name: str
+    selected_name: str
+    milestone_names: dict[str, str]
 
 
-def load_report_data(out: Path) -> ReportData:
+def load_report_data(config: Record, out: Path) -> ReportData:
+    state = read_json(out / "state.json")
+    registry = ModelRegistry()
     return ReportData(
-        read_json(out / "state.json"),
+        state,
         [
             read_json(out / name)
             for name in ("confirmation-first.json", "confirmation.json")
             if (out / name).exists()
         ],
         load_performance_reports(out),
+        registry.run_name(config),
+        registry.reference_name(config) or "опорной модели",
+        registry.selection_name(config, state["best"]) if state.get("best") else "",
+        {
+            point: registry.selection_name(config, {
+                "path": row["checkpoint"], "policy_hash": row.get("policy_hash"), "milestone": int(point),
+            })
+            for point, row in state.get("three_opponent_points", {}).items()
+        },
     )
 
 
 def render_report(data: ReportData) -> MarkdownReport:
     state = data.state
-    lines = MarkdownReport(["# C2PA против CPv2, CP и u0", "",
+    lines = MarkdownReport([f"# {data.run_name} против CPv2, CP и {data.reference_name}", "",
                             f"{state['decisions']:,} решений learner, {state['rollouts']} rollout, {state['optimizer_steps']} принятых шагов Adam.",
                             f"Активное время {state['active_seconds']:.0f} с. Статус `{state['stop_reason'] or state['phase']}`.", ""])
+    if data.selected_name:
+        lines += [f"Выбран `{data.selected_name}`.", ""]
     points = state.get("three_opponent_points", {})
     if points:
-        lines.table(("Веха", "Checkpoint", "CPv2 W/D/L", "CP W/D/L", "H2H W/D/L", "J"),
+        lines.table(("Веха", "Модель", "CPv2 W/D/L", "CP W/D/L", "H2H W/D/L", "J"),
                     ("right", "left", "right", "right", "right", "right"),
-                    ((point, row["checkpoint"], fmt_wdl(row["cpv2"]["runs"]["argmax"]["cpv2"]["summary"]),
+                    ((point, data.milestone_names[point], fmt_wdl(row["cpv2"]["runs"]["argmax"]["cpv2"]["summary"]),
                       fmt_wdl(row["runs"]["argmax"]["cp"]["summary"]), fmt_wdl(row["h2h"]["summary"]),
                       joint_score(v2, cp, balance))
                      for point, row in points.items() for v2, cp, balance in (results(row),)))
-        lines += ["", f"Выбран `{state['best']['path']}`."]
     for record in data.confirmations:
         lines += ["", f"## Подтверждение {record['attempt']}", ""]
         if record.get("status"):
@@ -61,7 +78,7 @@ def render_report(data: ReportData) -> MarkdownReport:
     return lines
 
 
-def report(out: Path) -> None:
-    data = load_report_data(out)
+def report(config: Record, out: Path) -> None:
+    data = load_report_data(config, out)
     write_performance_reports(out, data.performance)
     render_report(data).write(out / "report.md")

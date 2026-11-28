@@ -223,7 +223,7 @@ def report(config: Record, out: Path) -> None:
     if config["experiment"].get("three_opponent_evaluation"):
         from civ5rl.reporting.reports.ppo.three_opponents import report as report_three_opponents
 
-        report_three_opponents(out)
+        report_three_opponents(config, out)
         return
     data = load_report_data(config, out)
     render = render_dual if config.get("self_play", {}).get("enabled") else render_cp

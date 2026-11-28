@@ -13,6 +13,7 @@ experiment conditions and results. Historical documents do not authorize new run
 - [rl-operations.md](rl-operations.md) — Run control, result auditing, reporting, performance measurement, collection tuning, and remote experiment packaging.
 - [vast-cpu-ratings.json](../configs/vast-cpu-ratings.json) — Machine-readable CPU Single Thread ratings and sources used for Vast.ai admission filtering.
 - [experiment-ledger.md](experiment-ledger.md) — Experiment lineage, configurations, parent models, verified results, conflicting evidence, and links to saved reports.
+- [model-registry.json](../configs/model-registry.json) — Canonical champion and milestone candidate names, checkpoint identities, lineage, and evaluation outcomes.
 
 ## Detailed contracts and provenance
 

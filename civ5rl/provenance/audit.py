@@ -591,8 +591,15 @@ def _bc_evaluation_due(config, state, evaluations):
     return False
 
 
-def _check_parent_selected(directory, state, *, dual):
+def _scientific_selection(directory):
     selected = read_json(directory / "selected.json", default={})
+    # Model names are presentation metadata. Selection proofs concern the checkpoint and its scores.
+    selected.pop("model_name", None)
+    return selected
+
+
+def _check_parent_selected(directory, state, *, dual):
+    selected = _scientific_selection(directory)
     points = list(state.get("evaluated", {}).values())
     baseline = next((p for p in points if p.get("checkpoint") == "checkpoints/initial.pt"), None)
     if (
@@ -666,7 +673,7 @@ def _check_h2h_confirmation(directory, state, confirmation, result, *, dual):
             dual_candidates(state),
             baseline_dev["runs"]["argmax"]["cp"]["summary"]["W"],
         )
-        selected = read_json(directory / "selected.json", default={})
+        selected = _scientific_selection(directory)
         if selected != expected_best or confirmation["candidate"].get("checkpoint") != expected_best["path"]:
             raise ValueError("Saved dual selection or confirmed candidate differs from recomputation")
     h2h_settings = h2h_conf.get("bootstrap", {})
@@ -813,7 +820,7 @@ def _three_opponent_confirmation_check(directory, state, confirmation, experimen
             raise ValueError("First Additional does not allow continuation")
         check_series(first["additional"], first_path, "confirmation")
     selection = triple.select(points, continuation=continuation)
-    if read_json(directory / "selected.json", default={}) != selection or state["best"] != selection:
+    if _scientific_selection(directory) != selection or state["best"] != selection:
         raise ValueError("Three-opponent selection differs from recomputation")
     if confirmation["attempt"] != (2 if continuation else 1):
         raise ValueError("Wrong confirmation attempt")

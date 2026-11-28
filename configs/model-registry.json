@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "champions": {
+    "M1-c2-gae": {
+      "checkpoint": "artifacts/inputs/ppo-c2-h60-gae/checkpoints/update-0150.pt",
+      "checkpoint_aliases": ["artifacts/rl/ppo-c2-h60-gae/checkpoints/update-0150.pt"],
+      "sha256": "7f24121e2ec69578f8c1368389e1317d79f15c1e4d78a9829c0ef2d71b613a69",
+      "policy_hash": "2e577d0361a9314944758ef81312a63969cd615af37529a7ca8f8e5a23c7619f",
+      "parent": "artifacts/rl/cp-imitation-target-c2/checkpoints/epoch-20.pt",
+      "run": "artifacts/rl/ppo-c2-h60-gae",
+      "scores": {
+        "Development-512": {"CP": {"W": 285, "D": 20, "L": 207}},
+        "Additional-256": {"CP": {"W": 146, "D": 17, "L": 93}}
+      }
+    },
+    "M2-c2p-preview": {
+      "checkpoint": "artifacts/inputs/ppo-c2p-end-turn-parent/checkpoints/update-0171.pt",
+      "checkpoint_aliases": [
+        "artifacts/inputs/ppo-c2-h60-gae-gamma1-lambda099-attack-preview/checkpoints/update-0171.pt",
+        "artifacts/rl/ppo-c2-h60-gae-gamma1-lambda099-attack-preview/checkpoints/update-0171.pt",
+        "artifacts/rl/ppo-c2p-h60-selfplay/checkpoints/initial.pt"
+      ],
+      "sha256": "ca34ae02dcfa9784155a1b977e2def188dccb8d672425402b27b528735b1f9a9",
+      "policy_hash": "bf5a2ab7c4f421192566b2bea0c708404345455b81ae189aceb2b213d84378b2",
+      "parent": "artifacts/inputs/ppo-c2-h60-gae-gamma1-lambda099/checkpoints/update-0048.pt",
+      "run": "artifacts/rl/ppo-c2-h60-gae-gamma1-lambda099-attack-preview",
+      "scores": {
+        "Development-512": {"CP": {"W": 359, "D": 24, "L": 129}},
+        "Additional-256": {"CP": {"W": 181, "D": 17, "L": 58}}
+      }
+    },
+    "M3-c2p-selfplay": {
+      "checkpoint": "artifacts/rl/ppo-c2p-h60-selfplay/checkpoints/update-0084.pt",
+      "sha256": "259e44d365c5117c5523f5df4d95ed1f7f67bb9da99ea8166c907b4c7012901d",
+      "policy_hash": "f78a72d692a26763964aac46c5ccf133282b8cff40a2b2f26705d5694ee32449",
+      "parent": "M2-c2p-preview",
+      "run": "artifacts/rl/ppo-c2p-h60-selfplay",
+      "scores": {
+        "Development-512": {"CP": {"W": 372, "D": 29, "L": 111}, "CPv2": {"W": 251, "D": 44, "L": 217}},
+        "Additional-256": {"CP": {"W": 195, "D": 14, "L": 47}, "CPv2": {"W": 119, "D": 21, "L": 116}}
+      },
+      "score_sources": {"CPv2": "Baseline re-evaluation with the cleaned encoder in ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts"}
+    },
+    "M4-c2pa-clean": {
+      "checkpoint": "artifacts/rl/ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts/checkpoints/update-0088.pt",
+      "sha256": "22509409d867c6378974ea5adf18ad20baaa2e3cbfe0a6d39d4c984b5ae86693",
+      "policy_hash": "8f0fd9a127141e86acb24c9e461e731fe31b90a7181753e1e88cfd7ad4e3e287",
+      "parent": "M3-c2p-selfplay",
+      "run": "artifacts/rl/ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts",
+      "scores": {
+        "Development-512": {"CP": {"W": 394, "D": 27, "L": 91}, "CPv2": {"W": 273, "D": 46, "L": 193}},
+        "Additional-256": {"CP": {"W": 202, "D": 11, "L": 43}, "CPv2": {"W": 136, "D": 23, "L": 97}}
+      }
+    }
+  },
+  "candidates": {
+    "c2p-end-turn@2Mi": {
+      "checkpoint": "artifacts/rl/ppo-c2p-h60-end-turn/checkpoints/update-0107.pt",
+      "policy_hash": "81de92f3889a1e6f9cff7bdff047357819130f6b165deec6833f0327b4347b2a"
+    },
+    "c2pa-dirty@1Mi": {
+      "checkpoint": "artifacts/rl/ppo-c2pa-pre-gelu-h60-cpv2/checkpoints/update-0029.pt",
+      "policy_hash": "b2d8a215aa7889202ebe5b0f915362e2b9d7bb0595973af8ecf321aef7f03256"
+    },
+    "c2pa-dirty@2Mi": {
+      "checkpoint": "artifacts/rl/ppo-c2pa-pre-gelu-h60-cpv2/checkpoints/update-0059.pt",
+      "policy_hash": "4dcd4752afb6d2ce3cfaa363525b70f53c161d186237e993803c501da34f0ea1"
+    },
+    "c2pa-clean@1Mi": {
+      "checkpoint": "artifacts/rl/ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts/checkpoints/update-0029.pt",
+      "policy_hash": "9eeff908069cd767ac2a8b1d1d27420024397de5c4aaadd1726b6b72d14e51a5"
+    },
+    "c2pa-clean@2Mi": {
+      "checkpoint": "artifacts/rl/ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts/checkpoints/update-0058.pt",
+      "policy_hash": "e9c30478e2b34164c0214cfd63f5bc2c4e6ccba80b82adb6c02502c58bc247df"
+    },
+    "c2pa-selfplay@4Mi": {
+      "checkpoint": "artifacts/rl/ppo-c2pa-h60-selfplay-optimized/checkpoints/update-0113.pt",
+      "policy_hash": "30b221b5389c6d8785cc5f1df4fb1efb0ab10498c3c91142307dc806372500fc"
+    }
+  },
+  "run_names": {
+    "ppo-c2pa-pre-gelu-h60-cpv2": "c2pa-dirty",
+    "ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts": "c2pa-clean",
+    "ppo-c2pa-h60-selfplay-optimized": "c2pa-selfplay",
+    "ppo-c2p-h60-selfplay": "c2p-selfplay"
+  }
+}
