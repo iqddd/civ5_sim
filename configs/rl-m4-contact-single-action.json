@@ -1,0 +1,7 @@
+{
+  "kind": "rl01.turn_comparison_collection",
+  "protocol": "m4_contact_cpv2_single_action",
+  "source_diagnostic": "artifacts/rl/m4-contact-turn-diagnostic",
+  "output": "artifacts/rl/m4-contact-single-action",
+  "workers": 12
+}

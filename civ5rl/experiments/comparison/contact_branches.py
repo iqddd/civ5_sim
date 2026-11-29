@@ -113,6 +113,15 @@ def restore(env, position, observe, shadow=None):
 
 def continuation(task):
     position, checkpoint, variant, rep = task
+    damage_seed = seed(position["case"]["episode_id"], rep, "damage")
+    return _continuation(position, checkpoint, variant, rep, damage_seed)
+
+
+def single_action_continuation(task, *, trace=False):
+    return _continuation(*task, single_action=True, trace=trace)
+
+
+def _continuation(position, checkpoint, variant, rep, damage_seed, *, single_action=False, trace=False):
     case = position["case"]
     env, agent, ctx = initial(case, checkpoint)
     control = CPv2Agent() if variant == 4 else None
@@ -127,7 +136,14 @@ def continuation(task):
 
         state = restore(env, position, observe, control)
         identity = case["episode_id"]
-        damage_seed = seed(identity, rep, "damage")
+        if single_action:
+            commands = [Action(**command) for command in position["first"]]
+            if (
+                len(commands) != 4
+                or len(set(commands)) != 4
+                or any(a not in state["actions"] for a in commands)
+            ):
+                raise ValueError(f"Invalid saved candidates for {identity}")
         snapshot = env.battle.snapshot()
         snapshot["state"]["rng"] = damage_seed
         env.battle.reset(snapshot)
@@ -136,7 +152,9 @@ def continuation(task):
         opened = False
         first = True
         boundary_hash = None
-        agent.rng = random.Random(seed(identity, variant, "sample"))
+        if not single_action:
+            agent.rng = random.Random(seed(identity, variant, "sample"))
+        decision_trace = []
         while not state["done"]:
             obs, actions = state["observation"], state["actions"]
             if changed and control:
@@ -145,11 +163,22 @@ def continuation(task):
             elif changed and first and variant:
                 action = Action(**position["first"][variant])
                 agent.observe_step(obs, actions, action)
-                agent.set_selection_mode("sample")
+                if not single_action:
+                    agent.set_selection_mode("sample")
             else:
                 action = agent.act(obs, actions)
                 if first and asdict(action) != position["first"][0]:
                     raise ValueError("Source argmax differs")
+            if single_action and agent.mode != "argmax":
+                raise ValueError("Single-action continuation left argmax mode")
+            if trace and len(decision_trace) < 3:
+                decision_trace.append(
+                    dict(
+                        turn=env.turns,
+                        mode="forced" if first and variant else agent.mode,
+                        action=asdict(action),
+                    )
+                )
             first = False
             agent.drain_diagnostics()
             result = env.step(action)
@@ -162,10 +191,10 @@ def continuation(task):
                 if action.kind == "end_turn" or env.check():
                     changed = False
                     boundary_hash = env.battle.state_digest()
-                    if variant in (1, 2, 3):
+                    if not single_action and variant in (1, 2, 3):
                         agent.set_selection_mode("argmax")
             state = env.request()
-        return dict(
+        row = dict(
             episode=identity,
             variant=variant,
             repetition=rep,
@@ -174,6 +203,9 @@ def continuation(task):
             opened=opened,
             end_hash=boundary_hash,
         )
+        if trace:
+            row["decision_trace"] = decision_trace
+        return row
     finally:
         if control:
             control.close()

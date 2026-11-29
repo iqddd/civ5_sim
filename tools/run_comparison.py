@@ -134,19 +134,32 @@ def main():
         )
 
     if kind == "rl01.turn_comparison_collection":
-        public_exam = config.get("protocol") == "m4_contact_cpv2"
+        protocol = config.get("protocol")
         if args.phase not in ("prepare", "precheck", "collect", "resume") and not (
-            public_exam and args.phase == "evaluate"
+            protocol in ("m4_contact_cpv2", "m4_contact_cpv2_single_action")
+            and args.phase == "evaluate"
         ):
             parser.error("whole-turn protocol is collection-only")
         if args.runtime_config is not None or runtime_options.keys() - {"workers"}:
             parser.error("whole-turn runtime accepts --workers only")
-        if public_exam:
-            from civ5rl.experiments.comparison.contact_diagnostic import run
+        if protocol in ("m4_contact_cpv2", "m4_contact_cpv2_single_action"):
+            from civ5rl.experiments.comparison import (
+                contact_diagnostic,
+                contact_single_action,
+            )
 
             if args.phase == "precheck":
                 _check_output(parser, args, config)
-            return run(
+            if protocol == "m4_contact_cpv2_single_action" and args.phase == "prepare":
+                parser.error(
+                    "single-action replay uses the saved contact positions; use collect"
+                )
+            runner = (
+                contact_diagnostic
+                if protocol == "m4_contact_cpv2"
+                else contact_single_action
+            )
+            return runner.run(
                 args.phase,
                 config,
                 (args.out or ROOT / config["output"]).resolve(),
