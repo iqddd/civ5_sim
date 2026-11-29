@@ -61,8 +61,43 @@ class FakeTransport:
     def tuning_runtime(self, deployment, transfer=None):
         return self.runtime
 
+    def ensure_archive_codec(self, instance):
+        pass
+
 
 class ManagementTests(unittest.TestCase):
+    def test_remote_ppmd_provisions_missing_codec_and_is_idempotent(self):
+        import os
+        import shutil
+        import subprocess
+
+        from civ5rl.deploy.archive import _ensure_linux_ppmd
+
+        installed = False
+
+        def which(name):
+            if name in ("apt-get", "apt-cache") or (name == "7z" and installed):
+                return f"/usr/bin/{name}"
+            return None
+
+        def run(args, **kwargs):
+            nonlocal installed
+            if args == ["/usr/bin/apt-cache", "show", "7zip"]:
+                return subprocess.CompletedProcess(args, 0, stdout="Package: 7zip\n")
+            if args[:3] == ["/usr/bin/apt-get", "-q", "install"]:
+                installed = True
+            if args == ["/usr/bin/7z", "i"]:
+                return subprocess.CompletedProcess(args, 0, stdout=" 0  ED     30401 PPMD\n")
+            return subprocess.CompletedProcess(args, 0)
+
+        with patch.object(os, "geteuid", return_value=0, create=True), \
+             patch.object(shutil, "which", side_effect=which), patch.object(subprocess, "run", side_effect=run) as command:
+            self.assertEqual(_ensure_linux_ppmd(), {"path": "/usr/bin/7z", "installed": True})
+            self.assertEqual(command.call_args_list[2].args[0], ["/usr/bin/apt-get", "-q", "install", "-y", "7zip"])
+            command.reset_mock()
+            self.assertEqual(_ensure_linux_ppmd(), {"path": "/usr/bin/7z", "installed": False})
+            self.assertEqual([call.args[0] for call in command.call_args_list], [["/usr/bin/7z", "i"]])
+
     def test_resume_worker_preserves_saved_boundary_and_refuses_duplicate_run(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

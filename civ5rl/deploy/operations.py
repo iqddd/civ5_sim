@@ -320,6 +320,13 @@ class Transport:
             check=True,
         )
 
+    def ensure_archive_codec(self, instance):
+        from civ5rl.deploy.archive import ensure_remote_ppmd
+
+        result = ensure_remote_ppmd(instance)
+        if result["installed"]:
+            print(f"Installed remote 7-Zip with PPMd ({result['path']})", flush=True)
+
     def tuning_runtime(self, deployment, transfer=None):
         from civ5rl.deploy.remote import _connection, _remote_path, _ssh_json
 
@@ -551,6 +558,8 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
 
         if host_resume_reason and mode != "resume":
             raise ValueError("--host-resume-reason applies only to resume")
+        if deployment.get("archive_transport") == 1:
+            transport.ensure_archive_codec(target)
         sequence = len(deployment["operations"])
         job = {
             "mode": mode,
