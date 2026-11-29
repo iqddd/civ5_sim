@@ -1,6 +1,7 @@
 {
   "base_config": "configs/rl-ppo-m4-round-exchange-v2.json",
   "output": "artifacts/rl/ppo-m4-round-exchange-v2-pilot",
+  "critic": {"lr": 0.0001, "epochs": 4},
   "optimizer": {"lr": 0.000008, "group_lrs": {"shared_actor": 0.000008}},
   "self_play": {"namespace": "ppo_m4_round_exchange_v2_pilot_opponent"},
   "experiment": {

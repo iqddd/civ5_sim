@@ -232,6 +232,26 @@ class ThreeOpponentTests(unittest.TestCase):
                 self.assertEqual(report["passed"], passed)
                 self.assertEqual(report["retry_for_update_completeness"], retry)
 
+    def test_soft_critic_gate_uses_strict_mse_and_both_ev_floors(self):
+        from civ5rl.experiments.ppo.after_target_bc.diagnostic import _mse_ev_gate
+
+        for ev_before, ev_after, mse, expected in (
+            (0.52, 0.50, 0.14, (True, True)),
+            (0.52, 0.499, 0.14, (True, False)),
+            (0.49, 0.48, 0.14, (True, True)),
+            (0.49, 0.479, 0.14, (True, False)),
+            (0.52, 0.52, 0.15, (False, True)),
+            (0.52, None, 0.14, (True, False)),
+            (None, 0.52, 0.14, (True, False)),
+            (0.52, 0.52, float("nan"), (False, True)),
+        ):
+            with self.subTest(ev_before=ev_before, ev_after=ev_after, mse=mse):
+                gate = _mse_ev_gate(
+                    {"explained_variance": ev_before, "mse": 0.15},
+                    {"explained_variance": ev_after, "mse": mse},
+                )
+                self.assertEqual((gate["mse_improved"], gate["ev_passed"]), expected)
+
     def test_adaptive_gain_threshold_and_saved_stop(self):
         from civ5rl.provenance.common import write_json
         from civ5rl.provenance.jsonl import append_jsonl

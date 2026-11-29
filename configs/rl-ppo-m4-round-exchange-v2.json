@@ -1,6 +1,7 @@
 {
   "base_config": "configs/rl-ppo-m4-round-exchange.json",
   "output": "artifacts/rl/ppo-m4-round-exchange-v2",
+  "critic": {"lr": 0.00002, "epochs": 2},
   "optimizer": {
     "lr": 0.000008,
     "group_lrs": {"shared_actor": 0.000008, "action_context": 0.00002, "value_actions": 0.00002}

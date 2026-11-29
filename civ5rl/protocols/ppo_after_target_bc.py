@@ -11,6 +11,7 @@ from civ5rl.protocols import three_opponents
 from civ5rl.protocols.ppo_validation import validate_bounded_training
 
 KIND = "rl01.ppo_after_target_bc"
+MSE_WITH_EV_FLOOR = "mse_with_ev_floor_v1"
 
 
 def validate_profile(config):
@@ -41,6 +42,9 @@ def validate_profile(config):
         or type(pilot_steps) is not int or pilot_steps < 1
     ):
         raise ValueError("pilot_min_accepted_steps requires a positive integer and a round exchange pilot")
+    critic_gate = experiment.get("pilot_critic_gate")
+    if critic_gate is not None and (critic_gate != MSE_WITH_EV_FLOOR or pilot_steps is None):
+        raise ValueError("pilot_critic_gate requires a supported rule and pilot_min_accepted_steps")
     mode = experiment["initial_value"]
     inherited = experiment.get("parent_optimizer") == "preserve"
     if (mode in ("preserve_parent", "adapt_parent_first_rollout")) != inherited or (

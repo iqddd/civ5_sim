@@ -1,5 +1,7 @@
 """Measure the CPv2 pilot on untouched decisions from new training rollouts."""
 
+from math import isfinite
+
 import numpy as np
 import torch
 
@@ -9,7 +11,9 @@ from civ5rl.engine.ppo.core import encode_episode, episode_returns
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.experiments.imitation.helpers import isolated_rng
 from civ5rl.experiments.ppo.critic import batched_recurrent_features, cpv2_contact_mask, critic_statistics
+from civ5rl.protocols.ppo_after_target_bc import MSE_WITH_EV_FLOOR
 from civ5rl.provenance.common import file_sha256, read_json, write_json
+from civ5rl.provenance.identity import policy_hash
 from civ5rl.provenance.jsonl import read_jsonl
 
 
@@ -258,14 +262,54 @@ def pilot_report(out):
                if post_gelu_pilot else {"R3_post": r3_attention or None})}
 
 
+def _r1_adaptation_diagnostics(out):
+    initial, adapted = (
+        torch.load(out / "checkpoints" / filename, map_location="cpu", weights_only=False)["model"]
+        for filename in ("initial.pt", "critic-ready.pt")
+    )
+    before, after = policy_hash(initial), policy_hash(adapted)
+    relative_drift = {}
+    for head in ("value", "value_actions"):
+        names = [name for name in initial if name.startswith(f"{head}.")]
+        base_norm_sq = sum(float(initial[name].double().square().sum()) for name in names)
+        delta_norm_sq = sum(float((adapted[name].double() - initial[name].double()).square().sum())
+                            for name in names)
+        relative_drift[head] = (delta_norm_sq / base_norm_sq) ** 0.5 if base_norm_sq else None
+    return {"actor_hash_before": before, "actor_hash_after": after, "actor_unchanged": before == after,
+            "relative_value_parameter_drift": relative_drift}
+
+
+def _mse_ev_gate(before, after):
+    ev_before, ev_after = before.get("explained_variance"), after.get("explained_variance")
+    mse_before, mse_after = before.get("mse"), after.get("mse")
+
+    def finite(value):
+        return type(value) in (int, float) and isfinite(value)
+
+    required = max(ev_before - 0.02, 0.48) if finite(ev_before) else None
+    return {
+        "rule": MSE_WITH_EV_FLOOR,
+        "required_ev": required,
+        "mse_improved": finite(mse_before) and finite(mse_after) and mse_after < mse_before,
+        "ev_passed": required is not None and finite(ev_after) and ev_after >= required,
+    }
+
+
 def _round_exchange_pilot_report(out, rows, updates, first, config):
     if [row["rollout"] for row in updates] != [1, 2, 3] or "3" not in rows:
         raise ValueError("Round exchange pilot requires three committed rollouts and pre-R3 critic metrics")
     r3 = rows["3"]
     before, after = r3["M4"], r3["after_R2"]
-    ev_before, ev_after = before["explained_variance"], after["explained_variance"]
-    critic_ok = (ev_before is not None and ev_after is not None and ev_after > ev_before
-                 and after["mse"] <= before["mse"])
+    gate = None
+    adaptation = None
+    if config["experiment"].get("pilot_critic_gate") == MSE_WITH_EV_FLOOR:
+        gate = _mse_ev_gate(before, after)
+        critic_ok = gate["mse_improved"] and gate["ev_passed"]
+        adaptation = _r1_adaptation_diagnostics(out)
+    else:
+        ev_before, ev_after = before["explained_variance"], after["explained_variance"]
+        critic_ok = (ev_before is not None and ev_after is not None and ev_after > ev_before
+                     and after["mse"] <= before["mse"])
     ppo = [row["ppo"] for row in updates]
     steps = [item["optimizer_steps"] for item in ppo]
     minimum = config["experiment"].get("pilot_min_accepted_steps")
@@ -276,8 +320,10 @@ def _round_exchange_pilot_report(out, rows, updates, first, config):
         replay_ok = all(not item["PPO_skipped"] and item.get("pre_update_kl") is not None for item in ppo)
         critic_fit = first["epochs_completed"] == config["critic"]["epochs"]
         return {
-            "passed": critic_ok and critic_fit and replay_ok and complete,
+            "passed": critic_ok and critic_fit and replay_ok and complete
+            and (adaptation is None or adaptation["actor_unchanged"]),
             "critic_passed": critic_ok, "critic_fit_complete": critic_fit, "behavior_replay_passed": replay_ok,
+            **({"critic_gate": gate, "R1_adaptation": adaptation} if gate is not None else {}),
             "update_completeness_passed": complete, "retry_for_update_completeness": not complete,
             "min_accepted_ppo_steps": minimum, "min_completed_ppo_epochs": 1,
             "accepted_ppo_steps": steps, "completed_ppo_epochs": completed, "R3_pre": r3,

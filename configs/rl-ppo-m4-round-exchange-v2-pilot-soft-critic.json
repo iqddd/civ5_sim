@@ -1,0 +1,14 @@
+{
+  "base_config": "configs/rl-ppo-m4-round-exchange-v2.json",
+  "output": "artifacts/rl/ppo-m4-round-exchange-v2-pilot-soft-critic",
+  "self_play": {"namespace": "ppo_m4_round_exchange_v2_soft_critic_pilot_opponent"},
+  "experiment": {
+    "pilot_only": true,
+    "pilot_min_accepted_steps": 36,
+    "pilot_critic_gate": "mse_with_ev_floor_v1",
+    "training_namespace": "ppo_m4_round_exchange_v2_soft_critic_pilot_training",
+    "shuffle_namespace": "ppo_m4_round_exchange_v2_soft_critic_pilot_shuffle",
+    "torch_namespace": "ppo_m4_round_exchange_v2_soft_critic_pilot_torch",
+    "critic_namespace": "ppo_m4_round_exchange_v2_soft_critic_pilot_critic"
+  }
+}
