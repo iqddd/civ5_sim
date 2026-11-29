@@ -4,6 +4,12 @@
   "minimum_score": 1250,
   "processors": [
     {
+      "name": "AMD Eng Sample: 100-000000946-01",
+      "single_thread": null,
+      "source": "https://www.amd.com/content/dam/amd/en/documents/legal/product-master.pdf",
+      "provenance": "AMD engineering part number verified; no exact PassMark Single Thread result found"
+    },
+    {
       "name": "Intel Core Ultra 9 285K",
       "single_thread": 5087,
       "source": "https://www.cpubenchmark.net/cpu.php?cpu=Intel+Core+Ultra+9+285K",
@@ -536,6 +542,42 @@
       "single_thread": 4642,
       "source": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+Ryzen+7+9700X&id=6205",
       "provenance": "PassMark Single Thread rating checked 2026-11-28"
+    },
+    {
+      "name": "AMD Ryzen 5 7600",
+      "single_thread": 3907,
+      "source": "https://www.cpubenchmark.net/singleThread_value.html",
+      "provenance": "PassMark Single Thread checked 2026-11-29"
+    },
+    {
+      "name": "Intel Core i9-13900KS",
+      "single_thread": 4715,
+      "source": "https://www.cpubenchmark.net/single-thread/desktop",
+      "provenance": "PassMark Single Thread checked 2026-11-29"
+    },
+    {
+      "name": "AMD Ryzen 9 3900X",
+      "single_thread": 2702,
+      "source": "https://www.cpubenchmark.net/singleThread_value.html",
+      "provenance": "PassMark Single Thread checked 2026-11-29"
+    },
+    {
+      "name": "Intel Core i5-11400F",
+      "single_thread": 2979,
+      "source": "https://www.cpubenchmark.net/singleThread_value.html",
+      "provenance": "PassMark Single Thread checked 2026-11-29"
+    },
+    {
+      "name": "AMD EPYC 9334",
+      "single_thread": 2508,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+EPYC+9334&id=5519",
+      "provenance": "PassMark Single Thread checked 2026-11-29"
+    },
+    {
+      "name": "AMD Eng Sample: 100-000000053-04_32/20_N",
+      "single_thread": null,
+      "source": "https://download.gigabyte.com/FileList/Manual/server_manual_h242-z1x_e_v1.0.pdf",
+      "provenance": "Engineering sample identifier confirmed; no exact PassMark Single Thread score found on 2026-11-29"
     }
   ]
 }

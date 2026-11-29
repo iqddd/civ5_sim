@@ -9,6 +9,8 @@ import os
 import statistics
 import subprocess
 import sys
+import tempfile
+from functools import partial
 from pathlib import Path
 from time import perf_counter
 
@@ -80,9 +82,13 @@ def native_counters(library_path):
     return library
 
 
-def load_collection_policy(config, checkpoint):
+def load_collection_policy(config, checkpoint, *, device="cuda"):
     import torch
 
+    if config.get("kind") == "rl01.ppo_after_target_bc" and config.get("self_play", {}).get("enabled"):
+        from civ5rl.experiments.imitation.helpers import load_policy
+
+        return load_policy(config, checkpoint, device).eval()
     from civ5rl.core.model import Policy
     from civ5rl.core.preview import load_parent_model, model_extension
 
@@ -109,6 +115,10 @@ def load_collection_policy(config, checkpoint):
     if performance.get("compile"):
         policy.enable_compile(spatial_mode=performance.get("spatial_compile_mode"))
     return policy
+
+
+def _profile_lane_policy(config, device, *, checkpoint):
+    return load_collection_policy(config, checkpoint, device=device)
 
 
 def warmup_indices(episodes, count):
@@ -168,6 +178,7 @@ def main():
     parser.add_argument("--reply-size", type=int)
     parser.add_argument("--scheduler", choices=("barrier", "ready", "streaming"))
     parser.add_argument("--inference-min-batch", type=int)
+    parser.add_argument("--inference-processes", type=int, default=1)
     parser.add_argument("--inference-wait-seconds", type=float)
     parser.add_argument("--reference-trace", type=Path)
     parser.add_argument(
@@ -197,6 +208,15 @@ def main():
     )
     parser.add_argument("--cpu-history-reference", type=Path)
     args = parser.parse_args()
+    if args.inference_processes < 1:
+        parser.error("--inference-processes must be positive")
+    if args.inference_processes > 1 and (
+        args.phase != "collection" or args.scheduler != "streaming" or args.workers is None
+        or args.envs is None or not args.inference_processes <= args.workers <= args.envs
+        or not args.reply_size or args.warmup_workers or args.collection_diagnostics
+    ):
+        parser.error("Multiple processes require streaming collection, explicit capacity and reply size, "
+                     "without --warmup-workers or --collection-diagnostics")
     worker_priority = None
     if os.name == "nt":
         import psutil
@@ -275,7 +295,7 @@ def main():
     from civ5sim.combat_ai import LIBRARY_PATH
 
     result["native_library_sha256"] = file_sha256(LIBRARY_PATH)
-    with ResourceMonitor(args.out) as monitor:
+    with ResourceMonitor(args.out) as monitor, tempfile.TemporaryDirectory() as scratch:
         collector = None
         cpu_replay = None
         try:
@@ -330,15 +350,17 @@ def main():
                 result["turn_reset_mode"] = selected_mode
                 result["self_play"] = self_play
                 policy = load_collection_policy(config, args.checkpoint)
+                parallel = args.inference_processes > 1
+                parent_checkpoint = (
+                    ROOT / config["experiment"]["parent"]
+                    if self_play and u0_checkpoint(config) == U0_CHECKPOINT else args.checkpoint
+                )
                 opponent_pool = (
                     OpponentPool(
                         config, "cuda", args.out,
-                        parent_checkpoint=(
-                            ROOT / config["experiment"]["parent"]
-                            if u0_checkpoint(config) == U0_CHECKPOINT else args.checkpoint
-                        ),
+                        parent_checkpoint=parent_checkpoint,
                     )
-                    if self_play
+                    if self_play and not parallel
                     else None
                 )
                 if opponent_pool is not None and synthetic_archive:
@@ -376,28 +398,41 @@ def main():
                     runtime["num_envs"] = args.envs
                 if args.reply_size is not None:
                     runtime["reply_size"] = args.reply_size
-                collector = Collector(
-                    config,
-                    None,
-                    "cuda",
-                    args.out / "errors",
-                    collection_diagnostics=args.collection_diagnostics,
-                    worker_priority=worker_priority,
-                    opponent_pool=opponent_pool,
-                    record_hidden=args.record_hidden,
-                    **runtime,
-                )
-                result.update(
-                    workers=len(collector.workers),
-                    num_envs=collector.num_envs,
-                    reply_size=collector.reply_size,
-                    collection_scheduler=collector.scheduler,
-                    inference_min_batch=collector.inference_min_batch,
-                    inference_wait_seconds=collector.inference_wait_seconds,
-                    GPU=torch.cuda.get_device_name(),
-                    torch=torch.__version__,
-                )
-                if worker_priority is not None:
+                runtime.update(worker_priority=worker_priority, record_hidden=args.record_hidden)
+                if parallel:
+                    from civ5rl.engine.collection.parallel import ParallelCollector
+                    from civ5rl.provenance.identity import policy_hash
+
+                    if synthetic_archive:
+                        path = Path(scratch) / "archive.pt"
+                        state = policy.state_dict()
+                        torch.save({"variant": policy.variant, "model": state}, path)
+                        fingerprint = policy_hash(state)
+                        for entry in synthetic_archive:
+                            entry.update(path=str(path), policy_hash=fingerprint)
+                    collector = ParallelCollector(
+                        config, None, "cuda", args.out,
+                        inference_processes=args.inference_processes,
+                        make_policy=partial(_profile_lane_policy, checkpoint=args.checkpoint.resolve()),
+                        archive_provider=lambda: synthetic_archive,
+                        parent_checkpoint=parent_checkpoint, **runtime,
+                    )
+                    result.update(workers=args.workers, num_envs=args.envs, reply_size=args.reply_size,
+                                  collection_scheduler=args.scheduler,
+                                  inference_min_batch=args.inference_min_batch,
+                                  inference_wait_seconds=args.inference_wait_seconds)
+                else:
+                    collector = Collector(
+                        config, None, "cuda", args.out / "errors", opponent_pool=opponent_pool,
+                        collection_diagnostics=args.collection_diagnostics, **runtime,
+                    )
+                    result.update(workers=len(collector.workers), num_envs=collector.num_envs,
+                                  reply_size=collector.reply_size, collection_scheduler=collector.scheduler,
+                                  inference_min_batch=collector.inference_min_batch,
+                                  inference_wait_seconds=collector.inference_wait_seconds)
+                result.update(inference_processes=args.inference_processes,
+                              GPU=torch.cuda.get_device_name(), torch=torch.__version__)
+                if worker_priority is not None and not parallel:
                     priorities = {
                         str(process.pid): int(psutil.Process(process.pid).nice())
                         for _, process in collector.workers

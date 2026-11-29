@@ -11,6 +11,14 @@ from pathlib import Path, PurePosixPath
 
 import psutil
 
+DEFAULT_COLLECTION_ENVS = 80
+
+
+def self_play_runtime(cpu_budget, num_envs=DEFAULT_COLLECTION_ENVS):
+    workers = min(num_envs, max(1, int(cpu_budget)))
+    return dict(num_envs=num_envs, cpu_workers=workers, worker_reply_size=1,
+                collection_scheduler="streaming", inference_processes=min(2, workers))
+
 if os.name == "nt":
     import winreg
 

@@ -39,6 +39,8 @@ def main(argv=None):
                              help="Resume a paused deployment in place at its verified PPO benchmark revision")
             cmd.add_argument("--continue-after-dual-target", action="store_true")
             cmd.add_argument("--diagnostic-cpv2", action="store_true")
+            cmd.add_argument("--tune-workers", action="store_true",
+                             help="Measure worker counts instead of inference processes in mixed PPO tune mode")
             cmd.add_argument("--mode", choices=("tune", "run", "resume", "profile"), required=True)
             cmd.add_argument("--instance")
             cmd.add_argument("--evaluation-device", choices=("auto", "cpu", "cuda"))
@@ -61,6 +63,7 @@ def main(argv=None):
                         host_resume_reason=args.host_resume_reason,
                         continue_dual_target=args.continue_after_dual_target,
                         diagnostic_cpv2=args.diagnostic_cpv2,
+                        tune_workers=args.tune_workers,
                         evaluation_runtime={k: getattr(args, "evaluation_" + k) for k in ("device", "workers", "max_batch", "wait_seconds")
                                             if getattr(args, "evaluation_" + k) is not None})
     elif args.command == "status":

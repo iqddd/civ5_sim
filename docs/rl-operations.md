@@ -69,21 +69,23 @@ python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250 
 например `--gpu-name "RTX 4090" --gpu-name "RTX 5090"`. Указанные модели
 заменяют модель профиля. Остальные фильтры действуют для каждой модели.
 
-В runtime-файле PPO after target BC параметр `inference_processes` задаёт число
-процессов сбора на одной GPU. По умолчанию используется 1. Для значений больше 1
+Смешанный PPO без runtime-файла использует 80 сред, `reply_size=1` и streaming.
+Число CPU-воркеров равно целой части доступной квоты хоста с учётом affinity
+и cpuset, в пределах от 1 до 80. На одной GPU работают два процесса инференса
+(один при единственном воркере). Выбранные значения сохраняются в `RUN/runtime.json`.
+В явном runtime-файле PPO after target BC параметр `inference_processes` задаёт число
+процессов сбора; при отсутствии поля используется 1. Для значений больше 1
 задайте `collection_scheduler: "streaming"`; число процессов должно помещаться
 в `cpu_workers`. Значения `num_envs` и `cpu_workers` задают общие ресурсы.
 Процессы держат копии модели в VRAM между rollout, в том числе во время PPO.
 
 ### Подготовка, tuning и запуск
 
-Нужны чистое рабочее дерево и HEAD в origin. CARRIER — сохранённый rollout
-с открытыми случаями для tuning after-target-BC PPO.
+Для запуска смешанного PPO нужны чистое рабочее дерево и HEAD в origin.
 
 ```powershell
 git push origin HEAD
-python tools/remote_rl.py package --config CONFIG --out DEPLOYMENT --instance INSTANCE_JSON --extra-input CARRIER
-python tools/remote_rl.py launch --deployment DEPLOYMENT --mode tune
+python tools/remote_rl.py package --config CONFIG --out DEPLOYMENT --instance INSTANCE_JSON
 python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --evaluation-device cuda
 python tools/ctl_rl.py progress --deployment DEPLOYMENT --watch --interval 900
 ```
@@ -93,25 +95,27 @@ python tools/ctl_rl.py progress --deployment DEPLOYMENT --watch --interval 900
 Перед новой удалённой задачей с архивным транспортом CLI проверяет наличие
 кодека PPMd. На Debian и Ubuntu он устанавливает 7-Zip через apt, если
 исполняемый файл отсутствует и SSH-пользователь имеет нужные права.
-`launch --mode run` дожидается предыдущего `tune` и проверяет его результат на
-сервере. Настройки берутся из серверного `recommended-runtime.json`. Для запуска достаточно серверной проверки результата tuning.
+Для опционального сравнения процессов добавьте при упаковке `--extra-input CARRIER`
+(rollout с открытыми тренировочными случаями), затем перед `run` выполните
+`python tools/remote_rl.py launch --deployment DEPLOYMENT --mode tune`.
+После явного подбора `run` и `resume` используют подтверждённый серверный
+`recommended-runtime.json`. При прямом запуске смешанного PPO runtime определяется на хосте.
+Для ручной диагностики числа воркеров есть `launch --mode tune --tune-workers`.
+В after-target-BC PPO без self-play подтверждённый tuning по-прежнему обязателен.
 
 Для отдельного профилирования смешанного PPO используйте `launch --mode profile`
 с тем же `--extra-input CARRIER` на этапе `package`. После `pull --keep-instance`
 в `DEPLOYMENT/profiles/` доступны результаты и исходные сжатые Kineto-трассы.
-Профилирование не создаёт состояние обучения и не заменяет tuning для `run`.
+Профилирование сохраняет отдельные результаты.
 
 #### Пилот CPv2
 
 Для пилота используйте отдельные CONFIG, DEPLOYMENT и выходной каталог.
 Здесь PILOT_CONFIG — `configs/rl-ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts-pilot.json`,
 а PILOT_RUN — локальный каталог результатов, заданный конфигом.
-Носитель CARRIER.pt содержит тренировочные случаи.
 
 ```powershell
-python tools/run_ppo.py prepare-carrier --config PILOT_CONFIG --out CARRIER.pt
-python tools/remote_rl.py package --config PILOT_CONFIG --out DEPLOYMENT --instance INSTANCE_JSON --extra-input CARRIER.pt
-python tools/remote_rl.py launch --deployment DEPLOYMENT --mode tune
+python tools/remote_rl.py package --config PILOT_CONFIG --out DEPLOYMENT --instance INSTANCE_JSON
 python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --diagnostic-cpv2
 python tools/remote_rl.py pull --deployment DEPLOYMENT --keep-instance
 python tools/run_ppo.py pilot-report --config PILOT_CONFIG --out PILOT_RUN
@@ -542,12 +546,16 @@ python tools/tune_rl_collection.py --scheduler streaming --config CONFIG --check
 архивных идентификатора с весами CHECKPOINT, чтобы измерять смешанные волны.
 `--no-record-hidden` измеряет сбор без выгрузки скрытых состояний, как в
 обучении after-target-BC PPO. Трасса по умолчанию включает их для диагностики.
-При автоматическом подборе для self-play `M` — целая часть доступного
-CPU-бюджета с учётом affinity и квоты, минимум один. Тюнер измеряет `M`
-и `2M` на одинаковых случаях и подтверждает лучшую конфигурацию каждого
-числа воркеров повтором. Он выбирает `2M` при росте медианы решений learner
-в секунду минимум на 10%. Для ручного подбора используйте `--candidates`.
-Автоматическому сравнению нужно не менее `2M` случаев.
+Для self-play тюнер фиксирует те же среды, воркеры и размер ответа, что и
+автоматический runtime. Он сравнивает 1, 2 и 3 процесса инференса в пределах
+числа воркеров. Каждый вариант проходит один прогрев и один измеряемый сбор
+на тех же случаях (по умолчанию до 160, минимум 80). Рекомендация требует
+совпадения команд и исходов во всех вариантах. В пределах 3% от лучшего
+времени выбирается меньшее число процессов.
+`--tune-workers` включает сравнение `M` и `2M` воркеров с подтверждением
+повтором и порогом ускорения 10%. Для него нужны минимум `2M` случаев,
+где `M` — целая часть CPU-квоты, минимум один. Произвольные конфигурации
+задаются через `--candidates`.
 `--budget-seconds` включает подготовку и прогрев. `preliminary` означает,
 что подтверждение рекомендации не завершено.
 

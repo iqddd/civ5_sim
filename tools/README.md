@@ -17,6 +17,6 @@
 | Управление RL и разбор результатов | [ctl_rl.py](ctl_rl.py) | Прогресс, бюджеты, аудит, упаковка оценок, сводки и [варианты команды реплея](../docs/rl-operations.md#замена-команды-в-policycp-реплее) |
 | Удалённый запуск | [remote_rl.py](remote_rl.py) | Аренда через Vast.ai, подготовка, настройка, запуск, состояние, выгрузка и завершение |
 | Исторические исходники запуска | [rl_source_evidence.py](rl_source_evidence.py) | Проверка и восстановление исходных файлов из Git и патчей в отдельный каталог |
-| Измерения RL | [bench_rl.py](bench_rl.py), [benchmark_ppo_replay.py](benchmark_ppo_replay.py), [profile_rl_runtime.py](profile_rl_runtime.py), [tune_rl_collection.py](tune_rl_collection.py) | Полный цикл или фиксированная фаза, трассы, CPU-профиль и подбор воркеров, окружений и размера ответа |
+| Измерения RL | [bench_rl.py](bench_rl.py), [benchmark_ppo_replay.py](benchmark_ppo_replay.py), [profile_rl_runtime.py](profile_rl_runtime.py), [tune_rl_collection.py](tune_rl_collection.py) | Полный цикл или отдельная фаза, трассы, CPU-профиль, сравнение процессов инференса и ручной подбор воркеров |
 
 `benchmark_rl_machine.py` отключён и возвращает `NotImplementedError`. Файлы `_*.py`, `rl_collection_hardware.py` и `rl_cpu_replay.py` импортируются инструментами как библиотеки. Скрипты с закреплёнными историческими планами перечислены в [архиве инструментов](archive/README.md).

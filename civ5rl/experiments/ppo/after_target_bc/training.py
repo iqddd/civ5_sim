@@ -118,8 +118,13 @@ def _load_validated_collection_runtime(
     config: dict[str, Any], out: Path, runtime_path: Path | str | None
 ) -> _CollectionRuntime:
     # Runtime capacity can change rollout boundaries; record it separately.
-    runtime_path = Path(runtime_path or ROOT / "configs/rl-ppo-after-target-bc-runtime.json")
-    runtime = read_json(runtime_path)
+    if runtime_path is None and config.get("self_play", {}).get("enabled"):
+        from civ5rl.engine.runtime.hardware import hardware, self_play_runtime
+
+        runtime = self_play_runtime(hardware()["effective_cpu_budget"])
+    else:
+        runtime_path = Path(runtime_path or ROOT / "configs/rl-ppo-after-target-bc-runtime.json")
+        runtime = read_json(runtime_path)
     if not {"cpu_workers", "worker_reply_size"} <= set(runtime) or set(runtime) - {
         "cpu_workers",
         "worker_reply_size",
@@ -155,8 +160,8 @@ def _load_validated_collection_runtime(
             "num_envs": num_envs,
             "envs_per_worker": (num_envs + collection_workers - 1) // collection_workers,
             "worker_reply_size": reply_size,
-            "runtime_config": str(runtime_path),
-            "runtime_config_sha256": file_sha256(runtime_path),
+            "runtime_config": str(runtime_path) if runtime_path else None,
+            "runtime_config_sha256": file_sha256(runtime_path) if runtime_path else None,
             "ppo_pinned_replay": True,
             "pinned_replay_limit_bytes": DEFAULT_PINNED_REPLAY_BYTES,
             "collection_scheduler": scheduler,

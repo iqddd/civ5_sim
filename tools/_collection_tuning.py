@@ -4,8 +4,9 @@ import math
 import statistics
 from dataclasses import dataclass, field
 
+from civ5rl.engine.runtime.hardware import DEFAULT_COLLECTION_ENVS as DEFAULT_ENV_CAPACITY
+
 TIE_FRACTION = 0.03
-DEFAULT_ENV_CAPACITY = 80
 
 
 @dataclass(frozen=True, order=True)
@@ -16,6 +17,7 @@ class Candidate:
     scheduler: str = "ready"
     inference_min_batch: int = 0
     inference_wait_seconds: float = 0.0
+    inference_processes: int = 1
 
     def __post_init__(self):
         if (
@@ -31,6 +33,8 @@ class Candidate:
         label = f"{self.envs}/{self.workers}/{self.reply}"
         if self.inference_min_batch or self.inference_wait_seconds:
             label += f"@{self.inference_min_batch}/{self.inference_wait_seconds:g}"
+        if self.inference_processes > 1:
+            label += f"-p{self.inference_processes}"
         return label
 
     def runtime(self):
@@ -44,6 +48,8 @@ class Candidate:
             inference_min_batch=self.inference_min_batch,
             inference_wait_seconds=self.inference_wait_seconds,
         )
+        if self.inference_processes != 1:
+            result["inference_processes"] = self.inference_processes
         return result
 
 
@@ -101,5 +107,6 @@ def preferred(rows):
             r.candidate.inference_wait_seconds,
             r.candidate.reply,
             r.candidate.inference_min_batch,
+            r.candidate.inference_processes,
         ),
     )

@@ -215,6 +215,11 @@ def package(
         "input_packets": input_packets,
         "input_packet_files": input_packet_files,
         "kind": resolved_config["kind"],
+        # The pinned worker must support running this protocol without a measured runtime.
+        "automatic_collection_runtime": (
+            resolved_config["kind"] == "rl01.ppo_after_target_bc"
+            and bool(resolved_config.get("self_play", {}).get("enabled"))
+        ),
         "config": name,
         "resolved_config": resolved_config,
         "commit": commit,
@@ -464,7 +469,7 @@ def _attach(directory, deployment, transport):
 
 
 def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime=None, host_resume_reason=None,
-           continue_dual_target=False, diagnostic_cpv2=False, spatial_graph_benchmark=None):
+           continue_dual_target=False, diagnostic_cpv2=False, spatial_graph_benchmark=None, tune_workers=False):
     """Attach to active jobs or prepare a durable launch with explicit recovery.
 
     Retry preparation only when the same job is confirmed cancelled_before_launch
@@ -481,6 +486,9 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
         if mode not in CAPABILITIES.get(deployment["kind"], set()):
             raise ValueError(f"Unsupported {mode} for {deployment['kind']}")
         experiment = deployment["resolved_config"].get("experiment", {})
+        auto_runtime = deployment.get("automatic_collection_runtime", False)
+        if tune_workers and not (auto_runtime and mode == "tune"):
+            raise ValueError("--tune-workers requires mixed PPO tune mode")
         if continue_dual_target or diagnostic_cpv2:
             three = experiment.get("three_opponent_evaluation")
             if (not three or (continue_dual_target and mode != "resume")
@@ -577,7 +585,8 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
             raise ValueError("Resume requires an existing remote or local run")
         uses_tuning = deployment["kind"] in {"rl01.ppo_after_target_bc", "rl01.rollout_comparison_collection"}
         tuned = False
-        if uses_tuning and (mode in ("run", "resume") or (mode == "profile" and deployment.get("remote_tuning_dir"))):
+        if (uses_tuning and mode in ("run", "resume", "profile")
+                and (deployment.get("remote_tuning_dir") or (not auto_runtime and mode != "profile"))):
             tuned = bool(transport.tuning_runtime(deployment, tuning_transfer))
             if not tuned and mode != "profile":
                 raise ValueError("Confirmed comparable tuning of this exact package/config is required on the instance")
@@ -615,6 +624,8 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
                 worker_args += ["--tuning-source", deployment["tuning_source"]]
             else:
                 worker_args += ["--tuning-rollout", deployment["tuning_rollout"]]
+            if tune_workers:
+                worker_args.append("--tune-workers")
         elif mode == "profile":
             local_sync_dir = directory / "profiles" / f"profile-{sequence}"
             local_sync_dir.mkdir(parents=True, exist_ok=True)
@@ -635,7 +646,7 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
                 "--config",
                 deployment["config"],
             ]
-            if uses_tuning:
+            if tuned:
                 worker_args += ["--runtime-config", str(_tuning_directory(deployment) / "recommended-runtime.json")]
             if host_resume_reason:
                 worker_args += ["--host-resume-id", str(deployment["instance"]["instance_id"]),

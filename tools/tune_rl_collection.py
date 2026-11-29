@@ -28,6 +28,7 @@ from tools._common import file_sha256, write_json
 from tools._process import stop_tree
 from tools._resources import collection_resources
 from tools.rl_collection_hardware import hardware
+from civ5rl.engine.runtime.hardware import self_play_runtime
 
 
 def main():
@@ -40,10 +41,10 @@ def main():
     parser.add_argument(
         "--warmup-episodes",
         type=int,
-        default=8,
-        help="Cases in each Collection warmup; 0 uses the full workload",
+        help="Cases in each Collection warmup; 0 uses the full workload (default for the process comparison)",
     )
     parser.add_argument("--candidates", help="Explicit list, e.g. 12/12/1,16/16/1")
+    parser.add_argument("--tune-workers", action="store_true", help="Compare M and 2M workers for mixed PPO")
     parser.add_argument("--scheduler", choices=("ready", "streaming"), default="streaming")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -51,7 +52,7 @@ def main():
         parser.error("Automatic tuning uses streaming; ready requires --candidates")
     started = perf_counter()
     if (
-        args.warmup_episodes < 0
+        (args.warmup_episodes is not None and args.warmup_episodes < 0)
         or not math.isfinite(args.budget_seconds)
         or args.budget_seconds <= 0
         or (args.cpu_budget is not None and (not math.isfinite(args.cpu_budget) or args.cpu_budget <= 0))
@@ -63,6 +64,11 @@ def main():
 
     cfg = load_config(args.config)
     self_play = bool(cfg.get("self_play", {}).get("enabled"))
+    if args.tune_workers and (not self_play or args.candidates):
+        parser.error("--tune-workers requires self-play without explicit --candidates")
+    process_sweep = self_play and not args.tune_workers and not args.candidates
+    if args.warmup_episodes is None:
+        args.warmup_episodes = 0 if process_sweep else 8
     machine = hardware()
     try:
         import pynvml
@@ -81,20 +87,27 @@ def main():
     count = (
         args.episodes
         if args.episodes is not None
-        else min(len(episodes), 2 * max(DEFAULT_ENV_CAPACITY, 2 * base))
+        else min(len(episodes), 2 * (DEFAULT_ENV_CAPACITY if process_sweep else max(DEFAULT_ENV_CAPACITY, 2 * base)))
     )
     if count < 1 or count > len(episodes):
         parser.error("Episode count must be positive and fit the saved rollout")
     max_envs = count
     if not args.candidates and count < 2:
         parser.error("Automatic search requires at least two saved episodes")
-    compare_worker_counts = self_play and not args.candidates
+    compare_worker_counts = args.tune_workers
     try:
         if args.candidates:
             candidates = [
                 Candidate(*map(int, part.split("/")), scheduler=args.scheduler)
                 for part in args.candidates.split(",")
             ]
+        elif process_sweep:
+            profile = self_play_runtime(cpu_budget)
+            workers, envs = profile["cpu_workers"], profile["num_envs"]
+            if count < envs:
+                raise ValueError(f"Inference comparison needs at least {envs} cases for the automatic runtime")
+            candidates = [Candidate(envs, workers, scheduler="streaming", inference_processes=p)
+                          for p in range(1, min(3, workers) + 1)]
         elif compare_worker_counts:
             if count < 2 * base:
                 raise ValueError("Self-play tuning needs at least twice as many cases as allocated CPUs")
@@ -118,7 +131,7 @@ def main():
     if any(c.envs > count for c in candidates):
         parser.error("A candidate cannot have more environments than selected episodes")
     report = {
-        "method": "streaming-quick-v1",
+        "method": "inference-processes-v1" if process_sweep else "streaming-quick-v1",
         "selection_trials": "all",
         "hardware": machine,
         "cpu_budget": cpu_budget,
@@ -126,12 +139,12 @@ def main():
         "available_episodes": len(episodes),
         "budget_seconds": args.budget_seconds,
         "warmup_episodes": min(count, args.warmup_episodes or count),
-        "warmup_workers": True,
+        "warmup_workers": not process_sweep,
         "collection_scheduler": args.scheduler,
         "self_play": self_play,
         "tie_fraction": TIE_FRACTION,
-        "confirmation_repeats_per_finalist": 1,
-        "max_automatic_probes": 5,
+        "confirmation_repeats_per_finalist": 0 if process_sweep else 1,
+        "max_automatic_probes": len(candidates) if process_sweep else 5,
         "max_envs": max_envs,
         "initial_env_capacity": candidates[0].envs,
         "initial_refill_expected": count > candidates[0].envs,
@@ -170,7 +183,12 @@ def main():
         confirmed = len(finalists) == 2 and all(
             r.status == "ok" and len(r.confirmations) == 1 for r in finalists
         )
-        best = preferred(finalists if confirmed else rows.values())
+        if process_sweep:
+            confirmed = (report.get("protected_inputs_unchanged") is True
+                         and len(rows) == len(candidates) and all(r.status == "ok" for r in rows.values()))
+        best = preferred(finalists if confirmed and not process_sweep else rows.values())
+        if process_sweep and not confirmed:
+            best = None
         if compare_worker_counts:
             report["minimum_double_worker_speedup"] = 1.10
             baseline = next((r for r in finalists if r.candidate.workers == base), None)
@@ -288,12 +306,15 @@ def main():
             str(candidate.inference_wait_seconds),
             "--warmup",
             "1",
-            "--warmup-workers",
             "--warmup-episodes",
             str(args.warmup_episodes),
             "--repeat",
             "1",
         ]
+        if process_sweep:
+            command += ["--inference-processes", str(candidate.inference_processes), "--no-record-hidden"]
+        else:
+            command.append("--warmup-workers")
         if report["cpu_stat_enabled"]:
             command.append("--cpu-stat")
         if reference_trace:
@@ -342,7 +363,7 @@ def main():
                 reference_positions = trial["positions"]
                 reference_trace = directory / "trace.npz"
             hash_matched = actual == signature
-            if self_play:
+            if self_play and not process_sweep:
                 trial["hash_matched_reference"] = hash_matched
                 comparable = (
                     trial["positions"] > 0
@@ -355,7 +376,7 @@ def main():
                 row.status = "incomparable"
                 session["error"] = (
                     "Self-play workload positions diverged >15% from reference candidate"
-                    if self_play
+                    if self_play and not process_sweep
                     else "Commands/outcomes differ from the reference candidate"
                 )
             else:
@@ -374,7 +395,7 @@ def main():
     try:
         for candidate in candidates:
             measure(candidate)
-        if not args.candidates and not compare_worker_counts and not exhausted:
+        if not args.candidates and not compare_worker_counts and not process_sweep and not exhausted:
             best = preferred(rows.values())
             if best:
                 candidate = best.candidate
@@ -397,7 +418,7 @@ def main():
             if len(finalists) == 2:
                 for row in finalists:
                     measure(row.candidate, confirmation=True)
-        while not compare_worker_counts and not exhausted:
+        while not compare_worker_counts and not process_sweep and not exhausted:
             valid = sorted((r for r in rows.values() if r.status == "ok"), key=lambda r: r.median)
             best = preferred(valid)
             if best is None:
@@ -426,6 +447,8 @@ def main():
         value = f"{row.median:.3f}" if row.median is not None else "-"
         print(f"{row.candidate!s:>17}  {value:>9}  {row.status}")
     print(f"Recommended: {report['recommended']}; preliminary={report['preliminary']}")
+    if process_sweep and report["preliminary"]:
+        raise SystemExit("Incomplete or incomparable inference-process sweep; see summary.json")
 
 
 if __name__ == "__main__":

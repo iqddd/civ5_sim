@@ -46,6 +46,7 @@ def main(argv=None, *, root=ROOT):
     parser.add_argument("--tuning-rollout")
     parser.add_argument("--tuning-source")
     parser.add_argument("--tuning-dir")
+    parser.add_argument("--tune-workers", action="store_true")
     parser.add_argument("--runtime-config")
     parser.add_argument("--transfer-dir")
     parser.add_argument("--transfer-token")
@@ -148,6 +149,8 @@ def main(argv=None, *, root=ROOT):
             "--budget-seconds",
             "600",
         ]
+        if args.tune_workers:
+            command.append("--tune-workers")
         code = subprocess.run(command, cwd=root, check=False).returncode
         tuning_dir.mkdir(parents=True, exist_ok=True)
         if not (tuning_dir / "machine.json").exists():
@@ -189,16 +192,13 @@ def main(argv=None, *, root=ROOT):
             if value is not None:
                 command += ["--evaluation-" + name.replace("_", "-"), str(value)]
         if kind in {"rl01.ppo_after_target_bc", "rl01.rollout_comparison_collection"}:
-            if not args.runtime_config:
+            if args.runtime_config:
+                summary = _read(Path(args.runtime_config).parent / "summary.json")
+                if summary.get("preliminary") is not False or summary.get("protected_inputs_unchanged") is not True:
+                    raise ValueError("No confirmed comparable tuning for this experiment")
+                command += ["--runtime-config", args.runtime_config]
+            elif kind != "rl01.ppo_after_target_bc" or not cfg.get("self_play", {}).get("enabled"):
                 raise ValueError("A measured --runtime-config is required")
-            summary_path = Path(args.runtime_config).parent / "summary.json"
-            summary = _read(summary_path)
-            if (
-                summary.get("preliminary") is not False
-                or summary.get("protected_inputs_unchanged") is not True
-            ):
-                raise ValueError("No confirmed comparable tuning for this experiment")
-            command += ["--runtime-config", args.runtime_config]
         if args.continue_after_dual_target:
             command.append("--continue-after-dual-target")
         if args.diagnostic_cpv2:
