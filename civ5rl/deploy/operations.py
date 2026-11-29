@@ -518,6 +518,12 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
                 raise ValueError("The PPO benchmark did not confirm parity and a speedup")
             current = inspect_remote(target, deployment["remote_project"] + "/" + deployment["output"], tail=1)
             if current["status"]["status"] != "paused" or current["state"]["phase"] != "collect":
+                job = deployment.get("job") or {}
+                if (job.get("resume_commit") == evidence["git_commit"]
+                        and _job_result(directory, deployment).get("lifecycle", {}).get("phase") != "finalized"):
+                    if evaluation_runtime and evaluation_runtime != deployment.get("evaluation_runtime", {}):
+                        raise ValueError("Cannot change evaluation runtime while attaching to an active job")
+                    return _attach(directory, deployment, transport)
                 raise ValueError("Wait for a paused update boundary before changing the running checkout")
         tuning_transfer = None
         if deployment.get("job"):
