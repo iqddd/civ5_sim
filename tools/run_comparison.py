@@ -98,7 +98,8 @@ def main():
     parser = _parser()
     args = parser.parse_args()
     started = perf_counter()
-    kind = json.loads(args.config.read_text(encoding="utf-8")).get("kind")
+    config = json.loads(args.config.read_text(encoding="utf-8"))
+    kind = config.get("kind")
     runtime_options = {
         name: getattr(args, name)
         for name in RUNTIME_FLAGS
@@ -137,6 +138,12 @@ def main():
             parser.error("whole-turn protocol is collection-only")
         if args.runtime_config is not None or runtime_options.keys() - {"workers"}:
             parser.error("whole-turn runtime accepts --workers only")
+        if config.get("protocol") == "m4_contact_cpv2":
+            from civ5rl.experiments.comparison.contact_diagnostic import run
+
+            if args.phase == "precheck":
+                _check_output(parser, args, config)
+            return run(args.phase, config, (args.out or ROOT / config["output"]).resolve(), args.workers)
         from civ5rl.experiments.checks.turn_collection import smoke
         from civ5rl.experiments.comparison import turn_collection
 

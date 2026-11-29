@@ -620,6 +620,13 @@ python tools/run_comparison.py resume --config CONFIG
 и `--trace-steps 1` к команде `bench_rl.py comparison`. Этот режим пишет
 `benchmark.json` с подготовкой, прогревом, шагом, полным KL и сохранением.
 
+Для диагностики одного хода M4 против CPv2 используйте
+`configs/rl-m4-contact-turn-diagnostic.json` с `run_comparison.py`. Фаза
+`precheck --out OUT` разыгрывает две тренировочные позиции, `collect` — 256.
+`resume` использует уже завершённые позиции. Выбор вариантов по независимым
+группам бросков и контрольный ход CPv2 описаны в `analysis-plan.json`.
+Сводка по сторонам, размерам армий и раскрытию тумана находится в `report.md`.
+
 ### Измерение CPU/GPU сравнительного цикла
 
 ```powershell

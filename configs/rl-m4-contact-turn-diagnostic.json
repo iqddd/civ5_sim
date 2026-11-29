@@ -1,0 +1,10 @@
+{
+  "kind": "rl01.turn_comparison_collection",
+  "protocol": "m4_contact_cpv2",
+  "seed": 17,
+  "output": "artifacts/rl/m4-contact-turn-diagnostic",
+  "source_config": "configs/rl-ppo-m4-round-exchange-v2.json",
+  "parent": "artifacts/rl/ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts/checkpoints/update-0088.pt",
+  "critic": "artifacts/rl/ppo-m4-round-exchange-v2/checkpoints/update-0077.pt",
+  "workers": 12
+}
