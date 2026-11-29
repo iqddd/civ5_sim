@@ -21,7 +21,7 @@
 Для смешанного PPO выберите конфиг из [журнала экспериментов](experiment-ledger.md).
 Например, `configs/rl-ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts.json` задаёт
 смешанный сбор с CPv2, CP и self-play. Перед полным запуском отдельно подтвердите
-его бюджет и выполните нужный пилот. Команды с CONFIG применяются к выбранному протоколу.
+его бюджет и выполните нужный пилот. [Параметры сбора и выбор числа процессов](#выбор-числа-процессов-сбора)
 
 ```powershell
 python tools/run_cp_imitation.py prepare-corpus --config CONFIG --out CORPUS_OUT --game GAME_DIRECTORY --workers 4
@@ -60,7 +60,8 @@ python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250 
 [справочнике](../configs/vast-cpu-ratings.json). Неизвестная модель останавливает
 отбор до заполнения справочника. CPU-балл равен
 `cpu_cores_effective × 100 × (PassMark Single Thread / 2067)`.
-В расчёте используется доступная квота логических CPU.
+Для отбора используется число логических CPU, заявленное в оффере.
+После аренды сборщик определяет доступный CPU-бюджет внутри контейнера.
 
 `--sort-by cpu-score` выбирает кандидатов по убыванию CPU-балла, при равенстве —
 по возрастанию цены. По умолчанию используется `--sort-by price`.
@@ -69,15 +70,31 @@ python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250 
 например `--gpu-name "RTX 4090" --gpu-name "RTX 5090"`. Указанные модели
 заменяют модель профиля. Остальные фильтры действуют для каждой модели.
 
-Смешанный PPO без runtime-файла использует 80 сред, `reply_size=1` и streaming.
-Число CPU-воркеров равно целой части доступной квоты хоста с учётом affinity
-и cpuset, в пределах от 1 до 80. На одной GPU работают два процесса инференса
-(один при единственном воркере). Выбранные значения сохраняются в `RUN/runtime.json`.
-В явном runtime-файле PPO after target BC параметр `inference_processes` задаёт число
-процессов сбора; при отсутствии поля используется 1. Для значений больше 1
-задайте `collection_scheduler: "streaming"`; число процессов должно помещаться
-в `cpu_workers`. Значения `num_envs` и `cpu_workers` задают общие ресурсы.
-Процессы держат копии модели в VRAM между rollout, в том числе во время PPO.
+### Выбор числа процессов сбора
+
+**Штатный запуск смешанного PPO.** При `self_play.enabled=true` в PPO after target BC
+запускайте `run` или `resume` напрямую. Без явного runtime-файла сбор использует
+80 сред, `streaming` и `worker_reply_size=1`. Число CPU-воркеров равно целой
+части доступного CPU-бюджета с учётом affinity, cpuset и квоты cgroup, в пределах
+от 1 до 80. По умолчанию на одной GPU работают три процесса инференса.
+При одном или двух воркерах число процессов равно числу воркеров.
+Фактические значения записываются в `RUN/runtime.json`. Например, на
+хосте с квотой 30,72 CPU и достаточным affinity штатный сбор получит 30 воркеров.
+
+**Когда сравнивать 1, 2 и 3 процесса.** На незнакомом CPU со слабым отдельным
+ядром имеет смысл один раз измерить полный прогретый сбор при тех же средах
+и воркерах. На RTX 4090 третий процесс сократил время относительно двух на
+EPYC 7542 с 22,47 до 17,90 с. На Ryzen 9 9950X при двух разных CPU-бюджетах
+тюнер выбрал два процесса. На вариант приходился один замер после прогрева.
+[Результаты по хостам](../artifacts/benchmarks/collector-cpu-portability/report.md)
+
+Для ручного выбора задайте `inference_processes` в файле для `--runtime-config`.
+Если поле в файле пропущено, используется один процесс. Для нескольких
+процессов задайте `collection_scheduler: "streaming"` и `inference_processes ≤ cpu_workers`.
+Среды (`num_envs`) и воркеры (`cpu_workers`) делятся между процессами.
+Учитывайте их память при оценке пика VRAM для обучения. В пилоте на RTX 4090
+во время PPO R3 три процесса сбора суммарно занимали 2,38 GiB по NVML.
+[Замер VRAM по процессам](../artifacts/benchmarks/collector-integrated-epyc/63209302/report.md)
 
 ### Подготовка, tuning и запуск
 
@@ -95,13 +112,20 @@ python tools/ctl_rl.py progress --deployment DEPLOYMENT --watch --interval 900
 Перед новой удалённой задачей с архивным транспортом CLI проверяет наличие
 кодека PPMd. На Debian и Ubuntu он устанавливает 7-Zip через apt, если
 исполняемый файл отсутствует и SSH-пользователь имеет нужные права.
-Для опционального сравнения процессов добавьте при упаковке `--extra-input CARRIER`
-(rollout с открытыми тренировочными случаями), затем перед `run` выполните
-`python tools/remote_rl.py launch --deployment DEPLOYMENT --mode tune`.
-После явного подбора `run` и `resume` используют подтверждённый серверный
-`recommended-runtime.json`. При прямом запуске смешанного PPO runtime определяется на хосте.
-Для ручной диагностики числа воркеров есть `launch --mode tune --tune-workers`.
-В after-target-BC PPO без self-play подтверждённый tuning по-прежнему обязателен.
+Если нужен замер числа процессов, используйте следующую последовательность
+для нового DEPLOYMENT. CARRIER — один сохранённый rollout `.pt` как минимум
+с 80 открытыми тренировочными эпизодами.
+
+```powershell
+python tools/remote_rl.py package --config CONFIG --out DEPLOYMENT --instance INSTANCE_JSON --extra-input CARRIER
+python tools/remote_rl.py launch --deployment DEPLOYMENT --mode tune
+python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --evaluation-device cuda
+```
+
+После успешного подбора `run` и последующий `resume` в этом deployment используют
+серверный `recommended-runtime.json`. Подбор выполняется до начала обучения.
+Перебор числа воркеров включается отдельно через `launch --mode tune --tune-workers`.
+Удалённый after-target-BC PPO без self-play требует подтверждённого подбора.
 
 Для отдельного профилирования смешанного PPO используйте `launch --mode profile`
 с тем же `--extra-input CARRIER` на этапе `package`. После `pull --keep-instance`
@@ -412,7 +436,7 @@ python tools/run_cp_imitation.py evaluate --config CONFIG --evaluation-device cp
 Эти флаги доступны для target-scale BC/PPO и after-target-BC PPO, а также
 передаются через `remote_rl.py launch`. Если CONFIG закрепляет runtime,
 используйте указанные в нём значения. Выбор сохраняется в `evaluation-runtime.json`.
-В новом смешанном PPO число воркеров по умолчанию определяется доступными CPU
+Для оценки в смешанном PPO число воркеров по умолчанию определяется доступными CPU
 с учётом affinity и квоты Linux. Один логический CPU оставляется координатору,
 число воркеров ограничено диапазоном 1–24. Явный `--evaluation-workers`
 позволяет выбрать другое число.
@@ -537,11 +561,12 @@ forward в этом профиле задайте `performance.ppo_spatial_cuda_
 ```powershell
 python tools/profile_rl_runtime.py cpu --rollout ROLLOUT --episodes 8 --repeat 3 --python-profile --out OUT
 python tools/profile_rl_runtime.py collection --config CONFIG --checkpoint CHECKPOINT --rollout ROLLOUT --episodes 32 --envs 32 --workers 8 --reply-size 2 --repeat 3 --out OUT
-python tools/tune_rl_collection.py --scheduler streaming --config CONFIG --checkpoint CHECKPOINT --rollout ROLLOUT --episodes 80 --budget-seconds 600 --out OUT
+python tools/tune_rl_collection.py --config CONFIG --checkpoint CHECKPOINT --rollout ROLLOUT --budget-seconds 600 --out OUT
 ```
 
-Вход — CONFIG, CHECKPOINT и сохранённые случаи ROLLOUT. Выход подбора —
-`recommended-runtime.json`; передайте его runner через `--runtime-config`.
+Вход — CONFIG, CHECKPOINT и сохранённые случаи ROLLOUT. На машине замера
+смотрите время по вариантам и выбор в `OUT/summary.json`. Подтверждённый
+`OUT/recommended-runtime.json` можно передать в `run_ppo.py run --runtime-config`.
 В профилировании смешанного сбора с ненулевой долей архива используются два
 архивных идентификатора с весами CHECKPOINT, чтобы измерять смешанные волны.
 `--no-record-hidden` измеряет сбор без выгрузки скрытых состояний, как в
@@ -551,7 +576,8 @@ python tools/tune_rl_collection.py --scheduler streaming --config CONFIG --check
 числа воркеров. Каждый вариант проходит один прогрев и один измеряемый сбор
 на тех же случаях (по умолчанию до 160, минимум 80). Рекомендация требует
 совпадения команд и исходов во всех вариантах. В пределах 3% от лучшего
-времени выбирается меньшее число процессов.
+времени выбирается меньшее число процессов. При незавершённом сравнении
+процессов `summary.json` содержит `preliminary: true`; рекомендация не выдаётся.
 `--tune-workers` включает сравнение `M` и `2M` воркеров с подтверждением
 повтором и порогом ускорения 10%. Для него нужны минимум `2M` случаев,
 где `M` — целая часть CPU-квоты, минимум один. Произвольные конфигурации
