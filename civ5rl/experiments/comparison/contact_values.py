@@ -10,7 +10,9 @@ from civ5rl.core.env import DecisionEnv
 from civ5rl.core.model import batch_inputs
 from civ5rl.core.observation import ObservationEncoder, distance, public_decision_actions
 from civ5rl.provenance.common import ROOT, read_json
-from civ5sim.engine import Battle, Action
+from civ5sim import _native
+from civ5sim.engine import Action, Battle
+
 from .contact_branches import restore, seed
 
 
@@ -23,16 +25,17 @@ def successor(context, obs, action, roll):
     source = units[action.unit]["tile"]
     vis = obs["visibility"]
     board = context["map"]
-    # Long routes can reveal contact and stop on an intermediate hex.
-    if action.kind == "move" and distance(board, source, action.target) > 1:
-        return None
-    if action.kind in ("move", "swap", "ranged", "melee"):
+    # The native end_turn rules accumulate sight along every traversed hex.
+    # Check that union after stepping the public board before scoring its state.
+    if action.kind == "melee":
         for tile, visible in enumerate(vis):
             if not visible and min(distance(board, p, tile) for p in (source, action.target)) <= 1:
                 return None
     slots = []
     for uid in range(sum(map(len, context["armies"]))):
-        unit = dict(units.get(uid, dict(id=uid, type=context["armies"][0][0], tile=source, side=1 - side, hp=0)))
+        unit = dict(
+            units.get(uid, dict(id=uid, type=context["armies"][0][0], tile=source, side=1 - side, hp=0))
+        )
         unit.setdefault("damage_taken_last_turn", 0)
         unit.setdefault("damage_taken_this_turn", 0)
         slots.append(unit)
@@ -57,6 +60,31 @@ def successor(context, obs, action, roll):
     with Battle(snapshot) as battle:
         if action not in battle.available_actions():
             return None
+        if action.kind in ("ranged", "melee"):
+            enemies = [u for u in units.values() if u["side"] != side]
+            defender = next(u for u in enemies if u["tile"] == action.target)
+            preview = battle.preview_attack(action)
+            atk, defense = preview.attacker_strength, preview.defender_strength
+            upper = snapshot["rules"]["constants"]["ATTACK_SAME_STRENGTH_POSSIBLE_EXTRA_DAMAGE"] - 1
+            damage = _native.library().sim_damage(atk, defense, upper)
+            if damage >= defender["hp"]:
+                if len(enemies) == 1:
+                    return None
+                if action.kind == "melee":
+                    # Certify the sight footprint even for kills missed by the eight draws.
+                    probe = dict(
+                        schema=1,
+                        kind="civ5sim.scenario",
+                        map=board,
+                        fog=True,
+                        units=[dict(type=units[action.unit]["type"], side=side, tile=action.target)],
+                    )
+                    with Battle(probe) as witness:
+                        if np.any(np.asarray(witness.observe(side)["visibility"]) & ~np.asarray(vis)):
+                            return None
+            if action.kind == "melee" and len(units) - len(enemies) == 1:
+                if _native.library().sim_damage(defense, atk, upper) >= units[action.unit]["hp"]:
+                    return None
         result = battle.step(action)
         if not result.ok or any(battle.army_status()["destroyed"]):
             return None

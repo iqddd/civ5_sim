@@ -1,8 +1,7 @@
 """Training-world paired whole-turn interventions against CPv2."""
 
-from dataclasses import asdict
-from pathlib import Path
 import random
+from dataclasses import asdict
 
 import numpy as np
 

@@ -1,7 +1,7 @@
 """Run a bounded contact-turn diagnostic on open training worlds."""
 
-from collections import Counter
 import random
+from collections import Counter
 
 from civ5rl.config import load_config
 from civ5rl.engine.evaluation.executor import (
@@ -11,10 +11,11 @@ from civ5rl.engine.evaluation.executor import (
     load_evaluation_policy,
 )
 from civ5rl.engine.runtime.control import RunLock
-from civ5rl.protocols.ppo_target_scale import TargetFactory, InvalidDataset
+from civ5rl.protocols.ppo_target_scale import InvalidDataset, TargetFactory
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.execution import execution_session
 from civ5rl.reporting.contact_diagnostic import analyse
+
 from .contact_branches import NS, continuation, seed, source
 from .contact_values import evaluate
 
@@ -72,6 +73,15 @@ def select(cfg, executor, small, out):
 
 def run(phase, cfg, out, workers=None):
     small = phase == "precheck"
+    if phase == "evaluate":
+        # Rebuild tables from immutable paired outcomes and the public successor exam.
+        with RunLock(out):
+            positions = read_json(out / "positions.json")
+            ids = [p["case"]["episode_id"] for p in positions]
+            results = {i: read_json(out / "continuations" / f"{i}.json") for i in ids}
+            exams = {i: read_json(out / "public-route-values" / f"{i}.json") for i in ids}
+            analyse(out, positions, results, exams)
+        return
     if small and out == (ROOT / cfg["output"]).resolve():
         raise ValueError("Separate output directory required for smoke")
     execution_session(out, phase)
@@ -114,7 +124,7 @@ def run(phase, cfg, out, workers=None):
             pending = []
             for p in positions:
                 eid = p["case"]["episode_id"]
-                scores = out / "values" / f"{eid}.json"
+                scores = out / "public-route-values" / f"{eid}.json"
                 if not scores.exists():
                     write_json(scores, evaluate(p, policies))
                 exams[eid] = read_json(scores)
