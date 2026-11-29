@@ -403,6 +403,7 @@ class _PolicyExecutor:
         self.spatial_runner = None
         self.spatial_compile_mode = None
         self.replay_graph = None
+        self.training_graphs = None
         self.heads_runner = None
         self.memory_runner = None
 
@@ -421,6 +422,7 @@ class _PolicyExecutor:
         # Existing step markers are for Inductor-managed graphs.
         policy.spatial_cuda_graphs = self.spatial_compile_mode == "reduce-overhead"
         self.replay_graph = None
+        self.training_graphs = None
         self.spatial_runner = torch.compile(
             policy.spatial,
             dynamic=dynamic,
@@ -494,13 +496,7 @@ class _PolicyExecutor:
             raise ValueError("Coalesced spatial training requires a fixed spatial block")
         from civ5rl.core.training_graphs import CoalescedSpatial
 
-        parameters = tuple(
-            p
-            for name, p in policy.named_parameters()
-            if name.startswith(("projection.", "blocks.", "unit_attention.", "context."))
-            and p.requires_grad
-        )
-        return CoalescedSpatial.apply(policy, batch, *parameters)
+        return CoalescedSpatial.apply(policy, batch, *policy.spatial_training_parameters())
 
     @staticmethod
     def _fixed_spatial_blocks(batch, size, runner, *, return_cells):
@@ -666,6 +662,7 @@ class Policy(nn.Module):
     def _spatial_runner(self, runner):
         self._executor.spatial_runner = runner
         self._executor.replay_graph = None
+        self._executor.training_graphs = None
 
     @property
     def _heads_runner(self):
@@ -694,6 +691,7 @@ class Policy(nn.Module):
         if self.coalesced_spatial and (not enabled or not spatial_batch_size):
             raise ValueError("Coalesced spatial training requires a fixed spatial block")
         self.amp_enabled = enabled
+        self._executor.training_graphs = None
         self.spatial_batch_size = spatial_batch_size if enabled else 0
 
     def configure_execution(
@@ -719,6 +717,7 @@ class Policy(nn.Module):
         if coalesced_spatial and not self.spatial_batch_size:
             raise ValueError("Coalesced spatial training requires a fixed spatial block")
         self._executor.replay_graph = None
+        self._executor.training_graphs = None
         if attention_backend is not None:
             if attention_backend not in ("dense_fp32", "compact_fp32"):
                 raise ValueError("Unknown attention backend")
@@ -748,6 +747,24 @@ class Policy(nn.Module):
 
     def enable_coalesced_spatial(self):
         self.configure_execution(coalesced_spatial=True)
+
+    def spatial_training_parameters(self):
+        return tuple(
+            p for name, p in self.named_parameters()
+            if name.startswith(("projection.", "blocks.", "unit_attention.", "context.")) and p.requires_grad
+        )
+
+    def enable_spatial_training_graphs(self, max_blocks):
+        from civ5rl.core.training_graphs import SpatialTrainingGraphs
+
+        if (not self.coalesced_spatial or not self.amp_enabled or self.spatial_cuda_graphs
+                or self._executor.spatial_runner is None or self.activation_checkpointing):
+            raise ValueError("Spatial training graphs require compiled coalesced BF16 spatial blocks")
+        parameters = self.spatial_training_parameters()
+        current = self._executor.training_graphs
+        storage = tuple((id(p), p.data_ptr()) for p in parameters)
+        if current is None or current.storage != storage or current.max_blocks != max_blocks:
+            self._executor.training_graphs = SpatialTrainingGraphs(self.spatial_runner, parameters, max_blocks)
 
     def enable_recurrent_graphs(self, *, max_shapes=64):
         self._executor.enable_recurrent_graphs(self.memory, max_shapes=max_shapes)

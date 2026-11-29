@@ -473,6 +473,11 @@ python tools/diagnose_cp_replay.py --rollout ROLLOUT --episode EPISODE --trace-f
 `--episode-limit N` выбирает первые N эпизодов, а `--repeats` задаёт число
 замеров. Результаты записываются в OUT.
 
+Переменная окружения `CIV5RL_PPO_SPATIAL_GRAPHS=1` включает CUDA Graphs
+для прямого и обратного spatial-прохода в batched PPO с BF16 и фиксированными
+блоками. Потребление памяти зависит от числа блоков в микробатче. Проверяйте
+пик VRAM и паритет полного обновления на целевой карте.
+
 `ppo-update` запускайте до и после правки на той же машине с checkpoint,
 содержащим Adam, и rollout, проходящим behavior precheck. Для короткого
 эталона используйте небольшой сохранённый rollout или `--episode-limit N`.

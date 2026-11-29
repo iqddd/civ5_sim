@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from contextlib import contextmanager
 from functools import lru_cache
 from time import perf_counter
@@ -132,6 +133,12 @@ class BatchedBackend:
             "whole_rollout_after_epoch_or_minibatch_spike", ADAPTIVE_KL,
         )
         self.micro_chunks = config["ppo"].get("sequences_per_microbatch", 1) if batched else 1
+        if os.environ.get("CIV5RL_PPO_SPATIAL_GRAPHS") == "1" and str(device).startswith("cuda") and batched:
+            rows = self.micro_chunks * ppo_cfg["sequence_length"]
+            size = policy.spatial_batch_size
+            if size <= 0:
+                raise ValueError("Spatial training graphs require a fixed spatial block")
+            policy.enable_spatial_training_graphs((rows + size - 1) // size)
 
     @staticmethod
     def _observe_sequences(forward, observer):

@@ -1,6 +1,7 @@
 """Opt-in first-order training paths, preserving block sizes and cuDNN GRU math."""
 
 import copy
+import weakref
 from collections import Counter, OrderedDict
 
 import torch
@@ -9,6 +10,54 @@ from torch.autograd.function import once_differentiable
 from civ5rl.core.spatial import SPATIAL_KEYS, iter_spatial_blocks
 
 CUDA_GRAPH_WARMUP_STEPS = 3
+
+
+class SpatialTrainingGraphs:
+    """One live forward/backward graph pair per spatial block in a PPO microbatch."""
+
+    def __init__(self, runner, parameters, max_blocks):
+        self.runner = runner
+        self.parameters = parameters
+        self.storage = tuple((id(p), p.data_ptr()) for p in parameters)
+        self.max_blocks = max_blocks
+        self.stream = torch.cuda.current_stream(parameters[0].device)
+        self.entries = []
+        self.owner = None
+
+    def acquire(self, ctx):
+        if (self.owner is not None and self.owner() is not None
+                or torch.cuda.current_stream(self.parameters[0].device) != self.stream):
+            return None
+        self.owner = weakref.ref(ctx)
+        return self
+
+    def block(self, index, part):
+        if index >= self.max_blocks or not all(v.is_contiguous() for v in part.values()):
+            return self.runner(part)
+        keys = tuple(part)
+        values = tuple(part.values())
+        signature = tuple((k, v.shape, v.dtype) for k, v in part.items())
+        if index >= len(self.entries):
+            if index != len(self.entries):
+                return self.runner(part)
+            # The callable reads live policy parameters. Make them explicit inputs
+            # to the graphed autograd function so Adam and snapshot restore stay visible.
+            def spatial(*args):
+                return self.runner(dict(zip(keys, args[:len(keys)])))
+
+            previous = torch._C._override_stale_capture_stream()
+            torch.autograd.graph.set_override_stale_capture_stream(True)
+            try:
+                with torch.autocast("cuda", dtype=torch.bfloat16, cache_enabled=False):
+                    graph = torch.cuda.make_graphed_callables(
+                        spatial, (*[v.detach().clone() for v in values], *self.parameters),
+                        num_warmup_iters=1,
+                    )
+            finally:
+                torch.autograd.graph.set_override_stale_capture_stream(previous)
+            self.entries.append((signature, graph))
+        recorded, graph = self.entries[index]
+        return graph(*values, *self.parameters) if recorded == signature else self.runner(part)
 
 
 class CoalescedSpatial(torch.autograd.Function):
@@ -21,9 +70,11 @@ class CoalescedSpatial(torch.autograd.Function):
         size = policy.spatial_batch_size
         outputs, counts = [], []
         runner = policy.spatial_runner
+        graphs = policy._executor.training_graphs
+        ctx.graphs = graphs.acquire(ctx) if graphs is not None else None
         with torch.enable_grad():
             for part, count in iter_spatial_blocks(batch, size):
-                outputs.append(runner(part))
+                outputs.append(ctx.graphs.block(len(outputs), part) if ctx.graphs else runner(part))
                 counts.append(count)
         ctx.parameter_count = len(parameters)
         ctx.counts = counts
@@ -55,6 +106,8 @@ class CoalescedSpatial(torch.autograd.Function):
                 accumulated = torch._foreach_mul(gradients, 1.0)
             else:
                 torch._foreach_add_(accumulated, gradients)
+        if ctx.graphs is not None:
+            ctx.graphs.owner = None
         return None, None, *accumulated
 
 
