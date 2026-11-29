@@ -567,7 +567,7 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
             (local_output_path / name).exists()
             for name in ("state.json", "collection.json", "run.json")
         )
-        if mode == "resume" and not (deployment.get("run_started") or local_has_progress):
+        if mode == "resume" and not (deployment.get("run_started") or local_has_progress or spatial_graph_benchmark):
             raise ValueError("Resume requires an existing remote or local run")
         uses_tuning = deployment["kind"] in {"rl01.ppo_after_target_bc", "rl01.rollout_comparison_collection"}
         tuned = False
