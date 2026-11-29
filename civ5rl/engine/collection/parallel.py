@@ -279,11 +279,11 @@ class ParallelCollector:
                 except (BrokenPipeError, EOFError, OSError):
                     pass
         for child in self.processes:
-            if not failed:
-                child.join(10)
-            if child.is_alive():
+            if failed and child.is_alive():
                 child.terminate()
-                child.join()
+            # Each collector bounds its own worker shutdown and unlinks its slots.
+            # Wait for that cleanup before releasing the owner's resources.
+            child.join()
         for conn in self.connections:
             conn.close()
         self.storage.cleanup()

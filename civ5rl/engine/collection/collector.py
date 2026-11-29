@@ -901,10 +901,11 @@ class Collector:
         shared_slots, self.shared = self.shared, []
         for conn, process in workers:
             try:
-                try:
-                    conn.send(("close", None))
-                except (BrokenPipeError, EOFError, OSError):
-                    pass
+                conn.send(("close", None))
+            except (BrokenPipeError, EOFError, OSError):
+                pass
+        for conn, process in workers:
+            try:
                 process.join(timeout=5)
                 if process.is_alive():
                     process.terminate()
