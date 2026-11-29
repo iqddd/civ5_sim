@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import os
 import pickle
 import random
 import statistics
@@ -435,6 +436,7 @@ def run_benchmark(args, parser, config, inputs):
             "schema": 1,
             "conditions": conditions,
             "git_commit": commit,
+            "spatial_training_graphs": os.environ.get("CIV5RL_PPO_SPATIAL_GRAPHS") == "1",
             "working_diff_sha256": hashlib.sha256(execution_diff).hexdigest(),
             "baseline": str(args.baseline_result.resolve()) if baseline else None,
             "resident_replay_indices": config["performance"].get("ppo_resident_replay_indices", False),

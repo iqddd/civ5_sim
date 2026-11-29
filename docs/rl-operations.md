@@ -345,6 +345,15 @@ worktree нужно также передать RUN и требуемые вхо
 не требуется. Для незавершённого запуска без execution.json используйте исходные
 инструменты его commit либо начните отдельный опыт от сохранённого checkpoint.
 
+Для перехода на CUDA Graphs пространственной части PPO остановите опыт на границе
+обновления. На той же карте сравните полный `ppo-update --configured-epochs`
+с исходным результатом через `--baseline-result`. Для варианта с графами задайте
+`CIV5RL_PPO_SPATIAL_GRAPHS=1`. Затем выполните
+`remote_rl.py launch --deployment DEPLOYMENT --mode resume --spatial-graph-benchmark BENCHMARK.json`.
+Команда использует состояние и tuning на том же хосте. Она сохраняет прежнюю
+привязку к Git, границу и SHA-256 чекпойнта в `execution-spatial-graphs.json`,
+записывает проверенную ревизию в `execution.json` и восстанавливает Adam и RNG.
+
 ## Пауза и закрытие
 
 ```powershell

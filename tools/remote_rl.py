@@ -35,6 +35,8 @@ def main(argv=None):
             cmd.add_argument("--request-id")
         if name == "launch":
             cmd.add_argument("--host-resume-reason")
+            cmd.add_argument("--spatial-graph-benchmark", type=Path,
+                             help="Resume a paused deployment in place at its verified PPO benchmark revision")
             cmd.add_argument("--continue-after-dual-target", action="store_true")
             cmd.add_argument("--diagnostic-cpv2", action="store_true")
             cmd.add_argument("--mode", choices=("tune", "run", "resume", "profile"), required=True)
@@ -55,6 +57,7 @@ def main(argv=None):
         )
     elif args.command == "launch":
         result = launch(args.deployment, args.mode, instance=args.instance,
+                        spatial_graph_benchmark=args.spatial_graph_benchmark,
                         host_resume_reason=args.host_resume_reason,
                         continue_dual_target=args.continue_after_dual_target,
                         diagnostic_cpv2=args.diagnostic_cpv2,

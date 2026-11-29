@@ -464,7 +464,7 @@ def _attach(directory, deployment, transport):
 
 
 def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime=None, host_resume_reason=None,
-           continue_dual_target=False, diagnostic_cpv2=False):
+           continue_dual_target=False, diagnostic_cpv2=False, spatial_graph_benchmark=None):
     """Attach to active jobs or prepare a durable launch with explicit recovery.
 
     Retry preparation only when the same job is confirmed cancelled_before_launch
@@ -503,6 +503,22 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
             raise ValueError("Cannot change the instance of a bound deployment")
         deployment["instance"] = target
         verify_package(directory, deployment)
+        prepare_path = directory / "prepare.json"
+        if mode == "resume" and spatial_graph_benchmark is None:
+            spatial_graph_benchmark = deployment.get("spatial_graph_benchmark")
+        if spatial_graph_benchmark:
+            if (mode != "resume" or deployment["kind"] != "rl01.ppo_after_target_bc"
+                    or deployment.get("final_run_bundle") != 1):
+                raise ValueError("Spatial graph continuation requires a bound archived PPO deployment")
+            spatial_graph_benchmark = Path(spatial_graph_benchmark).resolve()
+            evidence = _read(spatial_graph_benchmark)
+            if (not re.fullmatch("[0-9a-f]{40}", evidence["git_commit"])
+                    or not evidence.get("spatial_training_graphs") or not evidence["baseline"]
+                    or evidence["differences"] or not 0 < (evidence["timing"]["relative_to_baseline"] or 0) < 1):
+                raise ValueError("The PPO benchmark did not confirm parity and a speedup")
+            current = inspect_remote(target, deployment["remote_project"] + "/" + deployment["output"], tail=1)
+            if current["status"]["status"] != "paused" or current["state"]["phase"] != "collect":
+                raise ValueError("Wait for a paused update boundary before changing the running checkout")
         tuning_transfer = None
         if deployment.get("job"):
             previous = _job_result(directory, deployment)
@@ -526,11 +542,15 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
                 if mode in ("run", "resume") and code != 0:
                     raise ValueError("The tuning job failed; a successful measurement is required")
                 tuning_transfer = deployment["job"].get("transfer") if code == 0 else None
+            elif spatial_graph_benchmark and phase != "finalized":
+                previous = _attach(directory, deployment, transport)
+                if _verified_execution(deployment, previous) != 0:
+                    raise ValueError("Previous job did not reach a successful pause")
             elif phase != "finalized":
                 if evaluation_runtime and evaluation_runtime != deployment.get("evaluation_runtime", {}):
                     raise ValueError("Cannot change evaluation runtime while attaching to an active job")
                 return _attach(directory, deployment, transport)
-            elif not deployment["job"].get("pulled"):
+            elif not deployment["job"].get("pulled") and not spatial_graph_benchmark:
                 raise ValueError(
                     "Pull and verify the previous job before launching another operation"
                 )
@@ -641,7 +661,20 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
             # Windows byte-range locks prevent even reading run.lock while held.
             # pack independently checks that the entire source stayed unchanged.
             source = transfer_dir / "new-tuning" if mode == "tune" else scientific_destination
-            pack_transfer(source, local_sync_dir, token=token, direction="upload")
+            if spatial_graph_benchmark:
+                local_sync_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(spatial_graph_benchmark, local_sync_dir / "spatial-graph-benchmark.json")
+                worker_args += ["--spatial-graph-benchmark", remote_sync_dir + "/spatial-graph-benchmark.json"]
+                # Reuse the paused run and original inputs on the same instance.
+                prepare = _read(prepare_path)
+                prepare.pop("sync", None)
+                prepare["repositories"][0]["commit"] = evidence["git_commit"]
+                prepare_path = transfer_dir / "prepare.json"
+                _write(prepare_path, prepare)
+                deployment["spatial_graph_benchmark"] = str(spatial_graph_benchmark)
+                job["resume_commit"] = evidence["git_commit"]
+            else:
+                pack_transfer(source, local_sync_dir, token=token, direction="upload")
             job["transfer"] = dict(local=str(transfer_dir), remote_upload=remote_sync_dir,
                                    remote_download=remote_sync_dir.rsplit("/", 1)[0] + "/download",
                                    destination=remote_destination, local_destination=str(scientific_destination), token=token)
@@ -650,7 +683,7 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
             if deployment.get("final_run_bundle") == 1 and mode in ("run", "resume"):
                 worker_args.append("--final-run-bundle")
                 job["transfer"]["final_run_bundle"] = True
-            for item in deployment.get("input_packets", []):
+            for item in ([] if spatial_graph_benchmark else deployment.get("input_packets", [])):
                 worker_args += ["--input-transfer", json.dumps(dict(
                     packet=deployment["remote_root"] + "/" + item["packet"],
                     destination=deployment["remote_project"] + "/" + item["destination"], token=item["token"]))]
@@ -664,7 +697,7 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
         )
         args = [
             "--prepare",
-            str(directory / "prepare.json"),
+            str(prepare_path),
             "--venv",
             "auto",
             "--local-sync-dir",

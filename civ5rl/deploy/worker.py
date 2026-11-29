@@ -58,6 +58,7 @@ def main(argv=None, *, root=ROOT):
     parser.add_argument("--evaluation-wait-seconds", type=float)
     parser.add_argument("--host-resume-id")
     parser.add_argument("--host-resume-reason")
+    parser.add_argument("--spatial-graph-benchmark")
     parser.add_argument("--continue-after-dual-target", action="store_true")
     parser.add_argument("--diagnostic-cpv2", action="store_true")
     args = parser.parse_args(argv)
@@ -71,14 +72,20 @@ def main(argv=None, *, root=ROOT):
         for raw_transfer in args.input_transfer:
             item = json.loads(raw_transfer)
             unpack(item["packet"], item["destination"], token=item["token"], direction="upload")
-        unpack(args.transfer_dir, args.transfer_destination,
-               token=args.transfer_token, direction="upload")
+        if not args.spatial_graph_benchmark:
+            unpack(args.transfer_dir, args.transfer_destination,
+                   token=args.transfer_token, direction="upload")
         _write(Path(args.transfer_dir) / "applied.json", {"token": args.transfer_token})
     ensure_native_libraries(root)
     raw, _ = _resolve_config(root, args.config)
     cfg = raw.get("config", raw)
     kind = cfg["kind"]
     output = root / cfg["output"]
+    if args.spatial_graph_benchmark:
+        if args.mode != "resume" or kind != "rl01.ppo_after_target_bc":
+            raise ValueError("Spatial graph continuation requires PPO resume")
+        from civ5rl.provenance.execution import record_spatial_graph_revision
+        record_spatial_graph_revision(output, args.spatial_graph_benchmark)
     if args.continue_after_dual_target:
         from civ5rl.provenance.common import atomic_output, file_sha256
 
