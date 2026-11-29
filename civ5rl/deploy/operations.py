@@ -2,11 +2,11 @@
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
-import shlex
 import tempfile
 from uuid import uuid4
 from datetime import UTC, datetime
@@ -61,7 +61,10 @@ def _instance(path):
         raise ValueError(
             "Instance JSON requires instance_id/id, host/SSH_host and port"
         )
-    return {"instance_id": int(identifier), "host": str(host), "port": port}
+    instance = {"instance_id": int(identifier), "host": str(host), "port": port}
+    if raw.get("https_port"):
+        instance["https_port"] = int(raw["https_port"])
+    return instance
 
 
 def _receipt(deployment, operation, **values):
@@ -283,8 +286,11 @@ class Transport:
             str(instance["port"]),
             *args,
         ]
+        env = os.environ.copy()
+        if instance.get("https_port"):
+            env["ASSISTANT_HTTPS_PORT"] = str(instance["https_port"])
         return subprocess.run(
-            command, stdin=subprocess.DEVNULL, check=False
+            command, stdin=subprocess.DEVNULL, check=False, env=env
         ).returncode
 
     def validate_attach(self, deployment):
@@ -357,8 +363,15 @@ if not Path(p['source']).is_dir() or _read(Path(p['upload'])/'applied.json').get
     raise ValueError('Scientific upload was not applied; refusing to replace local results')
 with RunLock(p['source']):
     m=pack(p['source'],p['packet'],token=p['token'],direction='download')
-print(json.dumps({'files':len(m['files']),'archived_files':len(m['archived']),
-                 'manifest_sha256':_sha(Path(p['packet'])/'manifest.json')}))
+packet = Path(p['packet'])
+manifest_hash = _sha(packet/'manifest.json')
+payload = [('manifest.json', (packet/'manifest.json').stat().st_size, manifest_hash)]
+archived = set(m['archived'])
+payload.extend(('files/'+name, row['size'], row['sha256']) for name,row in m['files'].items() if name not in archived)
+if archived:
+    payload.append(('json.7z', (packet/'json.7z').stat().st_size, m['archive_sha256']))
+print(json.dumps(dict(files=len(m['files']), archived_files=len(archived), payload=payload,
+                      manifest_sha256=manifest_hash)))
 """
         print("Packaging stopped remote run for verified transfer...", flush=True)
         packed = _ssh_json(connection, code, dict(root=_remote_path(deployment["remote_project"]),
@@ -366,17 +379,26 @@ print(json.dumps({'files':len(m['files']),'archived_files':len(m['archived']),
                   upload=_remote_path(transfer["remote_upload"]), token=transfer["token"]), timeout=7200,
                   python_bin=deployment["remote_root"] + "/.venv/bin/python")
         host, port, user, key = connection
-        # One SCP session for the packet (one JSON archive plus uncompressed non-JSON files).
-        # -O makes the explicitly shell-quoted remote pathname unambiguous across SCP versions.
+        scripts = str(self.script.parent)
+        if scripts not in sys.path:
+            sys.path.insert(0, scripts)
+        from https_transfer import transfer as https_transfer
+
         local_parent = Path(transfer["local"])
         local_parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="download-", dir=local_parent) as temporary:
-            subprocess.run(["scp", "-O", "-r", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
-                            "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
-                            "-P", str(port), "-i", key,
-                            f"{user}@{host}:" + shlex.quote(transfer["remote_download"]),
-                            temporary], stdin=subprocess.DEVNULL, check=True)
-            packet = Path(temporary) / PurePosixPath(transfer["remote_download"]).name
+            packet = Path(temporary)
+            ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+                   "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
+                   "-p", str(port), "-i", key]
+            for attempt in range(2):
+                try:
+                    https_transfer("GET", packed["payload"], packet, transfer["remote_download"],
+                                   ssh, f"{user}@{host}", port=deployment["instance"].get("https_port"))
+                    break
+                except (OSError, EOFError):
+                    if attempt:
+                        raise
             if _sha(packet / "manifest.json") != packed["manifest_sha256"]:
                 raise ValueError("Downloaded manifest SHA-256 mismatch; instance retained")
             verified = unpack(packet, transfer["local_destination"],
