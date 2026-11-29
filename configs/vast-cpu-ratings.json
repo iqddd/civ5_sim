@@ -28,6 +28,12 @@
       "provenance": "User-provided Single Thread score; retained without refreshing"
     },
     {
+      "name": "Intel Core i7-12700KF",
+      "single_thread": 3978,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpu=Intel+Core+i7-12700KF&id=4608",
+      "provenance": "PassMark Single Thread, 2026-11-29"
+    },
+    {
       "name": "AMD Threadripper PRO 7975WX",
       "single_thread": 3989,
       "source": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+Threadripper+PRO+7975WX",
