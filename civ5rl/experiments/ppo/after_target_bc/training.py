@@ -70,6 +70,7 @@ class _CollectionRuntime:
     scheduler: str
     inference_min_batch: int
     inference_wait_seconds: float
+    inference_processes: int
 
 
 def _recover_due_evaluation(session: _PpoTrainingSession) -> None:
@@ -126,17 +127,21 @@ def _load_validated_collection_runtime(
         "collection_scheduler",
         "inference_min_batch",
         "inference_wait_seconds",
+        "inference_processes",
     }:
         raise ValueError("Unsupported Collection runtime option")
     collection_workers = runtime["cpu_workers"]
     reply_size = runtime["worker_reply_size"]
     num_envs = runtime.get("num_envs", config["collection"]["num_envs"])
     scheduler = runtime.get("collection_scheduler", "ready")
+    processes = runtime.get("inference_processes", 1)
     if (
         type(collection_workers) is not int
         or collection_workers < 1
         or type(num_envs) is not int
         or num_envs < 1
+        or type(processes) is not int or not 1 <= processes <= collection_workers
+        or (processes > 1 and scheduler != "streaming")
         or collection_workers > num_envs
         or (scheduler != "streaming" and num_envs % collection_workers)
         or type(reply_size) is not int
@@ -155,12 +160,14 @@ def _load_validated_collection_runtime(
             "ppo_pinned_replay": True,
             "pinned_replay_limit_bytes": DEFAULT_PINNED_REPLAY_BYTES,
             "collection_scheduler": scheduler,
+            "inference_processes": processes,
             "inference_min_batch": runtime.get("inference_min_batch", 0),
             "inference_wait_seconds": runtime.get("inference_wait_seconds", 0),
             "inference_coalescing": runtime.get("inference_wait_seconds", 0) > 0,
         },
     )
     return _CollectionRuntime(
+        inference_processes=processes,
         workers=collection_workers,
         reply_size=reply_size,
         num_envs=num_envs,
@@ -260,27 +267,26 @@ def train(
                 else None
             ),
         )
-        opponent_pool = None
-        if config.get("self_play", {}).get("enabled"):
-            opponent_pool = OpponentPool(config, device, out)
-            opponent_pool.sync_archive(state.get("self_play_archive", []))
         runtime = _load_validated_collection_runtime(config, out, runtime_path)
+        options = dict(cpu_workers=runtime.workers, reply_size=runtime.reply_size, num_envs=runtime.num_envs,
+                       collection_scheduler=runtime.scheduler, inference_min_batch=runtime.inference_min_batch,
+                       inference_wait_seconds=runtime.inference_wait_seconds, record_hidden=False)
+        opponent_pool = None
+        if runtime.inference_processes > 1:
+            from civ5rl.engine.collection.parallel import ParallelCollector
+
+            collector_context = ParallelCollector(
+                config, factory, device, out, inference_processes=runtime.inference_processes,
+                make_policy=make_policy, archive_provider=factory.archive_provider, **options,
+            )
+        else:
+            if config.get("self_play", {}).get("enabled"):
+                opponent_pool = OpponentPool(config, device, out)
+                opponent_pool.sync_archive(state.get("self_play_archive", []))
+            collector_context = Collector(config, factory, device, out / "errors", opponent_pool=opponent_pool, **options)
         with (
+            collector_context as collector,
             ResourceMonitor(out / "telemetry") as monitor,
-            Collector(
-                config,
-                factory,
-                device,
-                out / "errors",
-                cpu_workers=runtime.workers,
-                reply_size=runtime.reply_size,
-                num_envs=runtime.num_envs,
-                collection_scheduler=runtime.scheduler,
-                inference_min_batch=runtime.inference_min_batch,
-                inference_wait_seconds=runtime.inference_wait_seconds,
-                opponent_pool=opponent_pool,
-                record_hidden=False,
-            ) as collector,
             monitor.capture_cuda_oom(policy),
         ):
             checked_final_evaluation = False

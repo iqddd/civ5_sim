@@ -328,7 +328,7 @@ def _commit_ppo_rollout(
         return fingerprint_value
 
     archived = None
-    if opponent_pool is not None:
+    if config.get("self_play", {}).get("enabled"):
         archived = maybe_archive_snapshot(
             state,
             config,

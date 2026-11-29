@@ -69,6 +69,12 @@ python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250 
 например `--gpu-name "RTX 4090" --gpu-name "RTX 5090"`. Указанные модели
 заменяют модель профиля. Остальные фильтры действуют для каждой модели.
 
+В runtime-файле PPO after target BC параметр `inference_processes` задаёт число
+процессов сбора на одной GPU. По умолчанию используется 1. Для значений больше 1
+задайте `collection_scheduler: "streaming"`; число процессов должно помещаться
+в `cpu_workers`. Значения `num_envs` и `cpu_workers` задают общие ресурсы.
+Процессы держат копии модели в VRAM между rollout, в том числе во время PPO.
+
 ### Подготовка, tuning и запуск
 
 Нужны чистое рабочее дерево и HEAD в origin. CARRIER — сохранённый rollout

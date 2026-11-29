@@ -292,11 +292,13 @@ class Collector:
         worker_priority=None,
         opponent_pool=None,
         record_hidden=True,
+        episode_channel=None,
     ):
         validate_config(config)
         self.config, self.factory, self.device = config, factory, device
         self.temperature = validate_temperature(config.get("policy_temperature", 1.0))
         self.opponent_pool = opponent_pool
+        self.episode_channel = episode_channel
         self.record_hidden = record_hidden
         self._slot_staging = None
         self.opponent_temperature = (
@@ -374,6 +376,7 @@ class Collector:
                         shared = EncodedSlots(
                             self.worker_capacities[len(self.workers)],
                             config.get("performance", {}).get("shared_action_capacity", 4096),
+                            response_buffer=episode_channel is not None,
                         )
                     self.shared.append(shared)
                     profile_dir = config.get("performance", {}).get("worker_profile_dir")
@@ -730,6 +733,22 @@ class Collector:
         for j, i in enumerate(live):
             slot = wave.slots[i]
             state = slot.state
+            if "action_count" in state:
+                worker, local_slot = self.slot_locations[i]
+                logp = inference.log_probs[j][:state["action_count"]]
+                hidden = None if inference.old_hidden is None else inference.old_hidden[j]
+                output = self.shared[worker].log_probs[local_slot]
+                if len(logp) <= len(output):
+                    output[:len(logp)] = logp
+                    logp = None
+                dispatch[worker].append((local_slot, slot.generation, logp, float(inference.critic_values[j]), hidden))
+                generation = slot.generation
+                if not state.get("is_opponent"):
+                    slot.worker_steps += 1
+                    wave_decisions += 1
+                    if slot.builder.reuse_encoded:
+                        slot.builder.episode["encoded"].append(inference.encoded[j])
+                continue
             logp = inference.log_probs[j][: len(state["actions"])]
             probabilities = np.exp(logp)
             if state.get("is_opponent"):
@@ -764,7 +783,7 @@ class Collector:
                     payload = {"wave": wave.wave_id, "commands": payload}
                 if diag:
                     requests = [
-                        diag.requests.pop(self._global_slots[w, command.slot]) for command in dispatch[w]
+                        diag.requests.pop(self._global_slots[w, command[0]]) for command in dispatch[w]
                     ]
                     clock = diag.begin()
                     payload["diagnostic_sent_ns"] = clock[0]

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import cProfile
 import os
+import random
+
+import numpy as np
 import traceback
 from collections import deque
 from copy import deepcopy
@@ -34,6 +37,9 @@ class WorkerSlotState:
     offered: bool = False
     done: bool = False
     generation: int = 0
+    builder: object = None
+    rng: object = None
+    opponent_rng: object = None
 
 
 class BaseWorker:
@@ -434,6 +440,10 @@ class StreamingWorker(QueuedWorker):
             self.slots = [WorkerSlotState(done=True) for _ in range(capacity)]
             self.collection_id = payload["wave"]
             self.variant = payload["variant"]
+            self.worker_owned = payload.get("worker_owned", False)
+            self.temperature = payload["temperature"]
+            self.record_hidden = payload["record_hidden"]
+            self.hidden_size = payload["hidden_size"]
             self.reply_size = payload["reply_size"]
             if payload.get("collection_diagnostics"):
                 self.diag = Diagnostics(128, collection=self.collection_id)
@@ -454,6 +464,21 @@ class StreamingWorker(QueuedWorker):
                 if not self.slots[slot].done or self.slots[slot].offered or slot in self.pending:
                     raise RuntimeError("Assignment overwrites an active episode")
                 self.assign(slot, spec, self.variant)
+                if self.worker_owned:
+                    from civ5rl.engine.collection.state import EpisodeBuilder
+
+                    entry = self.slots[slot]
+                    entry.builder = EpisodeBuilder(
+                        spec,
+                        self.variant,
+                        False,
+                        self.hidden_size,
+                        self.temperature,
+                        record_hidden=self.record_hidden,
+                    )
+                    side = spec["learner_side"]
+                    entry.rng = random.Random(spec["agent_seeds"][side])
+                    entry.opponent_rng = random.Random(spec["agent_seeds"][1 - side])
                 self.slots[slot].env.collection_diagnostics = self.diag
                 self.slots[slot].done = False
                 self.enqueue(slot)
@@ -461,6 +486,24 @@ class StreamingWorker(QueuedWorker):
             if payload["wave"] != self.collection_id:
                 raise RuntimeError("Stale streaming action")
             commands = payload["commands"]
+            if self.worker_owned:
+                from civ5rl.provenance.common import choose
+
+                selected = []
+                for index, generation, logp, value, hidden in commands:
+                    slot = self.slots[index]
+                    if not slot.offered or slot.generation != generation:
+                        raise RuntimeError("Stale inference result")
+                    state = slot.previous
+                    if logp is None:
+                        logp = self.shared.log_probs[index, : len(state["actions"])]
+                    probs = np.exp(logp)
+                    opponent = state.get("is_opponent", False)
+                    chosen = choose(probs, slot.opponent_rng if opponent else slot.rng)
+                    if not opponent:
+                        slot.builder.record_step(state, None, chosen, logp, probs, value, hidden)
+                    selected.append(WorkerCommand(index, generation, state["actions"][chosen]))
+                commands = selected
             received_ns = perf_counter_ns() if self.diag else None
             if self.diag:
                 for item in commands:
@@ -532,6 +575,17 @@ class StreamingWorker(QueuedWorker):
                     encoded_ns = self.diag.end("worker_encode", clock)
                     self.ready_at[slot] = state_ready_ns
                 generation = self.offer(slot, state)
+                if self.worker_owned:
+                    if state["done"]:
+                        state = {"done": True, "episode": self.slots[slot].builder.finalize(state)}
+                        self.slots[slot].builder = None
+                    else:
+                        descriptor = {
+                            k: state[k]
+                            for k in ("encoded_shape", "encoded_inline", "is_opponent")
+                            if k in state
+                        }
+                        state = dict(descriptor, done=False, action_count=len(state["actions"]))
                 items.append(
                     WorkerStepItem(
                         slot,

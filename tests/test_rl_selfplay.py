@@ -35,6 +35,10 @@ from civ5sim.engine import digest
 from tests.test_combat import scenario, unit
 
 
+def _test_c2p_policy(config, device):
+    return Policy("C2P").to(device)
+
+
 class SelfPlayCorrectnessTests(unittest.TestCase):
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA precision configuration")
     def test_cuda_learner_and_opponent_honor_disabled_amp(self):
@@ -234,6 +238,28 @@ class SelfPlayCorrectnessTests(unittest.TestCase):
                 episodes, _, _ = collector.collect(
                     policy, None, 0, fixed_specs=bound_cases(trusted), trusted_manifest=trusted
                 )
+
+            from civ5rl.engine.collection.parallel import ParallelCollector
+
+            archive = [{"id": "archive:10", "path": "checkpoints/update-0010.pt"}]
+            with ParallelCollector(
+                cfg, None, "cpu", out, inference_processes=2,
+                make_policy=_test_c2p_policy, archive_provider=lambda: archive,
+                cpu_workers=2, num_envs=2, reply_size=1,
+                collection_scheduler="streaming", record_hidden=False,
+            ) as parallel:
+                def collect_shared():
+                    return parallel.collect(policy, None, 0, fixed_specs=bound_cases(trusted), trusted_manifest=trusted)[0]
+
+                replicated = collect_shared()
+                self.assertEqual([ep["joint_commands"] for ep in episodes], [ep["joint_commands"] for ep in replicated])
+                with torch.no_grad():
+                    policy.value[-1].bias.add_(0.25)
+                changed = collect_shared()
+                self.assertAlmostEqual(changed[0]["old_value"][0] - replicated[0]["old_value"][0], 0.25, places=5)
+                with torch.no_grad():
+                    policy.value[-1].bias.sub_(0.25)
+                episodes = replicated
 
             self.assertEqual(len(episodes), 4)
             for ep in episodes:

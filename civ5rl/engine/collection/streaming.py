@@ -32,6 +32,7 @@ class StreamingSlot(CollectionSlot):
     """Own the state and lifecycle rules of a single environment slot in streaming mode."""
 
     slot_index: int
+    worker_steps: int = 0
     generation: int = 0
     episode_id: int | None = None
     idle_since: float = 0.0
@@ -41,7 +42,7 @@ class StreamingSlot(CollectionSlot):
         return self.episode_id is not None
 
     def remaining_decisions(self, mean_length: float) -> float:
-        return max(1.0, mean_length - len(self.builder.episode["chosen"]))
+        return max(1.0, mean_length - (self.worker_steps + len(self.builder.episode["chosen"])))
 
     def assign(
         self,
@@ -56,6 +57,7 @@ class StreamingSlot(CollectionSlot):
         record_hidden=True,
         now: float | None = None,
     ) -> float:
+        self.worker_steps = 0
         self.episode_id = episode_id
         self.builder = EpisodeBuilder(
             spec,
@@ -101,7 +103,15 @@ class StreamingSlot(CollectionSlot):
         if state is None:
             state = self.state
         episode_id = self.episode_id
-        episode = self.builder.finalize(state)
+        if "episode" in state:
+            episode = state["episode"]
+            if self.builder.reuse_encoded:
+                episode.update(
+                    encoded=self.builder.episode["encoded"],
+                    encoded_variant=self.builder.episode["encoded_variant"],
+                )
+        else:
+            episode = self.builder.finalize(state)
         self.builder = None
         self.encoder = None
         self.opp_encoder = None
@@ -291,6 +301,10 @@ class _StreamingCollection:
                     {
                         "wave": self.wave.wave_id,
                         "variant": policy.variant,
+                        "worker_owned": collector.episode_channel is not None and self.worker_encoding,
+                        "temperature": collector.temperature,
+                        "record_hidden": collector.record_hidden,
+                        "hidden_size": policy.hidden_size if policy.is_recurrent else 0,
                         "capacity": collector.worker_capacities[worker],
                         "reply_size": collector.reply_size,
                         "collection_diagnostics": collector.collection_diagnostics,
@@ -321,6 +335,7 @@ class _StreamingCollection:
         self.ready = {}
         self.finished = {}
         self.admitted = 0
+        self.last_request_completed = -1
         self.total_lengths = 0
         self.completed_count = 0
         self.delays = []
@@ -377,13 +392,26 @@ class _StreamingCollection:
             self._close_admission("deadline")
             return
         if (
-            self.fixed_specs is None or self.max_decisions is not None
-        ) and self.wave.decisions >= self.target:
+            (self.fixed_specs is None or self.max_decisions is not None)
+            and self.collector.episode_channel is None
+            and self.wave.decisions >= self.target
+        ):
             self._close_admission("target")
             return
         free = [slot for slot in self.slots if not slot.is_active]
         active_slots = [slot for slot in self.slots if slot.is_active]
-        if self.fixed_specs is None:
+        channel = self.collector.episode_channel
+        supplied = None
+        if channel is not None:
+            if not free or self.completed_count == self.last_request_completed:
+                return
+            self.last_request_completed = self.completed_count
+            supplied = channel.request(len(free), not active_slots)
+            if supplied is None:
+                self._close_admission("owner_closed")
+                return
+            allowance = len(supplied)
+        elif self.fixed_specs is None:
             length = (
                 self.total_lengths / self.completed_count
                 if self.completed_count
@@ -396,7 +424,7 @@ class _StreamingCollection:
             allowance = len(self.fixed_specs) - self.admitted
         load = Counter(self.locations[slot.slot_index][0] for slot in active_slots)
         assignments = [[] for _ in self.collector.workers]
-        for _ in range(min(len(free), allowance)):
+        for position in range(min(len(free), allowance)):
             if deadline_reached(self.deadline):
                 self._close_admission("deadline")
                 break
@@ -411,11 +439,15 @@ class _StreamingCollection:
             free.remove(slot)
             worker, local_slot = self.locations[slot.slot_index]
             spec = (
-                self.fixed_specs[self.admitted]
-                if self.fixed_specs is not None
-                else self.collector.factory.make(self.next_episode + self.admitted, self.stage)
+                supplied[position]
+                if supplied is not None
+                else (
+                    self.fixed_specs[self.admitted]
+                    if self.fixed_specs is not None
+                    else self.collector.factory.make(self.next_episode + self.admitted, self.stage)
+                )
             )
-            if self.fixed_specs is None:
+            if supplied is None and self.fixed_specs is None:
                 self.collector.factory.validate_specs([spec])
             # Admission begins before scenario generation; finish this admitted
             # episode even if generation crosses the deadline.
@@ -490,7 +522,10 @@ class _StreamingCollection:
                 self.publish_delays.append(payload["published_at"] - item.completed_at)
                 if state["done"]:
                     episode_id, episode = slot.complete(state)
-                    self.finished[episode_id] = episode
+                    if self.collector.episode_channel is None:
+                        self.finished[episode_id] = episode
+                    else:
+                        self.collector.episode_channel.publish(episode)
                     self.total_lengths += len(episode["chosen"])
                     self.completed_count += 1
                 else:
@@ -526,6 +561,8 @@ class _StreamingCollection:
                     self.times,
                     diagnostics=self.diag,
                 )
+                if self.collector.episode_channel is not None:
+                    self.collector.episode_channel.progress(self.wave.decisions)
                 self.batch_sizes[len(live)] += 1
                 self._queue_counts()
                 self._admit()
@@ -579,7 +616,7 @@ class _StreamingCollection:
             ),
         )
         return (
-            [self.finished[i] for i in range(self.admitted)],
+            [self.finished[i] for i in sorted(self.finished)],
             self.next_episode + self.admitted,
             self.times,
             self.diag,

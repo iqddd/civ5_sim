@@ -20,10 +20,14 @@ from civ5rl.core.schema import MAX_MAP_CELLS
 
 
 class EncodedSlots:
-    def __init__(self, slots=None, action_capacity=4096, *, descriptor=None):
+    def __init__(self, slots=None, action_capacity=4096, *, descriptor=None, response_buffer=False):
         self.owner = descriptor is None
         if self.owner:
-            descriptor = {"slots": slots, "action_capacity": action_capacity}
+            descriptor = {
+                "slots": slots,
+                "action_capacity": action_capacity,
+                "response_buffer": response_buffer,
+            }
         slots, capacity = descriptor["slots"], descriptor["action_capacity"]
         axis_sizes = {"cells": MAX_MAP_CELLS, "actions": capacity}
         layout = {
@@ -38,11 +42,18 @@ class EncodedSlots:
         }
         self.axis_kind = {key: axis for key, (_, _, axis) in layout.items()}
         size = sum(int(np.prod(shape)) * np.dtype(dtype).itemsize for shape, dtype, _ in layout.values())
+        output_size = slots * capacity * 4 if descriptor.get("response_buffer") else 0
         self.memory = (
-            SharedMemory(create=True, size=size) if self.owner else SharedMemory(name=descriptor["name"])
+            SharedMemory(create=True, size=size + output_size)
+            if self.owner
+            else SharedMemory(name=descriptor["name"])
         )
         self.arrays = {}
         try:
+            if output_size:
+                self.log_probs = np.ndarray(
+                    (slots, capacity), np.float32, buffer=self.memory.buf, offset=size
+                )
             self.descriptor = {**descriptor, "name": self.memory.name}
             offset = 0
             for key, (shape, dtype, _) in layout.items():
