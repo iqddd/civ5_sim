@@ -34,8 +34,7 @@ def analyse(out, positions, results, exams):
             held[h] = wins[selected, h]
             for r in range(h.start, h.stop):
                 delta = int(held[r]) - int(wins[0, r])
-                if delta:
-                    fog[f"base={int(opened[0, r])},selected={int(opened[selected, r])},delta={delta}"] += 1
+                fog[f"base={int(opened[0, r])},selected={int(opened[selected, r])},delta={delta}"] += 1
         exam = exams[eid]
         series = dict(
             selection=held,
@@ -172,21 +171,24 @@ def render(out, groups, diagnostics, count):
             "",
             "В таблице учтён весь изменённый ход каждой ветви. Раскрытием считается появление хотя бы одной клетки, скрытой в начале хода.",
             "",
-            "| Исходная ветка открыла клетки | Выбранная открыла клетки | Приобретено побед | Потеряно |",
-            "|---|---|---:|---:|",
+            "| Исходная ветка открыла клетки | Выбранная открыла клетки | Всего пар | Приобретено побед | Потеряно |",
+            "|---|---|---:|---:|---:|",
         ]
     )
     for old in (0, 1):
         for new in (0, 1):
             f = diagnostics["fog"]
             prefix = f"base={old},selected={new},delta="
+            total = sum(f.get(prefix + d, 0) for d in ("-1", "0", "1"))
             lines.append(
-                f"| {('нет', 'да')[old]} | {('нет', 'да')[new]} | {f.get(prefix + '1', 0)} | {f.get(prefix + '-1', 0)} |"
+                f"| {('нет', 'да')[old]} | {('нет', 'да')[new]} | {total} | {f.get(prefix + '1', 0)} | {f.get(prefix + '-1', 0)} |"
             )
     lines.extend(
         [
             "",
-            f"Оба критика получили четыре публично вычислимых варианта в {diagnostics['coverage']} из {count} позиций. "
+            "До первой команды у каждой головы одна оценка исходной позиции для всех вариантов. При сохранении argmax выигрыш от выбора на этом шаге равен нулю.",
+            "",
+            f"После первой команды оба критика получили четыре публично вычислимых варианта в {diagnostics['coverage']} из {count} позиций. "
             f"Критик M4 заменил argmax в {diagnostics['switches']['M4']}, раундовый критик в {diagnostics['switches']['v2']}. "
             "У остальных позиций результат штатного хода входит в общий знаменатель. "
             "Проверяется видимость вдоль всего пути. Если хотя бы один вариант открывает туман или его исход нельзя установить по публичным данным, сохраняется штатный ход.",
