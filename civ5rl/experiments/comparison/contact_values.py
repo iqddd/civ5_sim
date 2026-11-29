@@ -32,7 +32,7 @@ def successor(context, obs, action, roll):
                 return None
     slots = []
     for uid in range(sum(map(len, context["armies"]))):
-        unit = dict(units.get(uid, dict(id=uid, type=context["armies"][0][0], tile=0, side=1 - side, hp=0)))
+        unit = dict(units.get(uid, dict(id=uid, type=context["armies"][0][0], tile=source, side=1 - side, hp=0)))
         unit.setdefault("damage_taken_last_turn", 0)
         unit.setdefault("damage_taken_this_turn", 0)
         slots.append(unit)
