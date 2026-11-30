@@ -2,6 +2,15 @@
   "base_config": "configs/rl-ppo-m4-loss-averse-v1.json",
   "output": "artifacts/rl/ppo-m4-t075-side1-draw-v1",
   "policy_temperature": 0.75,
+  "optimizer": {
+    "lr": 0.000008,
+    "group_lrs": {
+      "shared_actor": 0.000008,
+      "action_context": 0.00002,
+      "value": 0.00002,
+      "value_actions": 0.000004
+    }
+  },
   "ppo": {"reward_profile": "side1_nonlead_draw_v1"},
   "self_play": {
     "opponent_temperature": 0.5,

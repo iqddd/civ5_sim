@@ -1,0 +1,11 @@
+{
+  "base_config": "configs/rl-ppo-m4-t075-side1-draw-v1-pilot.json",
+  "output": "artifacts/rl/ppo-m4-t075-side1-draw-v1-pilot-retry",
+  "self_play": {"namespace": "ppo_m4_t075_side1_draw_v1_pilot_retry_opponent"},
+  "experiment": {
+    "training_namespace": "ppo_m4_t075_side1_draw_v1_pilot_retry_training",
+    "shuffle_namespace": "ppo_m4_t075_side1_draw_v1_pilot_retry_shuffle",
+    "torch_namespace": "ppo_m4_t075_side1_draw_v1_pilot_retry_torch",
+    "critic_namespace": "ppo_m4_t075_side1_draw_v1_pilot_retry_critic"
+  }
+}
