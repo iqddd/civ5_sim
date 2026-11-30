@@ -133,7 +133,8 @@ class BatchedBackend:
             "whole_rollout_after_epoch_or_minibatch_spike", ADAPTIVE_KL,
         )
         self.micro_chunks = config["ppo"].get("sequences_per_microbatch", 1) if batched else 1
-        if os.environ.get("CIV5RL_PPO_SPATIAL_GRAPHS") == "1" and str(device).startswith("cuda") and batched:
+        spatial_graphs = config["performance"].get("ppo_spatial_training_graphs", False)
+        if (spatial_graphs or os.environ.get("CIV5RL_PPO_SPATIAL_GRAPHS") == "1") and str(device).startswith("cuda") and batched:
             rows = self.micro_chunks * ppo_cfg["sequence_length"]
             size = policy.spatial_batch_size
             if size <= 0:

@@ -11,6 +11,7 @@
     "return_estimator": "discounted_monte_carlo_with_gae"
   },
   "self_play": {"namespace": "ppo_m4_loss_averse_v1_opponent"},
+  "performance": {"ppo_spatial_training_graphs": true},
   "experiment": {
     "initial_value": "preserve_parent",
     "value_optimizer": "preserve",
