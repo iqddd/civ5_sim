@@ -782,7 +782,11 @@ def _three_opponent_confirmation_check(directory, state, confirmation, config):
     if gain_rule is not None:
         if points["0"]["checkpoint"] != "checkpoints/initial.pt" or points["0"]["decisions"] != 0:
             raise ValueError("Early gain baseline is not the initial checkpoint")
-        required = triple.required_gain_wins(triple.results(points["0"])[0], stop_options["gain"], gain_rule=gain_rule)
+        cpv2_wins, cp_wins, _ = triple.results(points["0"])
+        expected = experiment.get("expected_development_baseline_wins")
+        if expected is not None and expected != {"cpv2": cpv2_wins, "cp": cp_wins}:
+            raise ValueError("Saved Development-512 baseline differs from the configured win counts")
+        required = triple.required_gain_wins(cpv2_wins, stop_options["gain"], gain_rule=gain_rule)
         if state.get("early_gain_required_wins") != required:
             raise ValueError("Saved early gain threshold differs from the baseline")
         for point in (points["0"], *(points[key] for key in state["development_points"])):

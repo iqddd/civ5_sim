@@ -662,6 +662,37 @@ class RLTests(unittest.TestCase):
             self.assertEqual(env.learner_decisions, 0)
             self.assertEqual(env.history[-1]["unit"], 999)
 
+    def test_side1_draw_reward_uses_final_live_units(self):
+        from civ5rl.core.env import SIDE1_NONLEAD_DRAW_REWARD, learner_outcome
+        from civ5rl.engine.ppo.objective import episode_returns
+
+        for counts in ((2, 2), (2, 1), (1, 2), (0, 0), (2, 0), (0, 2)):
+            for side in (0, 1):
+                with self.subTest(counts=counts, side=side):
+                    s = scenario()
+                    for player in (0, 1):
+                        units = [u for u in s["units"] if u["side"] == player]
+                        for unit in units[counts[player]:]:
+                            unit["hp"] = 0
+                    spec = {
+                        "scenario": s, "armies": context(s)["armies"], "learner_side": side,
+                        "max_rounds": 1, "max_calls_per_turn": 2000, "opponent": "end_turn",
+                        "agent_seeds": [1, 2], "reward_profile": SIDE1_NONLEAD_DRAW_REWARD,
+                    }
+                    with DecisionEnv(spec) as env:
+                        state = env.request()
+                        while not state["done"]:
+                            env.step(Action("end_turn"))
+                            state = env.request()
+                    result = state["result"]
+                    draw = (all(counts) or not any(counts))
+                    won = not draw and counts[side] > 0
+                    expected = 1 if won else 0.25 if draw and side == 1 and counts[1] <= counts[0] else 0
+                    self.assertEqual(result["reward"], expected)
+                    self.assertEqual(learner_outcome(result["winner"], side), "D" if draw else "W" if won else "L")
+                    self.assertEqual(episode_returns([{"result": result, "chosen": [0, 0]}])[0].tolist(),
+                                     [expected, expected])
+
     def test_wdl_summaries_are_invariant_to_reward_profile(self):
         from civ5rl.core.env import _terminal_reward, learner_outcome
         from civ5rl.protocols.diagnostic import outcome_summary

@@ -51,7 +51,7 @@ python tools/run_ppo.py resume --config CONFIG
 ### Аренда и CPU-допуск
 
 ```powershell
-python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250 --sort-by cpu-score
+python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250
 ```
 
 Добавьте согласованные фильтры GPU, цены и сети. Из `SUCCESS` сохраните JSON
@@ -63,10 +63,10 @@ python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250 
 Для отбора используется число логических CPU, заявленное в оффере.
 После аренды сборщик определяет доступный CPU-бюджет внутри контейнера.
 
-`--sort-by cpu-score` выбирает кандидатов по убыванию CPU-балла, при равенстве —
-по возрастанию цены. По умолчанию используется `--sort-by price`.
-`--sort-by single-thread` ранжирует прошедшие CPU-допуск машины по убыванию
-PassMark Single Thread. При равенстве действует тот же порядок по цене.
+С `--cpu-score-min` кандидаты по умолчанию идут по убыванию PassMark
+Single Thread, при равенстве — по возрастанию цены. Без CPU-допуска
+по умолчанию действует сортировка по цене. Флаг `--sort-by` позволяет
+явно выбрать `single-thread`, `cpu-score` или `price`.
 `--min-vram-gib` задаёт минимальную VRAM по данным оффера.
 Для поиска по нескольким моделям GPU повторите `--gpu-name` для каждой модели,
 например `--gpu-name "RTX 4090" --gpu-name "RTX 5090"`. Указанные модели
@@ -161,7 +161,8 @@ MSE должна строго снизиться, а EV должна быть н
 Отчёт показывает обе метрики по сборам. В этом режиме сравнение расписаний KL
 пропускается. Пилот раундовой награды без этого порога сохраняет
 `pilot-kl/benchmark.json` с прогретыми замерами KL и проверкой восстановления пачки.
-Для [пилота с наградой за ничью](../configs/rl-ppo-m4-loss-averse-v1-pilot.json)
+Для пилотов [loss-averse](../configs/rl-ppo-m4-loss-averse-v1-pilot.json) и
+[Side 1](../configs/rl-ppo-m4-t075-side1-draw-v1-pilot.json)
 `R3_pre` сравнивает M4 и критик после R2 на всех решениях контактных стартов
 против CPv2 в R3. Допуск требует `MSE ≤ MSE(M4) + 0,005` и
 `EV ≥ max(0,35; EV(M4) − 0,03)`, а также успешный behavior replay,

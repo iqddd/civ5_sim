@@ -95,9 +95,20 @@ class TemperatureTests(unittest.TestCase):
         )
         self.assertTrue(torch.equal(default, one))
 
+    def test_mixed_collection_temperatures(self):
+        from civ5rl.engine.collection.collector import Collector
+
+        collector = Collector.__new__(Collector)
+        collector.opponent_temperature = 0.5
+        logits = torch.tensor([[0.7, -0.4, -float("inf")]] * 3, dtype=torch.bfloat16)
+        logp = collector._log_probs(logits, temperature=0.75, slots=torch.tensor([1, 4, 2]), opponent_offset=3)
+        torch.testing.assert_close(logp, (logits.float() / torch.tensor([0.75, 0.5, 0.75])[:, None]).log_softmax(-1),
+                                   rtol=0, atol=0)
+
     def test_accelerated_backend_gradients_and_full_replay(self):
         # Exercise the actual backend with recurrent episodes, a mask and forced actions.
         config = load_config("configs/rl-ppo-target-bc-t05.json")
+        config["policy_temperature"] = temperature = 0.75
         config["performance"]["compile"] = False
         original = scenario()
         with Battle(original) as battle:
@@ -112,7 +123,7 @@ class TemperatureTests(unittest.TestCase):
                     "learner_side": 0,
                     "max_rounds": 3,
                 },
-                "policy_temperature": 0.5,
+                "policy_temperature": temperature,
                 "observations": [observation] * length,
                 "actions": [legal] * length,
                 "chosen": [0] * length,
@@ -122,7 +133,7 @@ class TemperatureTests(unittest.TestCase):
             encoded = encode_episode(ep, "C")
             with torch.no_grad():
                 logits, value, _ = policy.forward_sequences(batch_inputs(encoded, "cpu"), [length])
-            behavior = (logits / 0.5).log_softmax(-1).numpy()
+            behavior = (logits / temperature).log_softmax(-1).numpy()
             ep.update(
                 old_log_probs=[r.copy() for r in behavior],
                 old_logp=behavior[:, 0].tolist(),
@@ -145,11 +156,11 @@ class TemperatureTests(unittest.TestCase):
         old = torch.tensor([v for ep in episodes for v in ep["old_logp"]])
         ret = torch.tensor([1.0, 1.0, 1.0, 0.0])
         adv = torch.from_numpy(np.concatenate(targets(episodes)))
-        loss, _ = objective(logits / 0.5, value, torch.zeros(4, dtype=torch.long), old, ret, adv, 0.03)
+        loss, _ = objective(logits / temperature, value, torch.zeros(4, dtype=torch.long), old, ret, adv, 0.03)
         loss.backward()
         for (name, p), (_, q) in zip(policy.named_parameters(), reference.named_parameters()):
             torch.testing.assert_close(p.grad, q.grad, rtol=3e-5, atol=2e-6, msg=name)
-        current = (logits / 0.5).log_softmax(-1)
+        current = (logits / temperature).log_softmax(-1)
         behavior = torch.from_numpy(np.stack(episodes[0]["old_log_probs"])).double()
         explicit = (behavior.exp() * (behavior - current[:3].double())).sum(-1).mean()
         self.assertAlmostEqual(backend.kl(), float(explicit.detach()), places=6)

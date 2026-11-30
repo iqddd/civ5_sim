@@ -55,6 +55,8 @@ def render_report(data: ReportData) -> MarkdownReport:
                             f"Активное время {state['active_seconds']:.0f} с. Статус `{state['stop_reason'] or state['phase']}`.", ""])
     if data.selected_name:
         lines += [f"Выбран `{data.selected_name}`.", ""]
+    if "rewarded_draws" in state:
+        lines += [f"Учебную награду получили {state['rewarded_draws']:,} ничьих.", ""]
     points = state.get("three_opponent_points", {})
     paired = [(point, row["paired_slices"]) for point, row in points.items() if "paired_slices" in row]
     if points:
@@ -89,7 +91,8 @@ def render_report(data: ReportData) -> MarkdownReport:
         lines.append(f"Продвижение `{record['promotion']['promoted']}`. Двойной порог `{record['promotion']['dual_target_confirmed']}`.")
     if paired:
         lines += ["", "## Парные исходы против M4", ""]
-        names = {"side_1": "Side 1", "army_5_7": "5–7 юнитов", "side_1_army_5_7": "Side 1, 5–7 юнитов"}
+        names = {"side_0": "Side 0", "side_1": "Side 1", "army_5_7": "5–7 юнитов",
+                 "side_1_army_5_7": "Side 1, 5–7 юнитов"}
         changes = ("LD", "LW", "WD", "DL", "WL", "DW")
         lines.table(("Веха", "Соперник", "Срез", "M4 W/D/L", "Модель W/D/L", "ΔW/D/L",
                      *(f"{a} → {b}" for a, b in changes)),

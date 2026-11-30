@@ -687,6 +687,7 @@ class Collector:
             return policy_logits(logits, temperature).log_softmax(-1)
         import torch
 
+        logits = logits.float()
         temperatures = torch.where(slots >= opponent_offset, self.opponent_temperature, temperature).to(
             logits.dtype
         )[:, None]

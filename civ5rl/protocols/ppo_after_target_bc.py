@@ -3,7 +3,7 @@
 import math
 
 from civ5rl.config import load_config as resolve_config
-from civ5rl.core.env import LOSS_AVERSE_REWARD
+from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_NONLEAD_DRAW_REWARD
 from civ5rl.core.preview import model_extension
 from civ5rl.core.variants import variant_spec
 from civ5rl.engine.ppo.metrics import ADAPTIVE_KL
@@ -19,10 +19,10 @@ PRESERVED_CRITIC_GATE = "preserved_critic_v1"
 def validate_profile(config):
     ppo = config["ppo"]
     profile = ppo.get("reward_profile", "win_probability")
-    if profile not in ("win_probability", LOSS_AVERSE_REWARD):
+    positive_draw = profile in POSITIVE_DRAW_PROFILES
+    if profile != "win_probability" and not positive_draw:
         raise ValueError("Unknown PPO reward profile")
-    loss_averse = profile == LOSS_AVERSE_REWARD
-    validate_bounded_training(config, kinds=(KIND,), draw_reward=0.25 if loss_averse else 0)
+    validate_bounded_training(config, kinds=(KIND,), draw_reward=0.25 if positive_draw else 0)
     if ppo.get("kl_measurement") == ADAPTIVE_KL and (
         ppo.get("step_acceptance") != "full_categorical_kl_rollback"
         or type(ppo.get("stop_kl")) not in (int, float)
@@ -43,13 +43,13 @@ def validate_profile(config):
         raise ValueError("Round exchange rewards require end_turn, gamma=0.99 and gae_lambda=0.67")
     experiment = config["experiment"]
     mode = experiment["initial_value"]
-    if loss_averse and (
+    if positive_draw and (
         shaping or (ppo["gamma"], ppo["gae_lambda"]) != (1.0, 0.99)
         or (mode, experiment.get("value_optimizer")) != ("preserve_parent", "preserve")
     ):
-        raise ValueError("loss_averse_v1 requires terminal GAE(1, 0.99) and the preserved critic")
+        raise ValueError(f"{profile} requires terminal GAE(1, 0.99) and the preserved critic")
     critic_gate = experiment.get("pilot_critic_gate")
-    preserved_pilot = critic_gate == PRESERVED_CRITIC_GATE and loss_averse
+    preserved_pilot = critic_gate == PRESERVED_CRITIC_GATE and positive_draw
     pilot_steps = experiment.get("pilot_min_accepted_steps")
     if pilot_steps is not None and (
         not experiment.get("pilot_only") or not (shaping or preserved_pilot)
@@ -87,6 +87,13 @@ def validate_profile(config):
         three_opponents.required_gain_wins(
             0, experiment.get("early_gain_min_wins"), gain_rule=experiment.get("early_gain_rule"),
         )
+    expected_wins = experiment.get("expected_development_baseline_wins")
+    if expected_wins is not None and (
+        not experiment.get("three_opponent_evaluation") or not isinstance(expected_wins, dict)
+        or expected_wins.keys() != {"cp", "cpv2"}
+        or any(type(wins) is not int or not 0 <= wins <= 512 for wins in expected_wins.values())
+    ):
+        raise ValueError("Expected baseline must specify CP and CPv2 win counts on Development-512")
     if experiment.get("time_budget_check"):
         compute_time_budget_check(config)
 
@@ -249,6 +256,9 @@ def record_collection(state, summary, config):
     state["decisions"] += int(summary["decisions"])
     if "episodes" in state and "episodes" in summary:
         state["episodes"] += int(summary["episodes"])
+    if config.get("ppo", {}).get("reward_profile") == SIDE1_NONLEAD_DRAW_REWARD:
+        rewarded = summary["positive_reward_episodes"] - summary["W"]
+        state["rewarded_draws"] = state.get("rewarded_draws", 0) + rewarded
     state["winless_streak"] = state["winless_streak"] + 1 if summary["W"] == 0 else 0
     if state["winless_streak"] >= config["experiment"]["max_winless_rollouts"]:
         state["stop_reason"] = "no_sampling_wins"

@@ -5,7 +5,7 @@ from __future__ import annotations
 from time import perf_counter
 from typing import Any
 
-from civ5rl.core.env import LOSS_AVERSE_REWARD
+from civ5rl.core.env import POSITIVE_DRAW_PROFILES
 from civ5rl.engine.evaluation.matches import run_policy_match
 from civ5rl.engine.runtime.shared import pool
 from civ5rl.experiments.evaluation.paired import run_chunked_pool
@@ -177,7 +177,7 @@ def _evaluate_target_scale(config, plan, out, path, purpose, *, opponent="cp"):
         "runs": {"argmax": {opponent: {"directory": relative, "summary": summary}}},
         "slices": slices,
     }
-    if config.get("ppo", {}).get("reward_profile") == LOSS_AVERSE_REWARD:
+    if config.get("ppo", {}).get("reward_profile") in POSITIVE_DRAW_PROFILES:
         outcomes = {row["case_hash"]: [row["side"], row["army_size"], classify_outcome(row["winner"], row["side"])]
                     for row in rows}
         if len(outcomes) != len(cases):

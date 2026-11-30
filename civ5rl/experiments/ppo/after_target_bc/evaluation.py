@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from time import perf_counter
 
-from civ5rl.core.env import LOSS_AVERSE_REWARD
+from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_NONLEAD_DRAW_REWARD
 
 from civ5rl.engine.collection.opponents import u0_checkpoint
 from civ5rl.provenance.model_registry import ModelRegistry
@@ -29,7 +29,7 @@ from civ5rl.protocols.evaluation_outcomes import collect_paired_outcomes
 from civ5rl.reporting.reports.ppo.after_target_bc import report
 
 
-def _paired_slices(baseline, candidate):
+def _paired_slices(baseline, candidate, *, include_side_0=False):
     slices = {}
     for opponent, section in (("cp", None), ("cpv2", "cpv2")):
         before = (baseline[section] if section else baseline)["case_outcomes"]
@@ -37,10 +37,12 @@ def _paired_slices(baseline, candidate):
         if before.keys() != after.keys() or any(row[:2] != after[key][:2] for key, row in before.items()):
             raise ValueError("Evaluation slices require exactly paired cases")
         slices[opponent] = {}
-        for label, side, small in (("side_1", True, False), ("army_5_7", False, True),
-                                   ("side_1_army_5_7", True, True)):
+        groups = [("side_1", 1, False), ("army_5_7", None, True), ("side_1_army_5_7", 1, True)]
+        if include_side_0:
+            groups.insert(0, ("side_0", 0, False))
+        for label, side, small in groups:
             pairs = [(old, after[key][2]) for key, (learner_side, size, old) in before.items()
-                     if (not side or learner_side == 1) and (not small or 5 <= size <= 7)]
+                     if (side is None or learner_side == side) and (not small or 5 <= size <= 7)]
             counts = Counter(pairs)
             baseline_wdl = Counter(old for old, _ in pairs)
             candidate_wdl = Counter(new for _, new in pairs)
@@ -80,15 +82,22 @@ def development(config, plan, out, state, shuffle, clock=None):
         }
         if h2h is not None:
             entry["h2h"] = h2h
-        state["evaluated"][result["policy_hash"]] = entry
         wins = result["runs"]["argmax"]["cp"]["summary"]["W"]
         experiment = config["experiment"]
+        if three:
+            entry["cpv2"] = cpv2
+            expected = experiment.get("expected_development_baseline_wins")
+            if not state["decisions"] and expected is not None:
+                cpv2_wins, _, _ = triple.results(entry)
+                observed = {"cpv2": cpv2_wins, "cp": wins}
+                if observed != expected:
+                    raise ValueError(f"Development-512 baseline mismatch: expected {expected}, got {observed}")
+        state["evaluated"][result["policy_hash"]] = entry
         if state["baseline_wins"] is None:
             state["baseline_wins"] = wins
             if not three and experiment.get("early_gain_min_wins") is not None:
                 state["early_gain_required_wins"] = wins + experiment["early_gain_min_wins"]
         if three:
-            entry["cpv2"] = cpv2
             points = state.setdefault("three_opponent_points", {})
             if not state["decisions"]:
                 points["0"] = entry
@@ -96,8 +105,11 @@ def development(config, plan, out, state, shuffle, clock=None):
                     triple.results(entry)[0], experiment.get("early_gain_min_wins"),
                     gain_rule=experiment.get("early_gain_rule"),
                 )
-            if config["ppo"].get("reward_profile") == LOSS_AVERSE_REWARD:
-                entry["paired_slices"] = _paired_slices(points["0"], entry)
+            profile = config["ppo"].get("reward_profile")
+            if profile in POSITIVE_DRAW_PROFILES:
+                entry["paired_slices"] = _paired_slices(
+                    points["0"], entry, include_side_0=profile == SIDE1_NONLEAD_DRAW_REWARD,
+                )
             for point in experiment["milestones"]:
                 if point <= state["decisions"]:
                     points.setdefault(str(point), entry)
@@ -226,8 +238,11 @@ def _confirm_three(config, plan, out, path, purpose):
             "baseline": {**baseline_cp, "cpv2": baseline_cpv2},
             "cp": bot_comparison(out, baseline_cp, cp, "cp"),
             "cpv2": bot_comparison(out, baseline_cpv2, cpv2, "cpv2")}
-    if config["ppo"].get("reward_profile") == LOSS_AVERSE_REWARD:
-        result["paired_slices"] = _paired_slices(result["baseline"], result["candidate"])
+    profile = config["ppo"].get("reward_profile")
+    if profile in POSITIVE_DRAW_PROFILES:
+        result["paired_slices"] = _paired_slices(
+            result["baseline"], result["candidate"], include_side_0=profile == SIDE1_NONLEAD_DRAW_REWARD,
+        )
     return result
 
 

@@ -54,12 +54,13 @@ def rent(argv):
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--cpu-score-min", type=float)
     parser.add_argument("--min-vram-gib", type=float)
-    parser.add_argument("--sort-by", choices=("price", "cpu-score", "single-thread"), default="price")
+    parser.add_argument("--sort-by", choices=("price", "cpu-score", "single-thread"))
     parser.add_argument("--manager-script", type=Path,
                         default=Path.home() / ".codex/skills/vastai-instance-manager/scripts/vastai_instance.py")
     args, stock_args = parser.parse_known_args(argv)
-    if args.sort_by != "price" and args.cpu_score_min is None:
-        parser.error(f"--sort-by {args.sort_by} requires --cpu-score-min")
+    sort_by = args.sort_by or ("single-thread" if args.cpu_score_min is not None else "price")
+    if sort_by != "price" and args.cpu_score_min is None:
+        parser.error(f"--sort-by {sort_by} requires --cpu-score-min")
     if args.cpu_score_min is not None and (not math.isfinite(args.cpu_score_min) or args.cpu_score_min <= 0):
         parser.error("--cpu-score-min must be finite and positive")
     if args.min_vram_gib is not None and (not math.isfinite(args.min_vram_gib) or args.min_vram_gib <= 0):
@@ -82,8 +83,8 @@ def rent(argv):
             try:
                 ratings = cpu_ratings(document)
                 admitted = admit_offers(affordable, ratings, args.cpu_score_min)
-                if args.sort_by != "price":
-                    rating = offer_single_thread if args.sort_by == "single-thread" else offer_cpu_score
+                if sort_by != "price":
+                    rating = offer_single_thread if sort_by == "single-thread" else offer_cpu_score
                     admitted.sort(key=lambda o: (-rating(o, ratings), float(o["dph_total"]), int(o["machine_id"])))
                     for offer in admitted[:2]:
                         print(f"[cpu-order] machine={offer['machine_id']} cpu={offer['cpu_name']} "

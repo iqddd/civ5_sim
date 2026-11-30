@@ -14,6 +14,8 @@ ATTACK_KINDS = ("melee", "ranged")
 END_TURN = "end_turn"
 NUM_SIDES = 2
 LOSS_AVERSE_REWARD = "loss_averse_v1"
+SIDE1_NONLEAD_DRAW_REWARD = "side1_nonlead_draw_v1"
+POSITIVE_DRAW_PROFILES = frozenset((LOSS_AVERSE_REWARD, SIDE1_NONLEAD_DRAW_REWARD))
 
 
 class PendingAttack(NamedTuple):
@@ -37,8 +39,14 @@ def learner_outcome(winner: int | None, learner_side: int) -> Literal["W", "D", 
     return "D" if winner is None else "W" if winner == learner_side else "L"
 
 
-def _terminal_reward(winner: int | None, side: int, profile: str) -> int | float:
+def _terminal_reward(
+    winner: int | None, side: int, profile: str, alive: tuple[int, int] | None = None,
+) -> int | float:
     if winner is None:
+        if profile == SIDE1_NONLEAD_DRAW_REWARD and side == 1:
+            if alive is None:
+                raise ValueError("Side 1 draw reward requires final army counts")
+            return 0.25 if alive[1] <= alive[0] else 0
         return 0.25 if profile == LOSS_AVERSE_REWARD else 0
     if winner == side:
         return 1
@@ -77,7 +85,9 @@ class DecisionEnv:
         self.reward_profile = spec.get("reward_profile", "symmetric")
         self.exchange_states = [] if spec.get("round_exchange_reward") else None
         self.last_acting_side = None
-        if self.reward_profile not in ("symmetric", "win_probability", LOSS_AVERSE_REWARD):
+        if self.reward_profile not in POSITIVE_DRAW_PROFILES and self.reward_profile not in (
+            "symmetric", "win_probability",
+        ):
             self.battle.close()
             raise ValueError("Unknown terminal reward profile")
         if spec["opponent"] == "policy":
@@ -266,6 +276,10 @@ class DecisionEnv:
             final = self.battle.snapshot()
             hp = [sum(u["hp"] for u in final["units"] if u["side"] == s) for s in range(NUM_SIDES)]
             lost = [sum(u["hp"] <= 0 for u in final["units"] if u["side"] == s) for s in range(NUM_SIDES)]
+            winner = self.terminal["winner"]
+            alive = None
+            if winner is None and self.side == 1 and self.reward_profile == SIDE1_NONLEAD_DRAW_REWARD:
+                alive = tuple(sum(u["hp"] > 0 for u in final["units"] if u["side"] == s) for s in range(NUM_SIDES))
             return {
                 "done": True,
                 "joint_commands": self.history,
@@ -276,7 +290,7 @@ class DecisionEnv:
                 }} if self.exchange_states is not None else {}),
                 "result": {
                     **self.terminal,
-                    "reward": _terminal_reward(self.terminal["winner"], self.side, self.reward_profile),
+                    "reward": _terminal_reward(winner, self.side, self.reward_profile, alive),
                     "commands": self.commands,
                     "learner_decisions": self.learner_decisions,
                     "rounds": self.turns / NUM_SIDES,
