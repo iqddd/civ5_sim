@@ -15,6 +15,11 @@ def uses_grouped_adam(config):
     return adapts_value(config) or bool(config.get("experiment", {}).get("parent_optimizer_counters"))
 
 
+def separates_value_actions(config, variant_spec):
+    origins = config.get("experiment", {}).get("parent_optimizer_counters") or {}
+    return variant_spec.action_context and (adapts_value(config) or "value_actions" in origins)
+
+
 def parameter_group(name, *, separate_value_actions=False):
     if separate_value_actions and name.startswith("value_actions."):
         return "value_actions"
@@ -61,8 +66,7 @@ def grouped_optimizer(policy, config, device):
     settings = config["optimizer"]
     named = list(policy.named_parameters())
     groups = []
-    origins = config.get("experiment", {}).get("parent_optimizer_counters") or {}
-    separate = policy.variant_spec.action_context and (adapts_value(config) or "value_actions" in origins)
+    separate = separates_value_actions(config, policy.variant_spec)
     for name in group_names(policy.variant_spec, separate_value_actions=separate):
         members = [(n, p) for n, p in named if parameter_group(n, separate_value_actions=separate) == name]
         groups.append(

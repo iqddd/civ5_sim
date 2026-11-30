@@ -362,8 +362,8 @@ def verify_checkpoint_chain(directory, *, adam_offset=0, parent_checkpoint=None)
         adapting = uses_grouped_adam(value.get("config", {}))
         if adapting:
             named = dict(policy.named_parameters())
-            from civ5rl.engine.ppo.adam import adapts_value, group_names, parameter_group
-            separate = policy.variant_spec.action_context and adapts_value(value.get("config", {}))
+            from civ5rl.engine.ppo.adam import group_names, parameter_group, separates_value_actions
+            separate = separates_value_actions(value.get("config", {}), policy.variant_spec)
             if [g.get("name") for g in groups] != group_names(policy.variant_spec, separate_value_actions=separate):
                 raise ValueError(f"Adam groups differ: {path}")
             lookup = {}
@@ -542,8 +542,19 @@ def verify_checkpoint_chain(directory, *, adam_offset=0, parent_checkpoint=None)
                 extra = groups[-1]
                 if extra.get("name") != extension.adam_group or any(i in original["state"] for i in extra["params"]):
                     raise ValueError("Initial extension Adam group must be empty")
-            elif not _equal(initial["optimizer"], parent["optimizer"]):
-                raise ValueError("Initial Adam differs from parent")
+            else:
+                expected = parent["optimizer"]
+                config = initial["config"]
+                if config["experiment"].get("parent_optimizer_counters"):
+                    from civ5rl.engine.ppo.adam import group_lr
+
+                    expected = {
+                        **expected,
+                        "param_groups": [{**group, "lr": group_lr(config, group["name"])}
+                                         for group in expected["param_groups"]],
+                    }
+                if not _equal(initial["optimizer"], expected):
+                    raise ValueError("Initial Adam differs from inherited moments and configured group LRs")
             if extension and extension.adds_action_context and file_sha256(directory / "checkpoints/reference-u0.pt") != file_sha256(parent_checkpoint):
                 raise ValueError("Frozen u0 differs from the native parent checkpoint")
     return {

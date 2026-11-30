@@ -130,6 +130,8 @@ def target_bc_evaluation_due(config, state, *, current_policy_hash=None):
     when its path appears in the saved development records. This conservative
     form is for read-only close checks, not a decision to run an evaluation.
     """
+    if config.get("experiment", {}).get("diagnostic_training_only"):
+        return False
     try:
         milestones = config["experiment"]["milestones"]
         decisions = state["decisions"]
