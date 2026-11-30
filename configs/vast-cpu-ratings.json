@@ -4,6 +4,24 @@
   "minimum_score": 1250,
   "processors": [
     {
+      "name": "12th Gen Core™ i3-12100",
+      "single_thread": 3249,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpu=Intel+Core+i3-12100&id=4687",
+      "provenance": "PassMark Single Thread, 2026-11-30"
+    },
+    {
+      "name": "AMD Ryzen 7 5800XT 8-Core Processor",
+      "single_thread": 3532,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+Ryzen+7+5800XT&id=6307",
+      "provenance": "PassMark Single Thread, 2026-11-30"
+    },
+    {
+      "name": "AMD Ryzen 9 7945HX with Radeon Graphics",
+      "single_thread": 4009,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+Ryzen+9+7945HX&id=5232",
+      "provenance": "PassMark Single Thread, 2026-11-30"
+    },
+    {
       "name": "AMD Ryzen 5 9600X",
       "single_thread": 4568,
       "source": "https://www.cpubenchmark.net/singleThread_value.html",
