@@ -122,6 +122,10 @@ CAI_API int32_t cai_search_diagnostics(const CaiContext*, CaiSearchDiagnostics*)
    If tracing is enabled, replaces the trace with recruitment events. */
 CAI_API int32_t cai_attack_candidates(const CaiContext*, const CaiSearchRequest*,
                                       int32_t* units, int32_t capacity, int32_t* count);
+/* Evaluate the executable public prefix of an existing plan against the same
+   visible replies as a hold. No access to the live RNG or search workspace. */
+CAI_API int32_t cai_assess_plan(CaiContext*, const CaiBattleState*, int32_t target,
+                               const CaiAssignment*, int32_t count, double* score);
 
 #ifdef __cplusplus
 }

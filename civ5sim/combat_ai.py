@@ -284,6 +284,8 @@ class PlanningServices(Protocol):
     def attack_candidates(self, target: int, selected_units: tuple[int, ...], *,
                           contacts: ContactMemory) -> tuple[int, ...]: ...
 
+    def assess_plan(self, target: int, assignments: tuple[Assignment, ...]) -> float: ...
+
 
 class PlanningAgent(Protocol):
     """Explicit opt-in dispatch, alongside the ordinary Agent protocol.
@@ -349,6 +351,11 @@ class CallPlanningServices:
             return self._planner.attack_candidates(SearchRequest(
                 self._state, self._side, self._turn, target, tuple(selected_units), contacts
             ), _packed_state=self._packed())
+
+    def assess_plan(self, target, assignments):
+        if self._state is None:
+            raise RuntimeError("Planning service has expired")
+        return self._planner.assess_plan(self._packed(), target, assignments)
 
     def expire(self):
         self._state = None
@@ -458,6 +465,10 @@ def _library():
     lib.cai_support.argtypes = [C.c_void_p, C.POINTER(_Request), C.c_int32,
                                C.POINTER(_Assignment), C.c_int32, C.POINTER(_Result)]
     lib.cai_support.restype = C.c_int32
+    if hasattr(lib, "cai_assess_plan"):
+        lib.cai_assess_plan.argtypes = [C.c_void_p, C.POINTER(_State), C.c_int32,
+                                        C.POINTER(_Assignment), C.c_int32, C.POINTER(C.c_double)]
+        lib.cai_assess_plan.restype = C.c_int32
     # ABI6 additions are optional for read-only comparisons to older planners.
     if hasattr(lib, "cai_search_diagnostics"):
         lib.cai_search_diagnostics.argtypes = [C.c_void_p, C.POINTER(_Diagnostics)]
@@ -548,6 +559,19 @@ class Planner:
 
     def attack_candidates(self, request: SearchRequest, *, _packed_state=None) -> tuple[int, ...]:
         return self._plan(request, candidates_only=True, packed_state=_packed_state)
+
+    def assess_plan(self, packed, target, assignments):
+        if not hasattr(self._lib, "cai_assess_plan"):
+            raise RuntimeError("Rebuild the combat AI library for plan assessment")
+        orders = (_Assignment * len(assignments))(*(
+            _Assignment(*(getattr(a, name) for name in _field_names(Assignment))) for a in assignments
+        ))
+        value = C.c_double()
+        status = self._lib.cai_assess_plan(self._handle, C.byref(packed.native), target,
+                                           orders, len(orders), C.byref(value))
+        if status:
+            raise RuntimeError(f"Native plan assessment failed with status {status}")
+        return value.value
 
     def set_trace(self, enabled, max_bytes=64 * 1024 * 1024):
         if not hasattr(self._lib, "cai_trace_enable"):

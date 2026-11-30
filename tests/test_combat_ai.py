@@ -9,7 +9,9 @@ from civ5sim import _native as N
 from civ5sim.combat_ai import (
     LIBRARY_PATH,
     Aggression,
+    Assignment,
     AssignmentKind,
+    CallPlanningServices,
     Contact,
     ContactMemory,
     Planner,
@@ -78,6 +80,29 @@ class PlannerTests(unittest.TestCase):
             changed = replace(board, units=(board.units[0],
                 replace(board.units[1], moves=0, attacked=1), hidden))
             self.assertEqual(first.assignments, plan(changed).assignments)
+
+    def test_plan_assessment_uses_visible_units_and_stops_at_contact(self):
+        board = replace(state(), fog=True, units=(
+            PlanningUnit(0, 1, 0, 0), PlanningUnit(1, 1, 1, 1, hp=20),
+            PlanningUnit(2, 4, 1, 254),
+        ), visibility=tuple(int(i <= 1) for i in range(256)))
+        shot = Assignment(AssignmentKind.RANGED, 0, 0, 1, 0, 0, 0, 0, 0, -1, 1)
+        wait = replace(shot, kind=AssignmentKind.FINISH, command_target=-1)
+        restart = replace(shot, kind=AssignmentKind.RESTART)
+        planner = self.planner()
+        def score(state, *plan):
+            service = CallPlanningServices(planner, state, 0, 0)
+            try:
+                return service.assess_plan(1, plan)
+            finally:
+                service.expire()
+        hit = score(board, shot)
+        self.assertGreater(hit, score(board, wait))
+        self.assertEqual(hit, score(replace(board, units=(
+            board.units[0], replace(board.units[1], moves=0, attacked=1),
+            replace(board.units[2], tile=2, hp=5),
+        )), shot))
+        self.assertEqual(score(board, restart, wait), score(board))
 
     def test_formation_response_fires_from_behind_wounded_warrior(self):
         board = PlanningState(

@@ -110,7 +110,7 @@ int32_t cai_trace_status(const CaiContext* context) {
   return context ? int32_t(context->workspace.trace.truncated) : -1;
 }
 int32_t cai_abi(void) { return CAI_ABI; }
-const char* cai_version(void) { return "civ5sim.combat_ai/0.9.7 CP-07"; }
+const char* cai_version(void) { return "civ5sim.combat_ai/0.9.8 CP-07"; }
 CaiConfig cai_default_config(void) { return {6000, 2560, 5, 5, CAI_MEDIUM, 1, 0, 1}; }
 CaiContext* cai_new(const CaiConfig* config) {
   if (!config || !valid_config(*config)) return nullptr;
@@ -190,6 +190,18 @@ int32_t cai_attack_candidates(const CaiContext* context, const CaiSearchRequest*
     return CAI_OK;
   } catch (const std::invalid_argument&) { return CAI_BAD_ARGUMENT; }
   catch (...) { return CAI_INTERNAL_ERROR; }
+}
+
+int32_t cai_assess_plan(CaiContext* context, const CaiBattleState* board, int32_t target,
+                        const CaiAssignment* plan, int32_t count, double* score) {
+  if (!context || !board || !score || count < 0 || (count && !plan)) return CAI_BAD_ARGUMENT;
+  CaiSearchRequest request{board, board->active_side, board->turn, target, nullptr, 0,
+                           {0, -1, nullptr, 0}, 0};
+  try {
+    if (!valid_request(request)) return CAI_BAD_ARGUMENT;
+    *score = combat_ai::assess_plan(request, context->workspace.map_cache, plan, count);
+    return CAI_OK;
+  } catch (...) { return CAI_INTERNAL_ERROR; }
 }
 
 #ifdef CAI_PROFILE

@@ -450,9 +450,7 @@ Choice exchange_search(State &root, const CaiSearchRequest &request,
     best = deploy_ranged_support(root, request.target, eligible, best);
   return best;
 }
-} // namespace
-
-Plan formation_plan(const CaiSearchRequest &r, MapCache &cache, CaiSupportMode mode) {
+State public_position(const CaiSearchRequest &r, MapCache &cache) {
   make_rules_adapter(*r.state, r.side, &cache);
   State state(cache.geometry);
   state.fog = 0;
@@ -473,12 +471,49 @@ Plan formation_plan(const CaiSearchRequest &r, MapCache &cache, CaiSupportMode m
     }
   }
   state.rebuild();
+  return state;
+}
+} // namespace
+
+double assess_plan(const CaiSearchRequest &r, MapCache &cache,
+                   const CaiAssignment *plan, int count) {
+  State state = public_position(r, cache);
+  for (int i = 0; i < count; ++i) {
+    const auto &a = plan[i];
+    if (a.kind == CAI_RESTART) break;
+    int kind;
+    switch (a.kind) {
+      case CAI_MOVE: kind = MOVE; break;
+      case CAI_SWAP: kind = SWAP; break;
+      case CAI_MELEE: kind = MELEE; break;
+      case CAI_RANGED: kind = RANGED; break;
+      case CAI_FINISH: kind = SKIP; break;
+      default: continue;
+    }
+    if (a.unit < 0 || a.unit >= int(state.units.size())) break;
+    const auto &u = state.units[a.unit];
+    if (kind == SKIP && (!u.moves || u.waiting || !u.hp)) continue;
+    if (u.tile != a.from_tile || state.step({kind, a.unit, a.command_target}).code != OK)
+      break;
+  }
+  State hold = state;
+  hold.step({END_TURN, -1, -1});
+  double value = exchange_value(hold, r.side, r.target);
+  if (!orders(state, r.target, false).empty()) {
+    play_turn(state, r.target, false);
+    value = std::max(value, exchange_value(state, r.side, r.target));
+  }
+  return value;
+}
+
+Plan formation_plan(const CaiSearchRequest &r, MapCache &cache, CaiSupportMode mode) {
+  State state = public_position(r, cache);
   auto best = exchange_search(state, r, search(state, r), mode);
   Plan plan{{}, {CAI_COMPLETED, 0, {}}};
   auto cmd = best.action;
   if (cmd.kind == END_TURN) {
     for (int i = 0; i < r.selected_count; ++i) {
-      const auto &u = board.units[r.selected_units[i]];
+      const auto &u = r.state->units[r.selected_units[i]];
       plan.assignments.push_back(
           {CAI_FINISH, u.id, u.tile, u.tile, u.moves, 0, 0, 0, 0, -1, -1});
     }
