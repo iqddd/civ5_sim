@@ -1,0 +1,14 @@
+{
+  "base_config": "configs/rl-ppo-m4-loss-averse-v1.json",
+  "output": "artifacts/rl/ppo-m4-loss-averse-v1-pilot",
+  "self_play": {"namespace": "ppo_m4_loss_averse_v1_pilot_opponent"},
+  "experiment": {
+    "pilot_only": true,
+    "pilot_min_accepted_steps": 36,
+    "pilot_critic_gate": "preserved_critic_v1",
+    "training_namespace": "ppo_m4_loss_averse_v1_pilot_training",
+    "shuffle_namespace": "ppo_m4_loss_averse_v1_pilot_shuffle",
+    "torch_namespace": "ppo_m4_loss_averse_v1_pilot_torch",
+    "critic_namespace": "ppo_m4_loss_averse_v1_pilot_critic"
+  }
+}

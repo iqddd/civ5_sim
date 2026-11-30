@@ -671,7 +671,7 @@ class RLTests(unittest.TestCase):
         for winner, side, expected in outcomes:
             self.assertEqual(learner_outcome(winner, side), expected)
         eval_summaries, diag_summaries = [], []
-        for profile in ("symmetric", "win_probability"):
+        for profile in ("symmetric", "win_probability", "loss_averse_v1"):
             episodes = [
                 {
                     "spec": {

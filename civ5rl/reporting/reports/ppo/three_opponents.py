@@ -56,6 +56,7 @@ def render_report(data: ReportData) -> MarkdownReport:
     if data.selected_name:
         lines += [f"Выбран `{data.selected_name}`.", ""]
     points = state.get("three_opponent_points", {})
+    paired = [(point, row["paired_slices"]) for point, row in points.items() if "paired_slices" in row]
     if points:
         lines.table(("Веха", "Модель", "CPv2 W/D/L", "CP W/D/L", "H2H W/D/L", "J"),
                     ("right", "left", "right", "right", "right", "right"),
@@ -83,7 +84,22 @@ def render_report(data: ReportData) -> MarkdownReport:
             if label in record:
                 v2, cp, balance = results(record[label]["candidate"])
                 lines.append(f"{label.capitalize()} — CPv2 {v2}/256, CP {cp}/256, очный баланс {balance:+d}.")
+                if "paired_slices" in record[label]:
+                    paired.append((label.capitalize(), record[label]["paired_slices"]))
         lines.append(f"Продвижение `{record['promotion']['promoted']}`. Двойной порог `{record['promotion']['dual_target_confirmed']}`.")
+    if paired:
+        lines += ["", "## Парные исходы против M4", ""]
+        names = {"side_1": "Side 1", "army_5_7": "5–7 юнитов", "side_1_army_5_7": "Side 1, 5–7 юнитов"}
+        changes = ("LD", "LW", "WD", "DL", "WL", "DW")
+        lines.table(("Веха", "Соперник", "Срез", "M4 W/D/L", "Модель W/D/L", "ΔW/D/L",
+                     *(f"{a} → {b}" for a, b in changes)),
+                    ("right", "left", "left", *("right",) * 9),
+                    ((point, "CPv2" if opponent == "cpv2" else "CP", names[label],
+                      fmt_wdl(item["baseline"]), fmt_wdl(item["candidate"]),
+                      "/".join(f"{item['candidate'][k] - item['baseline'][k]:+d}" for k in "WDL"),
+                      *(item["transitions"][key] for key in changes))
+                     for point, slices in paired for opponent, groups in slices.items()
+                     for label, item in groups.items()))
     if data.performance:
         lines += ["", "[Профиль времени и GPU](performance.md) · [Метрики rollout](updates.jsonl)"]
     return lines

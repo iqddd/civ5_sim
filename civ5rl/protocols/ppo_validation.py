@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 
-def validate_bounded_training(config, *, kinds):
+def validate_bounded_training(config, *, kinds, draw_reward=0):
     if config["kind"] not in kinds:
         raise ValueError(f"Unsupported PPO protocol: {config['kind']}")
     experiment = config["experiment"]
@@ -52,9 +52,9 @@ def validate_bounded_training(config, *, kinds):
         config["reward"][key] != value
         for key, value in {
             "win": 1,
-            "draw": 0,
+            "draw": draw_reward,
             "loss": 0,
             "nonterminal": 0,
         }.items()
     ):
-        raise ValueError("This PPO protocol requires the P(win) reward")
+        raise ValueError("Reward values differ from the PPO reward profile")

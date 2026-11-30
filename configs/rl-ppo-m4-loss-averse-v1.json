@@ -1,0 +1,33 @@
+{
+  "base_config": "configs/rl-ppo-m4-round-exchange-v2.json",
+  "output": "artifacts/rl/ppo-m4-loss-averse-v1",
+  "reward": {"win": 1, "draw": 0.25, "loss": 0, "nonterminal": 0},
+  "critic": {"active_seconds": 0},
+  "ppo": {
+    "reward_profile": "loss_averse_v1",
+    "round_exchange_reward": false,
+    "gamma": 1.0,
+    "gae_lambda": 0.99,
+    "return_estimator": "discounted_monte_carlo_with_gae"
+  },
+  "self_play": {"namespace": "ppo_m4_loss_averse_v1_opponent"},
+  "experiment": {
+    "initial_value": "preserve_parent",
+    "value_optimizer": "preserve",
+    "decisions": 8388608,
+    "active_seconds": 18000,
+    "episode_id_source": {
+      "state": "artifacts/rl/ppo-m4-round-exchange-v2/state.json",
+      "state_sha256": "cdbadba7b09dea142b12b9d619d37b14aa732e4370d13cbebb74df62b2777b86",
+      "run": "artifacts/rl/ppo-m4-round-exchange-v2/run.json",
+      "run_sha256": "f3f4204b7d78d0d22feceaec5d399732d808ff64d284e26d971e68c8f3951ade"
+    },
+    "start_episode": 212930,
+    "training_namespace": "ppo_m4_loss_averse_v1_training",
+    "shuffle_namespace": "ppo_m4_loss_averse_v1_shuffle",
+    "torch_namespace": "ppo_m4_loss_averse_v1_torch",
+    "critic_namespace": "ppo_m4_loss_averse_v1_critic",
+    "early_gain_rule": "adaptive_cpv2_v1",
+    "early_gain_min_wins": null
+  }
+}

@@ -320,6 +320,9 @@ class TargetFactory:
         )
         if self.config.get("ppo", {}).get("round_exchange_reward"):
             spec["round_exchange_reward"] = True
+        profile = self.config.get("ppo", {}).get("reward_profile")
+        if profile is not None:
+            spec["reward_profile"] = profile
         if self.config.get("self_play", {}).get("enabled"):
             from civ5rl.engine.collection.opponents import select_opponent
 

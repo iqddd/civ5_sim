@@ -1,17 +1,19 @@
 """Measure the CPv2 pilot on untouched decisions from new training rollouts."""
 
-from math import isfinite
+from collections import Counter
+from math import isclose, isfinite
 
 import numpy as np
 import torch
 
 from civ5rl.core.model import batch_inputs
+from civ5rl.core.env import learner_outcome
 from civ5rl.core.variants import variant_spec
 from civ5rl.engine.ppo.core import encode_episode, episode_returns
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.experiments.imitation.helpers import isolated_rng
 from civ5rl.experiments.ppo.critic import batched_recurrent_features, cpv2_contact_mask, critic_statistics
-from civ5rl.protocols.ppo_after_target_bc import MSE_WITH_EV_FLOOR
+from civ5rl.protocols.ppo_after_target_bc import MSE_WITH_EV_FLOOR, PRESERVED_CRITIC_GATE
 from civ5rl.provenance.common import file_sha256, read_json, write_json
 from civ5rl.provenance.identity import policy_hash
 from civ5rl.provenance.jsonl import read_jsonl
@@ -110,6 +112,11 @@ def record_pre_update(policy, episodes, config, out, device, rollout):
     key = str(rollout)
     if key in rows:
         return
+    if config.get("experiment", {}).get("pilot_critic_gate") == PRESERVED_CRITIC_GATE:
+        if rollout == 3:
+            rows[key] = _preserved_critic(policy, episodes, config, out, device)
+            write_json(path, rows)
+        return
     if config["ppo"].get("round_exchange_reward"):
         if rollout == 3:
             rows[key] = _round_exchange_critic(policy, episodes, config, out, device)
@@ -126,7 +133,6 @@ def record_pre_update(policy, episodes, config, out, device, rollout):
     write_json(path, rows)
 
 
-@torch.no_grad()
 def _round_exchange_critic(policy, episodes, config, out, device):
     selected = [episode for episode in episodes if episode["spec"]["opponent"] == "cpv2"
                 and 5 <= len(episode["spec"]["armies"][episode["spec"]["learner_side"]]) <= 10
@@ -139,12 +145,34 @@ def _round_exchange_critic(policy, episodes, config, out, device):
         mask = np.zeros(count, dtype=bool)
         mask[count // 3 : 2 * count // 3] = True
         masks.append(mask)
-    mask = np.concatenate(masks)
-    returns = np.concatenate(episode_returns(selected, gamma=config["ppo"]["gamma"]))[mask]
+    return _compare_critics(policy, selected, config, out, device, mask=np.concatenate(masks))
+
+
+def _preserved_critic(policy, episodes, config, out, device):
+    selected = [ep for ep in episodes if ep["spec"]["opponent"] == "cpv2"
+                and ep["spec"].get("placement") == "contact"]
+    outcomes = Counter(learner_outcome(ep["result"]["winner"], ep["spec"]["learner_side"])
+                       for ep in selected)
+    return {
+        "outcomes": {key: outcomes[key] for key in ("W", "D", "L")},
+        **_compare_critics(policy, selected, config, out, device,
+                           candidate=out / "checkpoints/update-0002.pt"),
+    }
+
+
+@torch.no_grad()
+def _compare_critics(policy, episodes, config, out, device, *, mask=slice(None), candidate=None):
+    returns_list = episode_returns(episodes, gamma=config["ppo"]["gamma"])
+    returns = np.concatenate(returns_list)[mask] if returns_list else np.empty(0)
+    result = {"matches": len(episodes), "positions": len(returns), "M4": {}, "after_R2": {},
+              "checkpoint_sha256": file_sha256(candidate or out / "checkpoints/pending.pt"),
+              "rollout_sha256": read_json(out / "rollouts/latest.json")["sha256"]}
+    if not len(returns):
+        return result
 
     def predict():
-        values = [torch.empty(len(ep["chosen"]), device=device) for ep in selected]
-        for i, start, features in batched_recurrent_features(policy, selected, device):
+        values = [torch.empty(len(ep["chosen"]), device=device) for ep in episodes]
+        for i, start, features in batched_recurrent_features(policy, episodes, device):
             values[i][start : start + len(features)] = policy.value_from_features(features)
         return torch.cat(values).cpu().numpy()[mask]
 
@@ -153,22 +181,26 @@ def _round_exchange_critic(policy, episodes, config, out, device):
     training = policy.training
     try:
         policy.eval()
+        if candidate is not None:
+            policy.load_state_dict(torch.load(candidate, map_location="cpu", weights_only=False)["model"])
         after = predict()
         policy.load_state_dict(torch.load(parent, map_location="cpu", weights_only=False)["model"])
         before = predict()
     finally:
         policy.load_state_dict(state)
         policy.train(training)
-    return {"matches": len(selected), "positions": int(mask.sum()),
-            "M4": critic_statistics(before, returns), "after_R2": critic_statistics(after, returns),
-            "checkpoint_sha256": file_sha256(out / "checkpoints/pending.pt"),
-            "rollout_sha256": read_json(out / "rollouts/latest.json")["sha256"]}
+    for key, predictions in (("M4", before), ("after_R2", after)):
+        if np.isfinite(predictions).all():
+            result[key] = critic_statistics(predictions, returns)
+    return result
 
 
 def record_post_r3(session, monitor=None):
     """Bind the attention measurement to the committed R3 boundary, also on resume."""
     policy, state, out = session.policy, session.state, session.out
-    if getattr(session, "config", {}).get("ppo", {}).get("round_exchange_reward"):
+    config = getattr(session, "config", {})
+    if (config.get("ppo", {}).get("round_exchange_reward")
+            or config.get("experiment", {}).get("pilot_critic_gate") == PRESERVED_CRITIC_GATE):
         return
     if not (policy.variant_spec.action_context_pre_gelu and state["rollouts"] == 3 and state["phase"] == "collect"):
         return
@@ -203,9 +235,11 @@ def record_post_r3(session, monitor=None):
 
 def pilot_report(out):
     rows = read_json(out / "diagnostic-rollouts.json")
-    first = read_json(out / "critic-preparation.json")
     updates = read_jsonl(out / "updates.jsonl")
     config = read_json(out / "run.json")["config"]
+    if config.get("experiment", {}).get("pilot_critic_gate") == PRESERVED_CRITIC_GATE:
+        return _preserved_critic_pilot_report(out, rows, updates, config)
+    first = read_json(out / "critic-preparation.json")
     if config.get("ppo", {}).get("round_exchange_reward"):
         return _round_exchange_pilot_report(out, rows, updates, first, config)
     if [row["rollout"] for row in updates] != [1, 2, 3] or {"2", "3"} - rows.keys():
@@ -279,20 +313,58 @@ def _r1_adaptation_diagnostics(out):
             "relative_value_parameter_drift": relative_drift}
 
 
-def _mse_ev_gate(before, after):
+def _mse_ev_gate(before, after, *, rule=MSE_WITH_EV_FLOOR):
     ev_before, ev_after = before.get("explained_variance"), after.get("explained_variance")
     mse_before, mse_after = before.get("mse"), after.get("mse")
 
     def finite(value):
         return type(value) in (int, float) and isfinite(value)
 
+    if rule == PRESERVED_CRITIC_GATE:
+        required = max(ev_before - 0.03, 0.35) if finite(ev_before) else None
+        max_mse = mse_before + 0.005 if finite(mse_before) else None
+        ev_ok = required is not None and finite(ev_after) and (
+            ev_after >= required or isclose(ev_after, required, rel_tol=0, abs_tol=1e-15)
+        )
+        return {"rule": rule, "required_ev": required, "maximum_mse": max_mse,
+                "mse_passed": max_mse is not None and finite(mse_after) and mse_after <= max_mse,
+                "ev_passed": ev_ok}
     required = max(ev_before - 0.02, 0.48) if finite(ev_before) else None
     return {
-        "rule": MSE_WITH_EV_FLOOR,
+        "rule": rule,
         "required_ev": required,
         "mse_improved": finite(mse_before) and finite(mse_after) and mse_after < mse_before,
         "ev_passed": required is not None and finite(ev_after) and ev_after >= required,
     }
+
+
+def _pilot_update_checks(updates, minimum):
+    ppo = [row["ppo"] for row in updates]
+    steps = [item["optimizer_steps"] for item in ppo]
+    completed = [item.get("epochs_completed", 0) for item in ppo]
+    return {
+        "update_completeness_passed": min(completed) >= 1 and min(steps) >= minimum,
+        # A non-skipped update produces precheck metrics after replay validation.
+        "behavior_replay_passed": all(not item["PPO_skipped"] and item.get("pre_update_kl") is not None
+                                      for item in ppo),
+        "min_accepted_ppo_steps": minimum, "min_completed_ppo_epochs": 1,
+        "accepted_ppo_steps": steps, "completed_ppo_epochs": completed,
+    }
+
+
+def _preserved_critic_pilot_report(out, rows, updates, config):
+    if [row["rollout"] for row in updates] != [1, 2, 3] or "3" not in rows:
+        raise ValueError("Preserved critic pilot requires three committed rollouts and pre-R3 critic metrics")
+    r3 = rows["3"]
+    rollout = read_json(out / "rollouts/latest.json")
+    if (r3["checkpoint_sha256"] != file_sha256(out / "checkpoints/update-0002.pt")
+            or rollout["update"] != 3 or r3["rollout_sha256"] != rollout["sha256"]):
+        raise ValueError("Pre-R3 critic metrics do not match the committed checkpoint and rollout")
+    gate = _mse_ev_gate(r3["M4"], r3["after_R2"], rule=PRESERVED_CRITIC_GATE)
+    critic_ok = gate["mse_passed"] and gate["ev_passed"]
+    checks = _pilot_update_checks(updates, config["experiment"]["pilot_min_accepted_steps"])
+    return {"passed": critic_ok and checks["update_completeness_passed"] and checks["behavior_replay_passed"],
+            **checks, "critic_passed": critic_ok, "critic_gate": gate, "R3_pre": r3}
 
 
 def _round_exchange_pilot_report(out, rows, updates, first, config):
@@ -314,19 +386,15 @@ def _round_exchange_pilot_report(out, rows, updates, first, config):
     steps = [item["optimizer_steps"] for item in ppo]
     minimum = config["experiment"].get("pilot_min_accepted_steps")
     if minimum is not None:
-        completed = [item.get("epochs_completed", 0) for item in ppo]
-        complete = all(epochs >= 1 and accepted >= minimum for epochs, accepted in zip(completed, steps, strict=True))
-        # A non-skipped update only produces precheck metrics after replay validation succeeds.
-        replay_ok = all(not item["PPO_skipped"] and item.get("pre_update_kl") is not None for item in ppo)
+        checks = _pilot_update_checks(updates, minimum)
+        complete, replay_ok = checks["update_completeness_passed"], checks["behavior_replay_passed"]
         critic_fit = first["epochs_completed"] == config["critic"]["epochs"]
         return {
             "passed": critic_ok and critic_fit and replay_ok and complete
             and (adaptation is None or adaptation["actor_unchanged"]),
-            "critic_passed": critic_ok, "critic_fit_complete": critic_fit, "behavior_replay_passed": replay_ok,
+            **checks, "critic_passed": critic_ok, "critic_fit_complete": critic_fit,
             **({"critic_gate": gate, "R1_adaptation": adaptation} if gate is not None else {}),
-            "update_completeness_passed": complete, "retry_for_update_completeness": not complete,
-            "min_accepted_ppo_steps": minimum, "min_completed_ppo_epochs": 1,
-            "accepted_ppo_steps": steps, "completed_ppo_epochs": completed, "R3_pre": r3,
+            "retry_for_update_completeness": not complete, "R3_pre": r3,
         }
     trained = all(steps) and all(not item["PPO_skipped"] for item in ppo)
     benchmark_path = out / "pilot-kl/benchmark.json"

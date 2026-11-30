@@ -61,7 +61,8 @@ def grouped_optimizer(policy, config, device):
     settings = config["optimizer"]
     named = list(policy.named_parameters())
     groups = []
-    separate = policy.variant_spec.action_context and adapts_value(config)
+    origins = config.get("experiment", {}).get("parent_optimizer_counters") or {}
+    separate = policy.variant_spec.action_context and (adapts_value(config) or "value_actions" in origins)
     for name in group_names(policy.variant_spec, separate_value_actions=separate):
         members = [(n, p) for n, p in named if parameter_group(n, separate_value_actions=separate) == name]
         groups.append(

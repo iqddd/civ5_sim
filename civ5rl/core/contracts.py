@@ -94,7 +94,7 @@ class AgentContext(TypedDict):
 class EpisodeResult(TypedDict):
     winner: int | None
     reason: str
-    reward: int
+    reward: int | float
     commands: int
     learner_decisions: int
     rounds: float

@@ -13,6 +13,7 @@ from civ5sim.engine import Action, Battle
 ATTACK_KINDS = ("melee", "ranged")
 END_TURN = "end_turn"
 NUM_SIDES = 2
+LOSS_AVERSE_REWARD = "loss_averse_v1"
 
 
 class PendingAttack(NamedTuple):
@@ -36,12 +37,12 @@ def learner_outcome(winner: int | None, learner_side: int) -> Literal["W", "D", 
     return "D" if winner is None else "W" if winner == learner_side else "L"
 
 
-def _terminal_reward(winner: int | None, side: int, profile: str) -> int:
+def _terminal_reward(winner: int | None, side: int, profile: str) -> int | float:
     if winner is None:
-        return 0
+        return 0.25 if profile == LOSS_AVERSE_REWARD else 0
     if winner == side:
         return 1
-    return 0 if profile == "win_probability" else -1
+    return -1 if profile == "symmetric" else 0
 
 
 def terminal_result(battle, completed_turns, max_rounds):
@@ -76,7 +77,7 @@ class DecisionEnv:
         self.reward_profile = spec.get("reward_profile", "symmetric")
         self.exchange_states = [] if spec.get("round_exchange_reward") else None
         self.last_acting_side = None
-        if self.reward_profile not in ("symmetric", "win_probability"):
+        if self.reward_profile not in ("symmetric", "win_probability", LOSS_AVERSE_REWARD):
             self.battle.close()
             raise ValueError("Unknown terminal reward profile")
         if spec["opponent"] == "policy":

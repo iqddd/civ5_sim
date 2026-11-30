@@ -3,6 +3,7 @@
 import math
 
 from civ5rl.config import load_config as resolve_config
+from civ5rl.core.env import LOSS_AVERSE_REWARD
 from civ5rl.core.preview import model_extension
 from civ5rl.core.variants import variant_spec
 from civ5rl.engine.ppo.metrics import ADAPTIVE_KL
@@ -12,11 +13,16 @@ from civ5rl.protocols.ppo_validation import validate_bounded_training
 
 KIND = "rl01.ppo_after_target_bc"
 MSE_WITH_EV_FLOOR = "mse_with_ev_floor_v1"
+PRESERVED_CRITIC_GATE = "preserved_critic_v1"
 
 
 def validate_profile(config):
-    validate_bounded_training(config, kinds=(KIND,))
     ppo = config["ppo"]
+    profile = ppo.get("reward_profile", "win_probability")
+    if profile not in ("win_probability", LOSS_AVERSE_REWARD):
+        raise ValueError("Unknown PPO reward profile")
+    loss_averse = profile == LOSS_AVERSE_REWARD
+    validate_bounded_training(config, kinds=(KIND,), draw_reward=0.25 if loss_averse else 0)
     if ppo.get("kl_measurement") == ADAPTIVE_KL and (
         ppo.get("step_acceptance") != "full_categorical_kl_rollback"
         or type(ppo.get("stop_kl")) not in (int, float)
@@ -36,16 +42,24 @@ def validate_profile(config):
     )):
         raise ValueError("Round exchange rewards require end_turn, gamma=0.99 and gae_lambda=0.67")
     experiment = config["experiment"]
+    mode = experiment["initial_value"]
+    if loss_averse and (
+        shaping or (ppo["gamma"], ppo["gae_lambda"]) != (1.0, 0.99)
+        or (mode, experiment.get("value_optimizer")) != ("preserve_parent", "preserve")
+    ):
+        raise ValueError("loss_averse_v1 requires terminal GAE(1, 0.99) and the preserved critic")
+    critic_gate = experiment.get("pilot_critic_gate")
+    preserved_pilot = critic_gate == PRESERVED_CRITIC_GATE and loss_averse
     pilot_steps = experiment.get("pilot_min_accepted_steps")
     if pilot_steps is not None and (
-        not experiment.get("pilot_only") or not shaping
+        not experiment.get("pilot_only") or not (shaping or preserved_pilot)
         or type(pilot_steps) is not int or pilot_steps < 1
     ):
-        raise ValueError("pilot_min_accepted_steps requires a positive integer and a round exchange pilot")
-    critic_gate = experiment.get("pilot_critic_gate")
-    if critic_gate is not None and (critic_gate != MSE_WITH_EV_FLOOR or pilot_steps is None):
+        raise ValueError("pilot_min_accepted_steps requires a positive integer and a supported pilot")
+    if critic_gate is not None and (
+        not (preserved_pilot or (critic_gate == MSE_WITH_EV_FLOOR and shaping)) or pilot_steps is None
+    ):
         raise ValueError("pilot_critic_gate requires a supported rule and pilot_min_accepted_steps")
-    mode = experiment["initial_value"]
     inherited = experiment.get("parent_optimizer") == "preserve"
     if (mode in ("preserve_parent", "adapt_parent_first_rollout")) != inherited or (
         not inherited and (mode != "fit_first_rollout" or experiment["parent_optimizer_steps"] != 0)

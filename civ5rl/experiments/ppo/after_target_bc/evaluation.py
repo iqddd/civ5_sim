@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from time import perf_counter
+
+from civ5rl.core.env import LOSS_AVERSE_REWARD
 
 from civ5rl.engine.collection.opponents import u0_checkpoint
 from civ5rl.provenance.model_registry import ModelRegistry
@@ -24,6 +27,34 @@ from civ5rl.protocols.dual_selection import (
 from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap, bot_comparison
 from civ5rl.protocols.evaluation_outcomes import collect_paired_outcomes
 from civ5rl.reporting.reports.ppo.after_target_bc import report
+
+
+def _paired_slices(out, baseline, candidate):
+    slices = {}
+    for opponent, section in (("cp", None), ("cpv2", "cpv2")):
+        def outcomes(entry):
+            series = entry[section] if section else entry
+            directory = series["runs"]["argmax"][opponent]["directory"]
+            return collect_paired_outcomes(out / directory, check_duplicates=True)
+
+        _, cases, before = outcomes(baseline)
+        _, paired, after = outcomes(candidate)
+        if cases != paired:
+            raise ValueError("Evaluation slices require exactly paired cases")
+        slices[opponent] = {}
+        for label, side, small in (("side_1", True, False), ("army_5_7", False, True),
+                                   ("side_1_army_5_7", True, True)):
+            keys = [key for key, case in cases.items() if (not side or key.learner_side == 1)
+                    and (not small or 5 <= len(case["armies"][key.learner_side]) <= 7)]
+            counts = Counter((before[key], after[key]) for key in keys)
+            baseline_wdl = Counter(before[key] for key in keys)
+            candidate_wdl = Counter(after[key] for key in keys)
+            slices[opponent][label] = {
+                "baseline": {key: baseline_wdl[key] for key in "WDL"},
+                "candidate": {key: candidate_wdl[key] for key in "WDL"},
+                "transitions": {f"{a}{b}": counts[a, b] for a in "WDL" for b in "WDL" if a != b},
+            }
+    return slices
 
 
 def development(config, plan, out, state, shuffle, clock=None):
@@ -71,6 +102,8 @@ def development(config, plan, out, state, shuffle, clock=None):
                     triple.results(entry)[0], experiment.get("early_gain_min_wins"),
                     gain_rule=experiment.get("early_gain_rule"),
                 )
+            if config["ppo"].get("reward_profile") == LOSS_AVERSE_REWARD:
+                entry["paired_slices"] = _paired_slices(out, points["0"], entry)
             for point in experiment["milestones"]:
                 if point <= state["decisions"]:
                     points.setdefault(str(point), entry)
@@ -194,10 +227,13 @@ def _confirm_three(config, plan, out, path, purpose):
     cpv2 = evaluate(config, plan, out, path, purpose, opponent="cpv2")
     baseline_cpv2 = evaluate(config, plan, out, u0, purpose, opponent="cpv2")
     h2h = evaluate_h2h(config, plan, out, path, u0, purpose)
-    return {"candidate": {**cp, "cpv2": cpv2, "h2h": h2h},
+    result = {"candidate": {**cp, "cpv2": cpv2, "h2h": h2h},
             "baseline": {**baseline_cp, "cpv2": baseline_cpv2},
             "cp": bot_comparison(out, baseline_cp, cp, "cp"),
             "cpv2": bot_comparison(out, baseline_cpv2, cpv2, "cpv2")}
+    if config["ppo"].get("reward_profile") == LOSS_AVERSE_REWARD:
+        result["paired_slices"] = _paired_slices(out, result["baseline"], result["candidate"])
+    return result
 
 
 def finish_three(config, plan, out, state):
