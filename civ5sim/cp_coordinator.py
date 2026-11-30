@@ -19,6 +19,11 @@ class CPv203Agent(CPAgent):
         super()._new_turn()
         self._phase = 1
 
+    def _observe(self, observation):
+        super()._observe(observation)
+        if self._opening and any(u["side"] != self.side for u in observation["units"]):
+            self._opening = False
+
     def _assembly_tile(self, army):
         width, height, tiles = self.map["width"], self.map["height"], self.map["tiles"]
         routes = [self._distances(u["tile"]) for u in army]
@@ -37,7 +42,6 @@ class CPv203Agent(CPAgent):
     def _next_task(self, available, enemies, observation, eligibility=None, actions=()):
         army = [u for u in observation["units"] if u["side"] == self.side]
         if enemies:
-            self._opening = False
             if self._searches >= self._search_limit:
                 return None
             enemy = min(enemies, key=lambda e: (
@@ -52,10 +56,14 @@ class CPv203Agent(CPAgent):
                 self._first_turn = observation["turn"]
                 self._rally = self._assembly_tile(army)
             if observation["turn"] - self._first_turn < 12:
-                ready = [u for u in available if u["id"] not in self._phase_seen[3]]
+                # The executor can reopen approach participants after a failed
+                # plan. Retry this destination only after a physical action.
+                ready = [u for u in available if u["id"] not in self._phase_seen[3]
+                         and (u["id"], self._rally) not in self._approach_attempts]
                 if ready and self._support_calls < self._support_limit:
                     selected = self._select(ready, self._rally)
                     self._phase_seen[3].update(selected)
+                    self._approach_attempts.update((uid, self._rally) for uid in selected)
                     return {"kind": "approach", "target": self._rally, "selected": selected}
                 return None
         return super()._next_task(available, enemies, observation, eligibility, actions)

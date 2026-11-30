@@ -71,6 +71,18 @@ def plan(*assignments, reason=SearchReason.COMPLETED):
 
 @unittest.skipUnless(LIBRARY_PATH.exists(), "Build combat and AI libraries first")
 class ExecutorTests(unittest.TestCase):
+    def test_assembly_does_not_repeat_a_failed_approach_without_movement(self):
+        with Battle(scenario([unit("archer", 0, 0), unit("warrior", 1, 39)], fog=True)) as battle:
+            with load_agent("cpv2.03") as agent:
+                agent.reset({"side": 0, "map": battle._map})
+                obs = battle.observe(0)
+                agent._support_limit = 4
+                task = agent._next_task(obs["units"], [], obs)
+                self.assertEqual(task["kind"], "approach")
+                agent._task = task
+                agent._finish_task("no_progress", retry_approach=True)
+                self.assertIsNone(agent._next_task(obs["units"], [], obs))
+
     def agent(self, battle):
         a = CPAgent(SMALL)
         a.reset({"side": 0, "map": battle._map})

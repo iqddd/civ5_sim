@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Карты, сборка и первый запуск | [README](../README.md) | `civ5map`, `tools/build_native.py` | Генерация, формат и вырезка карт, сборка библиотек и команды базовых проверок |
 | Физика боя, сценарии и API | [Боевое ядро](combat-engine.md), [детальный контракт](combat/combat.md) | `native/combat.h`, `civ5sim`, `python -m civ5sim` | ABI и схемы, легальность команд, видимость, RNG, организация матчей и реплеи |
-| Тактические агенты CP и CPv2 | [Combat AI](combat-ai.md), [контракт поиска](combat-ai/combat-ai-contract.md) | `native/combat_ai/`, `civ5sim/cp_agent.py`, `civ5sim/cpv2_agent.py` | Граница доступа, поиск, задачи координатора, ABI и проверка планов на сценариях |
+| Тактические агенты CP и CPv2 | [Combat AI](combat-ai.md), [контракт поиска](combat-ai/combat-ai-contract.md) | `native/combat_ai/`, `civ5sim/cp_agent.py`, `civ5sim/cpv2_agent.py`, `civ5sim/cp_coordinator.py` | Граница доступа, поиск, задачи координатора, ABI и проверка планов на сценариях |
 | Разбор решений CP | [Диагностика](combat-ai/combat-ai-diagnostics.md) | `tools/diagnose_combat.py`, `tools/resume_combat_replay.py` | Запись запросов, повтор расчёта, проверка публично легальных альтернатив и замер затрат трассировки |
 | Происхождение порта CP | [Карта переноса](combat-ai/combat-ai-cp-transfer.md), [реестр исходников](../configs/combat-ai-sources.json) | `tools/check_combat_ai_sources.py` | Соответствие исходному Community Patch, контрольные SHA-256 и исторические проверки отдельных механизмов |
 | Просмотр боёв и вероятностей | [Combat Viewer](combat/combat-viewer.md) | `tools/view_combat.py`, `civ5rl/viewer/` | Навигация, туман войны, идентичность реплея, вероятности политик и ручные вариации |
