@@ -6,7 +6,7 @@ from typing import Protocol
 
 from .engine import Action
 
-CPV2_VARIANTS = ("cpv2", "cpv2.01")
+CPV2_VARIANTS = ("cpv2", "cpv2.01", "cpv2.02")
 
 
 class Agent(Protocol):
@@ -55,6 +55,10 @@ def load_agent(spec):
         from .cpv2_agent import CPv201Agent
 
         return CPv201Agent()
+    if spec == "cpv2.02":
+        from .cpv2_agent import CPv202Agent
+
+        return CPv202Agent()
     if spec == "cp":
         from .cp_agent import CPAgent
 
@@ -65,5 +69,5 @@ def load_agent(spec):
         return GreedyAgent()
     module, separator, name = spec.partition(":")
     if not separator or not module or not name:
-        raise ValueError("Agent must be random, end_turn, greedy, cp, cpv2, cpv2.01 or module:factory")
+        raise ValueError(f"Agent must be random, end_turn, greedy, cp, {', '.join(CPV2_VARIANTS)} or module:factory")
     return getattr(importlib.import_module(module), name)()

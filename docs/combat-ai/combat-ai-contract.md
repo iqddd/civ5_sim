@@ -154,7 +154,8 @@ MSVC x64 проверен; наличие Linux-ветки сборки не о�
 `aggression_override=0` использует конфигурацию; 1…5 кодируют уровень + 1.
 Python использует `None` либо `Aggression`. Override действует на один запрос.
 `cai_support` принимает режимы `HEAL_BEFORE=0`, `HEAL_AFTER=1`, `APPROACH=2`,
-`RECOVERY=3`, `FORMATION=4` (CPv2) и `FORMATION_RESPONSE=5` (CPv2.01).
+`RECOVERY=3`, `FORMATION=4` (CPv2), `FORMATION_RESPONSE=5` (CPv2.01)
+и `FORMATION_RANGED_SUPPORT=6` (CPv2.02).
 
 ### Конфигурация
 

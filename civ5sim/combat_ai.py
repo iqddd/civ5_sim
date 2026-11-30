@@ -58,6 +58,7 @@ class SupportMode(IntEnum):
     RECOVERY = 3
     FORMATION = 4
     FORMATION_RESPONSE = 5
+    FORMATION_RANGED_SUPPORT = 6
 
 
 @dataclass(frozen=True)

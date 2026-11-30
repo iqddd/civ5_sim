@@ -4,7 +4,7 @@ import ctypes as C
 import unittest
 from dataclasses import replace
 
-from civ5sim import Battle
+from civ5sim import Action, Battle
 from civ5sim import _native as N
 from civ5sim.combat_ai import (
     LIBRARY_PATH,
@@ -90,6 +90,34 @@ class PlannerTests(unittest.TestCase):
                                       SupportMode.FORMATION_RESPONSE)
         first = plan.assignments[0]
         self.assertEqual((first.kind, first.unit, first.command_target), (AssignmentKind.RANGED, 0, 13))
+
+    def test_ranged_support_moves_into_range_and_fires_next_turn(self):
+        from test_combat import scenario, unit
+        from test_maps import field
+
+        battle = scenario(
+            unit("archer", 0, 0, 1), unit("warrior", 0, 1, 1, moves=0, acted=True, attacked=True),
+            unit("warrior", 1, 3, 1), terrain=field(7, 4),
+        )
+        battle["turn_reset_mode"] = "end_turn"
+        planner = self.planner()
+        with Battle(battle) as sim:
+            def order():
+                board = PlanningState.from_battle(sim, 0)
+                req = SearchRequest(board, 0, board.turn, 10, (0,))
+                return planner.support(req, SupportMode.FORMATION_RANGED_SUPPORT).assignments[0]
+
+            first = order()
+            self.assertEqual(first.kind, AssignmentKind.MOVE)
+            sim.step(Action("move", first.unit, first.to_tile))
+            sim.step(Action("end_turn"))
+            sim.step(Action("end_turn"))
+            shot = order()
+            if shot.kind == AssignmentKind.MOVE:
+                sim.step(Action("move", shot.unit, shot.to_tile))
+                shot = order()
+            self.assertEqual(shot.kind, AssignmentKind.RANGED)
+            self.assertGreater(sim.step(Action("ranged", shot.unit, shot.command_target)).damage, 0)
 
     def test_invalid_requests_do_not_poison_later_calls(self):
         p = self.planner()

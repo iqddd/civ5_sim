@@ -52,6 +52,7 @@ function describe(step,frame){const a=step.action;if(a.kind==='end_turn')return 
 async function getJSON(url){const r=await fetch(url);const body=await r.json();if(!r.ok)throw new Error(body.error||`HTTP ${r.status}`);return body}
 function agentName(name) {
   if (name?.startsWith('rl:') || name?.includes('civ5rl')) return 'RL · память';
+  if (name?.includes('CPv202Agent') || name === 'cpv2.02') return 'CPv2.02';
   if (name?.includes('CPv201Agent') || name === 'cpv2.01') return 'CPv2.01';
   if (name?.includes('CPv2Agent') || name === 'cpv2') return 'CPv2';
   if (name?.includes('CPAgent') || name === 'cp') return 'CP';

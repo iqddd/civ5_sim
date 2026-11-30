@@ -139,3 +139,9 @@ class CPv201Agent(CPv2Agent):
     """Reconsider holding formation when a visible enemy can strike."""
 
     formation_mode = SupportMode.FORMATION_RESPONSE
+
+
+class CPv202Agent(CPv201Agent):
+    """Deploy idle ranged units to support a visible engagement."""
+
+    formation_mode = SupportMode.FORMATION_RANGED_SUPPORT

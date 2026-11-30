@@ -297,8 +297,97 @@ Choice respond_to_pass(State &root, int target, const std::vector<char> &eligibl
   return hold;
 }
 
+// Measure the best shot on the next activation if visible enemies hold their
+// ground. A shot from the staging tile leaves more movement options open.
+double next_shot(State next, int id, int target) {
+  const Action end{END_TURN, -1, -1};
+  next.step(end);
+  next.step(end);
+  std::vector<char> shooter(next.units.size());
+  shooter[id] = 1;
+  double best = 0;
+  for (const Order &order : orders(next, target, false, &shooter))
+    best = std::max(best, order.score + (order.first.kind == RANGED ? 4. : 0.));
+  return best;
+}
+
+bool covers_enemy(const State &s, int tile) {
+  for (int target : s.g->targets[tile]) {
+    int victim = s.occupied[target];
+    if (victim >= 0 && s.units[victim].side != s.side)
+      return true;
+  }
+  return false;
+}
+
+// A multi-source search from free firing positions. Allies can be crossed.
+std::vector<int> firing_distance(const State &s) {
+  const int unreachable = int(s.occupied.size());
+  std::vector<int> distance(s.occupied.size(), unreachable);
+  std::queue<int> queue;
+  for (int tile = 0; tile < unreachable; ++tile) {
+    if (!s.g->passable(tile) || s.occupied[tile] >= 0 || !covers_enemy(s, tile))
+      continue;
+    distance[tile] = 0;
+    queue.push(tile);
+  }
+  while (!queue.empty()) {
+    int tile = queue.front();
+    queue.pop();
+    for (int next : s.g->neighbors[tile]) {
+      if (next < 0 || !s.g->passable(next) || distance[next] != unreachable)
+        continue;
+      int occupant = s.occupied[next];
+      if (occupant >= 0 && s.units[occupant].side != s.side)
+        continue;
+      distance[next] = distance[tile] + 1;
+      queue.push(next);
+    }
+  }
+  return distance;
+}
+
+Choice deploy_ranged_support(State &root, int target, const std::vector<char> &eligible,
+                             Choice hold) {
+  const Action end{END_TURN, -1, -1};
+  std::vector<int> distance;
+  for (int id = 0; id < int(root.units.size()); ++id) {
+    const Unit &u = root.units[id];
+    if (!eligible[id] || !u.hp || !u.moves || u.waiting || u.attacked ||
+        !ranged[u.type] || covers_enemy(root, u.tile))
+      continue;
+    bool engaged = std::any_of(root.units.begin(), root.units.end(), [&](const Unit &ally) {
+      return &ally != &u && ally.hp && ally.side == root.side &&
+             (ally.attacked || ally.damage_taken_last_turn > 0);
+    });
+    if (!engaged)
+      continue;
+    const double home = next_shot(root, id, target);
+    if (home == 0 && distance.empty())
+      distance = firing_distance(root);
+    std::vector<int> left, prev;
+    root.paths(id, left, prev);
+    for (int tile = 0; tile < int(left.size()); ++tile) {
+      if (left[tile] < 0 || root.occupied[tile] >= 0)
+        continue;
+      const Action move{MOVE, id, tile};
+      State branch = root;
+      branch.step(move);
+      double gain = next_shot(branch, id, target) - home;
+      if (home == 0)
+        gain += 12. * (distance[u.tile] - distance[tile]);
+      if (gain <= 0)
+        continue;
+      branch.step(end);
+      // Credit a speculative firing opportunity up to roughly one hit.
+      hold.offer(exchange_value(branch, root.side, target) + std::min(gain, 30.), move);
+    }
+  }
+  return hold;
+}
+
 Choice exchange_search(State &root, const CaiSearchRequest &request,
-                       Choice formation, bool respond_to_hold) {
+                       Choice formation, CaiSupportMode mode) {
   std::vector<char> eligible(root.units.size());
   for (int i = 0; i < request.selected_count; ++i)
     eligible[request.selected_units[i]] = 1;
@@ -355,13 +444,15 @@ Choice exchange_search(State &root, const CaiSearchRequest &request,
                    .09 * order.score + (is_formation ? 5. : 0.),
                order.first);
   }
-  if (respond_to_hold && best.action.kind == END_TURN)
-    return respond_to_pass(root, request.target, eligible, best);
+  if (mode >= CAI_FORMATION_RESPONSE && best.action.kind == END_TURN)
+    best = respond_to_pass(root, request.target, eligible, best);
+  if (mode == CAI_FORMATION_RANGED_SUPPORT && best.action.kind == END_TURN)
+    best = deploy_ranged_support(root, request.target, eligible, best);
   return best;
 }
 } // namespace
 
-Plan formation_plan(const CaiSearchRequest &r, MapCache &cache, bool respond_to_hold) {
+Plan formation_plan(const CaiSearchRequest &r, MapCache &cache, CaiSupportMode mode) {
   make_rules_adapter(*r.state, r.side, &cache);
   State state(cache.geometry);
   state.fog = 0;
@@ -374,7 +465,7 @@ Plan formation_plan(const CaiSearchRequest &r, MapCache &cache, bool respond_to_
       state.units.push_back({});
     } else if (u.side == r.side) {
       state.units.push_back({u.type, u.side, u.tile, u.hp, u.moves, u.attacked,
-                             u.acted, u.fortified, u.waiting});
+                             u.acted, u.fortified, u.waiting, 0, u.damage_taken_last_turn});
     } else {
       state.units.push_back({u.type, u.side, u.tile, u.hp,
                              combat_rules::moves[u.type], 0, 0, u.fortified,
@@ -382,7 +473,7 @@ Plan formation_plan(const CaiSearchRequest &r, MapCache &cache, bool respond_to_
     }
   }
   state.rebuild();
-  auto best = exchange_search(state, r, search(state, r), respond_to_hold);
+  auto best = exchange_search(state, r, search(state, r), mode);
   Plan plan{{}, {CAI_COMPLETED, 0, {}}};
   auto cmd = best.action;
   if (cmd.kind == END_TURN) {
