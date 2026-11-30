@@ -1,0 +1,13 @@
+{
+  "kind": "rl01.temperature_turn_diagnostic",
+  "seed": 17,
+  "output": "artifacts/rl/m4-temperature-turn-diagnostic",
+  "parent": "artifacts/rl/ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts/checkpoints/update-0088.pt",
+  "target_manifest": "artifacts/rl/cpv2/two-visible-compact/manifest.json",
+  "positions": "artifacts/rl/m4-contact-turn-diagnostic/positions.json",
+  "input_sha256": {
+    "parent": "22509409d867c6378974ea5adf18ad20baaa2e3cbfe0a6d39d4c984b5ae86693",
+    "target_manifest": "546fff6da4aa8a16a3a5cafea0a5ffa33edc520dabf0bd0823dcc63ec267a9e5",
+    "positions": "b767cf878a0a6f967a35ff3d663ead9795603468e39f0e0a410eabf1db84d8bb"
+  }
+}

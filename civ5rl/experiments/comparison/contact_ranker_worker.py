@@ -6,21 +6,13 @@ from dataclasses import asdict
 
 from civ5rl.core.context import context_from_spec
 from civ5rl.core.env import DecisionEnv
-from civ5rl.core.schema import TILE
 from civ5rl.engine.evaluation.proxy import evaluation_agent
+from civ5rl.protocols.contact_ranker import contact_kind
 from civ5rl.provenance.common import seed_for
 from civ5sim.engine import digest
 
 NAMESPACE = "m4_contact_ranker_v1"
 _CP_STATIC = frozenset(("planner", "map", "_neighbors", "config"))
-
-
-def contact_kind(encoded):
-    if len(encoded.sources) < 2:
-        return None
-    if (encoded.cells[:, TILE["enemy_type"]] > 0).any():
-        return "visible"
-    return "remembered" if (encoded.cells[:, TILE["contact_count"]] > 0).any() else None
 
 
 def _agent(env, checkpoint):

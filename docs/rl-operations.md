@@ -65,6 +65,8 @@ python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250 
 
 `--sort-by cpu-score` выбирает кандидатов по убыванию CPU-балла, при равенстве —
 по возрастанию цены. По умолчанию используется `--sort-by price`.
+`--sort-by single-thread` ранжирует прошедшие CPU-допуск машины по убыванию
+PassMark Single Thread. При равенстве действует тот же порядок по цене.
 `--min-vram-gib` задаёт минимальную VRAM по данным оффера.
 Для поиска по нескольким моделям GPU повторите `--gpu-name` для каждой модели,
 например `--gpu-name "RTX 4090" --gpu-name "RTX 5090"`. Указанные модели
@@ -647,6 +649,15 @@ python tools/run_comparison.py resume --config CONFIG
 сохранённым парам. Сводка в `report.md` показывает прежнюю связку, замену
 одной команды и оба условия допуска. Исходный стенд задаётся полем
 `source_diagnostic`.
+
+Профиль `configs/rl-m4-temperature-turn-diagnostic.json` сравнивает один
+случайный ход M4 при трёх температурах с argmax на сохранённых контактных
+позициях, затем повторяет те же 128 Development-боёв с сэмплированием всей
+партии. Используйте `run_comparison.py precheck --out OUT`, `collect` или
+`resume`. `evaluate` пересчитывает отчёт из сохранённых исходов. На Vast
+`remote_rl.py launch --mode run` запускает обе серии, счётчики доступны в
+`collection.json` и в логе. На отладочном профиле для этой диагностики
+используйте `--sort-by single-thread`.
 
 Для нового опыта сравнения команд M4 используйте
 `configs/rl-m4-contact-ranker.json` с `run_comparison.py`. Фаза `precheck`

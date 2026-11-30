@@ -10,7 +10,8 @@ from civ5rl.core.schema import TILE, TILE_DIM
 from civ5rl.engine.comparison.contact_ranker import ContactRanker, candidates, choose_slot
 from civ5rl.engine.comparison.contact_ranker_inference import RankerExecutor
 from civ5rl.experiments.comparison.contact_ranker_fit import compare, dataset, subset
-from civ5rl.experiments.comparison.contact_ranker_worker import contact_kind, evaluate_match
+from civ5rl.experiments.comparison.contact_ranker_worker import evaluate_match
+from civ5rl.protocols.contact_ranker import contact_kind
 
 
 def check(out, parent, runtime):

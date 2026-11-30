@@ -7,7 +7,7 @@ from torch.nn import functional as F
 
 from civ5rl.core.model import batch_inputs
 from civ5rl.engine.evaluation.executor import BatchedInference, EvaluationExecutor
-from civ5rl.experiments.comparison.contact_ranker_worker import contact_kind
+from civ5rl.protocols.contact_ranker import contact_kind
 
 from .contact_ranker import KEY_CAPACITY, candidates, choose_slot
 

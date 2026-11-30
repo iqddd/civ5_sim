@@ -1063,11 +1063,16 @@ def _audit_training(sections, directory, run, config):
 
 
 def _audit_stable(directory):
-    ranker_plan = read_json(directory / "plan.json", default={})
-    if ranker_plan.get("config", {}).get("kind") == "rl01.contact_ranker":
+    comparison_plan = read_json(directory / "plan.json", default={})
+    comparison_kind = comparison_plan.get("config", {}).get("kind")
+    if comparison_kind == "rl01.contact_ranker":
         from civ5rl.provenance.contact_ranker import verify_contact_ranker
 
-        return verify_contact_ranker(directory, ranker_plan)
+        return verify_contact_ranker(directory, comparison_plan)
+    if comparison_kind == "rl01.temperature_turn_diagnostic":
+        from civ5rl.provenance.temperature_turn import verify_saved
+
+        return verify_saved(directory, comparison_plan)
     sections = {}
     run = read_json(directory / "run.json", default={})
     config = run.get("config", read_json(directory / "resolved-config.json", default={}))

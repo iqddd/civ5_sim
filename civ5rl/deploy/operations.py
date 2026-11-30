@@ -29,6 +29,7 @@ CAPABILITIES = {
     "rl01.rollout_comparison": {"run", "resume"},
     "rl01.turn_comparison_fit": {"run", "resume"},
     "rl01.contact_ranker": {"run", "resume"},
+    "rl01.temperature_turn_diagnostic": {"run", "resume"},
     "rl01.ppo_after_target_bc": {"run", "tune", "resume", "profile"},
     "rl01.ppo_target_scale": {"run", "resume"},
     "rl01.ppo_scale_up": {"run"},
@@ -36,6 +37,8 @@ CAPABILITIES = {
     "rl01.cp_imitation_target_c2": {"run", "resume"},
     "rl01.cp_imitation_target_scale": {"run"},
 }
+
+COMPARISON_AUDIT_KINDS = {"rl01.contact_ranker", "rl01.temperature_turn_diagnostic"}
 
 SYNC_MAX_ENTRIES = 100000
 SYNC_MAX_MIB = 16384
@@ -212,7 +215,7 @@ def package(
     deployment = {
         "schema": 2,
         "archive_transport": 1,
-        "final_run_bundle": int(resolved_config.get("kind") != "rl01.contact_ranker"),
+        "final_run_bundle": int(resolved_config.get("kind") not in COMPARISON_AUDIT_KINDS),
         "input_packets": input_packets,
         "input_packet_files": input_packet_files,
         "kind": resolved_config["kind"],
@@ -865,7 +868,7 @@ def pull(directory, *, delete_instance=False, transport=None):
                 from civ5rl.reporting.snapshots.audit_report import audit_run
 
                 audit = audit_run(destination, audit_dir)
-                if (deployment["kind"] != "rl01.contact_ranker" and audit["status"] == "passed"
+                if (deployment["kind"] not in COMPARISON_AUDIT_KINDS and audit["status"] == "passed"
                         and _read(destination / "status.json").get("status") in ("complete", "completed", "finished", "closed")):
                     from civ5rl.engine.evaluation.storage import archive_evaluations
 
@@ -902,7 +905,7 @@ def pull(directory, *, delete_instance=False, transport=None):
                 return {**receipt, "instance_deleted": True}
             if mode == "profile":
                 mandatory_ok = profile_verified
-            elif deployment["kind"] == "rl01.contact_ranker":
+            elif deployment["kind"] in COMPARISON_AUDIT_KINDS:
                 mandatory_ok = exit_code == 0 and audit["status"] == "passed"
             else:
                 mandatory_ok = (

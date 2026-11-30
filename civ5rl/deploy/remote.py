@@ -282,6 +282,8 @@ def stage_inputs(
             names.extend(str(saved / name) for name in cfg["collection_input"]["sha256"])
     if cfg.get("kind") == "rl01.turn_comparison_fit":
         names.extend(cfg["input_sha256"])
+    if cfg.get("kind") == "rl01.temperature_turn_diagnostic":
+        names.append(cfg["positions"])
     if tuning_source:
         saved = PurePosixPath(tuning_source)
         names.extend(str(saved / name) for name in
@@ -320,7 +322,8 @@ def stage_inputs(
     ):
         names.append("artifacts/rl/corpus/manifest.json")
         names.extend(_open_maps(_read(root / "artifacts/rl/corpus/manifest.json")))
-    names.extend(_open_maps(_read(root / _relative_file(root, manifest))))
+    if cfg.get("kind") != "rl01.temperature_turn_diagnostic":
+        names.extend(_open_maps(_read(root / _relative_file(root, manifest))))
 
     resolved_inputs = sorted({_relative_file(root, name) for name in names})
     tracked = _git_tracked_files(root)
@@ -384,7 +387,7 @@ if isinstance(state,dict):
  state={k:state.get(k) for k in ('rollouts','updates','decisions','optimizer_steps','attempted_steps','rejected_steps','active_seconds','active_seconds_limit','budget_revision_applied','evaluation_seconds','phase','stop_reason','baseline_wins','latest','best','development_points','rollout_summary','critic','epoch','epoch_completed','batch_cursor','Adam_steps','free_labels_processed','epochs_history') if k in state}
 collection=read('collection.json')
 if isinstance(collection,dict):
- collection={k:collection.get(k) for k in ('status','stop_reason','labels','new_labels','old_labels','positions','new_positions','old_positions','seconds','waves','completed_waves','eta_seconds','physical_repeats','new_matches_count','old_matches_count') if k in collection}
+ collection={k:collection.get(k) for k in ('status','stop_reason','labels','new_labels','old_labels','positions','new_positions','old_positions','seconds','waves','completed_waves','eta_seconds','physical_repeats','new_matches_count','old_matches_count','phase','target_positions','continuations','games','target_games') if k in collection}
 training=read('training.json')
 if isinstance(training,dict):
  training={k:training.get(k) for k in ('status','stop_reason','epochs','Adam_steps','free_labels_processed','active_seconds','latest','microbatch','value_head_unchanged','GPU_utilization_review') if k in training}

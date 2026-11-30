@@ -133,6 +133,17 @@ def main():
             "history microbatch and compile options apply only to whole-turn fitting"
         )
 
+    if kind == "rl01.temperature_turn_diagnostic":
+        if args.phase not in ("precheck", "collect", "resume", "evaluate"):
+            parser.error("temperature diagnostic supports precheck, collect, resume and evaluate")
+        if args.runtime_config is not None or runtime_options.keys() - {"workers"}:
+            parser.error("temperature diagnostic accepts --workers only")
+        if args.phase == "precheck":
+            _check_output(parser, args, config)
+        from civ5rl.experiments.comparison.temperature_turn import run
+
+        return run(args.phase, config, (args.out or ROOT / config["output"]).resolve(), args.workers)
+
     if kind == "rl01.contact_ranker":
         if args.runtime_config is not None or runtime_options.keys() - {"workers"}:
             parser.error("contact ranker accepts --workers only")
