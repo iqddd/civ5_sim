@@ -34,6 +34,34 @@ class DecisionCPU:
                 self.previous_turn = sample["turn"]
 
 
+def compare_policy_scores(baseline_path, candidate_path):
+    """Compare two saved Development-512 benchmarks from the CP player's side."""
+    baseline, candidate = read_json(baseline_path), read_json(candidate_path)
+    for key in ("manifest_sha256", "checkpoint_sha256"):
+        if baseline[key] != candidate[key]:
+            raise ValueError(f"Different {key} in the two benchmarks")
+
+    def scored(record):
+        groups = record["by_placement"]
+        counts = {k: groups["contact"][k] + groups["separated"][k] for k in "WDL"}
+        if record["split"] != "development_512" or sum(counts.values()) != 512:
+            raise ValueError("Expected a complete Development-512 benchmark")
+        return {"agent": record["agent"], **counts, "score": counts["W"] + 0.25 * counts["D"]}
+
+    old, new = scored(baseline), scored(candidate)
+    delta = new["score"] - old["score"]
+    return {
+        "split": "development_512",
+        "manifest_sha256": baseline["manifest_sha256"],
+        "checkpoint_sha256": baseline["checkpoint_sha256"],
+        "metric": "W + 0.25 * D",
+        "baseline": old,
+        "candidate": new,
+        "delta": delta,
+        "passed": delta >= 0,
+    }
+
+
 def _match(task):
     case, checkpoint, contender, timing = task
     policy_side = case["learner_side"]

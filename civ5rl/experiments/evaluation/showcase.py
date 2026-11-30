@@ -18,7 +18,7 @@ from civ5rl.protocols.evaluation_outcomes import classify_outcome
 from civ5rl.reporting.core.fmt import fmt_wdl
 from civ5sim.combat_ai import LIBRARY_PATH, Planner
 from civ5sim.cp_agent import CPAgent
-from civ5sim.cpv2_agent import CPv2Agent
+from civ5sim.agents import CPV2_VARIANTS, load_agent
 from civ5sim.engine import digest
 
 
@@ -50,7 +50,8 @@ class ShowcaseTask:
 def play(task: ShowcaseTask):
     case, folder = task.case, task.folder
     learner = evaluation_agent(str(task.checkpoint), "argmax")
-    opponent = CPv2Agent() if case.get("opponent") == "cpv2" else CPAgent(search_config({"teacher_search": task.teacher}))
+    name = case.get("opponent", "cp")
+    opponent = load_agent(name) if name in CPV2_VARIANTS else CPAgent(search_config({"teacher_search": task.teacher}))
     agents = [None, None]
     side = case["learner_side"]
     started = time.perf_counter()
@@ -126,11 +127,12 @@ def play_cases(manifest_path, checkpoint, out, *, turn_reset_mode=None, opponent
                 case["case_hash"] = digest({k: v for k, v in case.items() if k != "case_hash"})
         source["turn_reset_mode"] = turn_reset_mode
     opponent = opponent or source.get("opponent", "cp")
-    if opponent not in ("cp", "cpv2"):
+    if opponent not in ("cp", *CPV2_VARIANTS):
         raise ValueError(f"Unsupported showcase opponent: {opponent}")
+    config = asdict(load_agent(opponent).config) if opponent in CPV2_VARIANTS else source["teacher_search"]
     for case in cases:
         case["opponent"] = opponent
-        case["opponent_search"] = asdict(CPv2Agent().config) if opponent == "cpv2" else source["teacher_search"]
+        case["opponent_search"] = config
         case["case_hash"] = digest({k: v for k, v in case.items() if k != "case_hash"})
     if out.exists() and any(out.iterdir()):
         raise ValueError("Use a new empty output directory")
@@ -185,7 +187,7 @@ def play_cases(manifest_path, checkpoint, out, *, turn_reset_mode=None, opponent
         "all_replays_verified": True,
         "closed_test_used": False,
         "viewer_summary": (
-            f"{checkpoint.parent.parent.name} / {checkpoint.stem}: argmax vs {opponent.upper() if opponent == 'cp' else 'CPv2'}, "
+            f"{checkpoint.parent.parent.name} / {checkpoint.stem}: argmax vs {opponent.replace('cp', 'CP', 1)}, "
             f"W/D/L {fmt_wdl(wdl)}; "
             f"{', '.join(sorted({case['scenario'].get('turn_reset_mode', 'legacy') for case in cases}))}"
         ),

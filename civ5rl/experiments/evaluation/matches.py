@@ -18,6 +18,7 @@ from civ5rl.protocols.evaluation_outcomes import (
     match_summary,
     summarize_wdl,
 )
+from civ5sim.agents import CPV2_VARIANTS
 from civ5sim.engine import digest
 
 
@@ -120,7 +121,7 @@ def _evaluate_target_scale(config, plan, out, path, purpose, *, opponent="cp"):
 
     runtime = evaluation_executor.runtime_for(out, config, cp_only=path == "cp")
     runtime_identity = runtime.identity()
-    if opponent not in ("cp", "cpv2"):
+    if opponent not in ("cp", *CPV2_VARIANTS):
         raise ValueError("Unknown target-scale opponent")
     fingerprint, key = evaluation_key(config, plan, out, path, purpose, runtime_identity, opponent=opponent)
     cache = read_json(out / "evaluations.json") if (out / "evaluations.json").exists() else {}

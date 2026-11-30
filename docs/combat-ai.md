@@ -50,15 +50,29 @@ Community Patch. [Карта переноса](combat-ai/combat-ai-cp-transfer.m
 `CaiBattleState.turn_reset_mode`. Прогноз проверяется фактическим исполнением
 очередной команды в `Battle`. [Код поиска](../native/combat_ai/formation.cpp)
 
+### CPv2.01
+
+Для матча, показательной серии или оценки против чекпойнта укажите
+`cpv2.01`. Перед групповым ожиданием в контакте агент проверяет, может ли
+видимый противник атаковать в ответ. Тогда он сравнивает ожидание с отдельным
+движением или ударом каждого готового юнита. Рассматриваются и отходы, и
+боковые перемещения. Выстрел с места проверяется и в отсутствие угрозы.
+Каждый вариант допускает завершение хода сразу после действия. После исполнения
+первой команды координатор заново оценивает позицию.
+
 ### CP и CPv2 против фиксированной политики
 
 ```powershell
 .venv/Scripts/python.exe tools/benchmark_combat_ai.py policy --agent cpv2 --manifest MANIFEST --checkpoint CHECKPOINT --out OUT/cpv2.json --cpu-timing
-.venv/Scripts/python.exe tools/benchmark_combat_ai.py policy --agent cp --manifest MANIFEST --checkpoint CHECKPOINT --out OUT/cp.json --cpu-timing
+.venv/Scripts/python.exe tools/benchmark_combat_ai.py policy --agent cpv2.01 --manifest MANIFEST --checkpoint CHECKPOINT --out OUT/cpv2.01.json --cpu-timing
+.venv/Scripts/python.exe tools/benchmark_combat_ai.py policy-check --baseline OUT/cpv2.json --candidate OUT/cpv2.01.json --out OUT/comparison.json
 ```
 
 Используйте один Development-512 manifest и один чекпойнт для обеих команд.
-W/D/L считаются со стороны алгоритмического агента. `--cpu-timing` добавляет
+W/D/L считаются со стороны алгоритмического агента. Для обычного CP укажите
+`--agent cp`. Проверка `policy-check` сверяет SHA-256 манифеста и модели,
+сравнивает W + 0,25 × D и возвращает код 1 при регрессии. Равенство проходит.
+`--cpu-timing` добавляет
 CPU-время потока в наносекундах по пяти фазам, число решений и число ходов с
 решениями. Нативный поиск входит в `act`, среднее время решения — сумма фаз
 на `decisions`.

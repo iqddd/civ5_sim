@@ -9,6 +9,7 @@ from civ5sim import _native as N
 from civ5sim.combat_ai import (
     LIBRARY_PATH,
     Aggression,
+    AssignmentKind,
     Contact,
     ContactMemory,
     Planner,
@@ -77,6 +78,18 @@ class PlannerTests(unittest.TestCase):
             changed = replace(board, units=(board.units[0],
                 replace(board.units[1], moves=0, attacked=1), hidden))
             self.assertEqual(first.assignments, plan(changed).assignments)
+
+    def test_formation_response_fires_from_behind_wounded_warrior(self):
+        board = PlanningState(
+            5, 5, (PlanningTile(0, 0, 0, 0),) * 25,
+            (PlanningUnit(0, 2, 0, 11, moves=240), PlanningUnit(1, 0, 0, 12, hp=35),
+             PlanningUnit(2, 0, 1, 13, hp=85)),
+            (1,) * 25, fog=False, turn_reset_mode="end_turn",
+        )
+        plan = self.planner().support(request(state=board, target=13, selected_units=(0, 1)),
+                                      SupportMode.FORMATION_RESPONSE)
+        first = plan.assignments[0]
+        self.assertEqual((first.kind, first.unit, first.command_target), (AssignmentKind.RANGED, 0, 13))
 
     def test_invalid_requests_do_not_poison_later_calls(self):
         p = self.planner()

@@ -264,8 +264,41 @@ double material(const State &s, int side) {
     }
   return score;
 }
+// The input is at the start of the enemy turn. Score the same public replies
+// for a coordinated attack, a single action followed by a stop, or a full pass.
+double exchange_value(State &s, int side, int target) {
+  double immediate = material(s, side);
+  play_turn(s, -1, true);
+  double reply = material(s, side);
+  play_turn(s, target, true);
+  double followup = material(s, side);
+  play_turn(s, -1, false);
+  return .12 * immediate + .33 * reply + .16 * followup + .55 * material(s, side);
+}
+
+Choice respond_to_pass(State &root, int target, const std::vector<char> &eligible,
+                       Choice hold) {
+  const Action end{END_TURN, -1, -1};
+  State enemy_turn = root;
+  enemy_turn.step(end);
+  bool under_threat = !orders(enemy_turn, -1, false).empty();
+  for (auto action : root.actions()) {
+    if (action.kind != MOVE && action.kind != RANGED && action.kind != MELEE)
+      continue;
+    if (!eligible[action.unit] || (!under_threat && action.kind != RANGED))
+      continue;
+    // Include lateral moves and retreats. Other units may choose to hold
+    // instead of being forced into the greedy attacks of play_turn().
+    State branch = root;
+    branch.step(action);
+    branch.step(end);
+    hold.offer(exchange_value(branch, root.side, target), action);
+  }
+  return hold;
+}
+
 Choice exchange_search(State &root, const CaiSearchRequest &request,
-                       Choice formation) {
+                       Choice formation, bool respond_to_hold) {
   std::vector<char> eligible(root.units.size());
   for (int i = 0; i < request.selected_count; ++i)
     eligible[request.selected_units[i]] = 1;
@@ -315,25 +348,20 @@ Choice exchange_search(State &root, const CaiSearchRequest &request,
       play_turn(s, request.target, false);
     } else
       s.step(order.first);
-    double immediate = material(s, root.side);
-    play_turn(s, -1, true);
-    double reply = material(s, root.side);
-    play_turn(s, request.target, true);
-    double followup = material(s, root.side);
-    play_turn(s, -1, false);
-    double balance = material(s, root.side);
     const bool is_formation = order.first.kind == formation.action.kind &&
                               order.first.unit == formation.action.unit &&
                               order.first.target == formation.action.target;
-    best.offer(.12 * immediate + .33 * reply + .16 * followup + .55 * balance +
+    best.offer(exchange_value(s, root.side, request.target) +
                    .09 * order.score + (is_formation ? 5. : 0.),
                order.first);
   }
+  if (respond_to_hold && best.action.kind == END_TURN)
+    return respond_to_pass(root, request.target, eligible, best);
   return best;
 }
 } // namespace
 
-Plan formation_plan(const CaiSearchRequest &r, MapCache &cache) {
+Plan formation_plan(const CaiSearchRequest &r, MapCache &cache, bool respond_to_hold) {
   make_rules_adapter(*r.state, r.side, &cache);
   State state(cache.geometry);
   state.fog = 0;
@@ -354,7 +382,7 @@ Plan formation_plan(const CaiSearchRequest &r, MapCache &cache) {
     }
   }
   state.rebuild();
-  auto best = exchange_search(state, r, search(state, r));
+  auto best = exchange_search(state, r, search(state, r), respond_to_hold);
   Plan plan{{}, {CAI_COMPLETED, 0, {}}};
   auto cmd = best.action;
   if (cmd.kind == END_TURN) {

@@ -18,6 +18,7 @@ from civ5rl.protocols.evaluation_bootstrap import compare
 from civ5rl.reporting.snapshots.audit_report import audit_run
 from civ5rl.reporting.snapshots.run_snapshot import write_snapshot
 from civ5rl.reporting.stats.telemetry import performance_markdown
+from civ5sim.agents import CPV2_VARIANTS
 
 
 def main(argv=None):
@@ -34,7 +35,7 @@ def main(argv=None):
             cmd.add_argument("--match", help="Saved match directory relative to evaluation/")
             cmd.add_argument("--out", type=Path, help="Directory for the exported match")
     cmd = commands.add_parser("play-cases")
-    cmd.add_argument("--opponent", choices=("cp", "cpv2"), help="Override the showcase opponent")
+    cmd.add_argument("--opponent", choices=("cp", *CPV2_VARIANTS), help="Override the showcase opponent")
     cmd.add_argument("--manifest", type=Path, required=True)
     cmd.add_argument("--checkpoint", type=Path, required=True)
     cmd.add_argument("--out", type=Path, required=True)

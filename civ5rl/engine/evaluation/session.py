@@ -11,6 +11,8 @@ from pathlib import Path
 
 import torch
 
+from civ5sim.agents import CPV2_VARIANTS
+
 from civ5rl.core.agent import RLAgent
 from civ5rl.core.model import Policy
 from civ5rl.engine.evaluation.runtime import EVALUATOR_VERSION
@@ -128,7 +130,7 @@ def evaluation_key(config, plan, out, path, purpose, runtime_identity, *, oppone
             "evaluator": evaluator,
             "runtime": runtime_identity,
             "search": config["teacher_search"],
-            **({"opponent": opponent, "agent": file_sha256(ROOT / "civ5sim/cpv2_agent.py")} if opponent == "cpv2" else {}),
+            **({"opponent": opponent, "agent": file_sha256(ROOT / "civ5sim/cpv2_agent.py")} if opponent in CPV2_VARIANTS else {}),
         }
     )
     return fingerprint, key

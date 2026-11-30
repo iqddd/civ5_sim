@@ -10,6 +10,7 @@ from civ5rl.engine.evaluation.proxy import evaluation_agent
 from civ5rl.protocols.imitation import search_config
 from civ5rl.provenance.common import write_json
 from civ5sim import MatchConfig
+from civ5sim.agents import CPV2_VARIANTS, load_agent
 from civ5sim.engine import Action, Battle
 from civ5sim.cp_agent import CPAgent
 from civ5sim.match import run_match
@@ -59,10 +60,8 @@ def run_policy_match(
             collect_selection_metrics=collect_selection_metrics,
             cpu_seed=17,
         )
-    if enemy == "cpv2":
-        from civ5sim.cpv2_agent import CPv2Agent
-
-        opponent = CPv2Agent()
+    if enemy in CPV2_VARIANTS:
+        opponent = load_agent(enemy)
     else:
         opponent = CPAgent(search_config(config)) if enemy == "cp" else "greedy"
     side = case["learner_side"]

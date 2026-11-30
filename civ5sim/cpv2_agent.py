@@ -1,6 +1,6 @@
 """CP coordinator variant for concentrated engagements and defensive deployment."""
 
-from .combat_ai import Aggression, SearchConfig
+from .combat_ai import Aggression, SearchConfig, SupportMode
 from .cp_agent import CPAgent
 
 
@@ -133,3 +133,9 @@ class CPv2Agent(CPAgent):
             "target": target,
             "selected": self._select(available, target),
         }
+
+
+class CPv201Agent(CPv2Agent):
+    """Reconsider holding formation when a visible enemy can strike."""
+
+    formation_mode = SupportMode.FORMATION_RESPONSE

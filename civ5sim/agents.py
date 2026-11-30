@@ -6,6 +6,8 @@ from typing import Protocol
 
 from .engine import Action
 
+CPV2_VARIANTS = ("cpv2", "cpv2.01")
+
 
 class Agent(Protocol):
     """One instance per side; reset starts a match, act selects one legal command.
@@ -49,6 +51,10 @@ def load_agent(spec):
         from .cpv2_agent import CPv2Agent
 
         return CPv2Agent()
+    if spec == "cpv2.01":
+        from .cpv2_agent import CPv201Agent
+
+        return CPv201Agent()
     if spec == "cp":
         from .cp_agent import CPAgent
 
@@ -59,5 +65,5 @@ def load_agent(spec):
         return GreedyAgent()
     module, separator, name = spec.partition(":")
     if not separator or not module or not name:
-        raise ValueError("Agent must be random, end_turn, greedy, cp, cpv2 or module:factory")
+        raise ValueError("Agent must be random, end_turn, greedy, cp, cpv2, cpv2.01 or module:factory")
     return getattr(importlib.import_module(module), name)()

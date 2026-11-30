@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 from tools._process import run_bounded
 
 from civ5sim import MatchConfig, run_match
-from civ5sim.agents import load_agent
+from civ5sim.agents import CPV2_VARIANTS, load_agent
 from civ5sim.cp_agent import CPAgent
 from civ5sim.engine import digest
 from civ5sim.evaluation import (
@@ -169,6 +169,21 @@ def aggregate(records):
 
 
 def main():
+    if sys.argv[1:2] == ["policy-check"]:
+        from civ5rl.experiments.evaluation.cp_benchmark import compare_policy_scores
+
+        parser = argparse.ArgumentParser(description="Check W + 0.25 * D against a saved CP baseline.")
+        parser.add_argument("--baseline", required=True, type=Path)
+        parser.add_argument("--candidate", required=True, type=Path)
+        parser.add_argument("--out", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        result = compare_policy_scores(args.baseline, args.candidate)
+        if args.out:
+            write_json(args.out, result)
+        print(json.dumps(result, indent=2))
+        if not result["passed"]:
+            raise SystemExit(1)
+        return
     if sys.argv[1:2] == ["policy"]:
         from civ5rl.experiments.evaluation.cp_benchmark import benchmark_policy
 
@@ -176,7 +191,7 @@ def main():
         parser.add_argument("--manifest", required=True, type=Path)
         parser.add_argument("--checkpoint", required=True, type=Path)
         parser.add_argument("--out", required=True, type=Path)
-        parser.add_argument("--agent", choices=("cp", "cpv2"), default="cpv2")
+        parser.add_argument("--agent", choices=("cp", *CPV2_VARIANTS), default="cpv2")
         parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
         parser.add_argument("--workers", type=int, default=10)
         parser.add_argument("--cpu-timing", action="store_true", help="Measure CP decision-thread CPU time")
