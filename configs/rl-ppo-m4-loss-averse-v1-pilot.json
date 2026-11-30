@@ -1,6 +1,7 @@
 {
   "base_config": "configs/rl-ppo-m4-loss-averse-v1.json",
   "output": "artifacts/rl/ppo-m4-loss-averse-v1-pilot",
+  "performance": {"ppo_spatial_training_graphs": false},
   "self_play": {"namespace": "ppo_m4_loss_averse_v1_pilot_opponent"},
   "experiment": {
     "pilot_only": true,
