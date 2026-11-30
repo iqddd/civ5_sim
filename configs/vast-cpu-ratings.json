@@ -4,6 +4,18 @@
   "minimum_score": 1250,
   "processors": [
     {
+      "name": "AMD Ryzen 5 9600X",
+      "single_thread": 4568,
+      "source": "https://www.cpubenchmark.net/singleThread_value.html",
+      "provenance": "PassMark CPU Single Threaded Mark, 2026-11-29"
+    },
+    {
+      "name": "AMD Ryzen 9 9900X3D",
+      "single_thread": 4627,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpuCount=1&id=6548",
+      "provenance": "PassMark CPU Single Threaded Mark, 2026-11-29"
+    },
+    {
       "name": "AMD Eng Sample: 100-000000946-01",
       "single_thread": null,
       "source": "https://www.amd.com/content/dam/amd/en/documents/legal/product-master.pdf",
