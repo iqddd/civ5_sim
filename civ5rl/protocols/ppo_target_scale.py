@@ -103,6 +103,8 @@ def load_config(path):
 
 def validate_profile(config):
     validate_bounded_training(config, kinds=(KIND,))
+    if config["ppo"].get("reward_profile", "win_probability") != "win_probability":
+        raise ValueError("Target-scale PPO requires the win_probability reward profile")
     if config["experiment"]["initial_value"] != "preserve_parent":
         raise ValueError("Continuing PPO requires the parent's critic and Adam")
 

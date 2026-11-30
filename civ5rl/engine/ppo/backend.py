@@ -57,6 +57,13 @@ def _compiled_minibatch_diagnostics():
     return torch.compile(_minibatch_diagnostics, dynamic=True, fullgraph=True)
 
 
+def spatial_training_graphs_requested(config):
+    override = os.environ.get("CIV5RL_PPO_SPATIAL_GRAPHS")
+    if override in ("0", "1"):
+        return override == "1"
+    return config["performance"].get("ppo_spatial_training_graphs", False)
+
+
 class BatchedBackend:
     def __init__(
         self,
@@ -133,8 +140,7 @@ class BatchedBackend:
             "whole_rollout_after_epoch_or_minibatch_spike", ADAPTIVE_KL,
         )
         self.micro_chunks = config["ppo"].get("sequences_per_microbatch", 1) if batched else 1
-        spatial_graphs = config["performance"].get("ppo_spatial_training_graphs", False)
-        if (spatial_graphs or os.environ.get("CIV5RL_PPO_SPATIAL_GRAPHS") == "1") and str(device).startswith("cuda") and batched:
+        if spatial_training_graphs_requested(config) and str(device).startswith("cuda") and batched:
             rows = self.micro_chunks * ppo_cfg["sequence_length"]
             size = policy.spatial_batch_size
             if size <= 0:

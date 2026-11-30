@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import os
 import pickle
 import random
 import statistics
@@ -16,7 +15,7 @@ import numpy as np
 import torch
 
 from civ5rl.engine.ppo.adam import grouped_optimizer, optimizer_for, uses_grouped_adam
-from civ5rl.engine.ppo.backend import BatchedBackend
+from civ5rl.engine.ppo.backend import BatchedBackend, spatial_training_graphs_requested
 from civ5rl.engine.ppo.core import encode_episode, update
 from civ5rl.engine.ppo.metrics import ADAPTIVE_KL, StepReplay
 from civ5rl.engine.ppo.storage import load_rollout
@@ -436,7 +435,7 @@ def run_benchmark(args, parser, config, inputs):
             "schema": 1,
             "conditions": conditions,
             "git_commit": commit,
-            "spatial_training_graphs": os.environ.get("CIV5RL_PPO_SPATIAL_GRAPHS") == "1",
+            "spatial_training_graphs": trial.on_cuda and spatial_training_graphs_requested(config),
             "working_diff_sha256": hashlib.sha256(execution_diff).hexdigest(),
             "baseline": str(args.baseline_result.resolve()) if baseline else None,
             "resident_replay_indices": config["performance"].get("ppo_resident_replay_indices", False),

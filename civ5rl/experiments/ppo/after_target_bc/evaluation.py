@@ -29,26 +29,21 @@ from civ5rl.protocols.evaluation_outcomes import collect_paired_outcomes
 from civ5rl.reporting.reports.ppo.after_target_bc import report
 
 
-def _paired_slices(out, baseline, candidate):
+def _paired_slices(baseline, candidate):
     slices = {}
     for opponent, section in (("cp", None), ("cpv2", "cpv2")):
-        def outcomes(entry):
-            series = entry[section] if section else entry
-            directory = series["runs"]["argmax"][opponent]["directory"]
-            return collect_paired_outcomes(out / directory, check_duplicates=True)
-
-        _, cases, before = outcomes(baseline)
-        _, paired, after = outcomes(candidate)
-        if cases != paired:
+        before = (baseline[section] if section else baseline)["case_outcomes"]
+        after = (candidate[section] if section else candidate)["case_outcomes"]
+        if before.keys() != after.keys() or any(row[:2] != after[key][:2] for key, row in before.items()):
             raise ValueError("Evaluation slices require exactly paired cases")
         slices[opponent] = {}
         for label, side, small in (("side_1", True, False), ("army_5_7", False, True),
                                    ("side_1_army_5_7", True, True)):
-            keys = [key for key, case in cases.items() if (not side or key.learner_side == 1)
-                    and (not small or 5 <= len(case["armies"][key.learner_side]) <= 7)]
-            counts = Counter((before[key], after[key]) for key in keys)
-            baseline_wdl = Counter(before[key] for key in keys)
-            candidate_wdl = Counter(after[key] for key in keys)
+            pairs = [(old, after[key][2]) for key, (learner_side, size, old) in before.items()
+                     if (not side or learner_side == 1) and (not small or 5 <= size <= 7)]
+            counts = Counter(pairs)
+            baseline_wdl = Counter(old for old, _ in pairs)
+            candidate_wdl = Counter(new for _, new in pairs)
             slices[opponent][label] = {
                 "baseline": {key: baseline_wdl[key] for key in "WDL"},
                 "candidate": {key: candidate_wdl[key] for key in "WDL"},
@@ -78,7 +73,6 @@ def development(config, plan, out, state, shuffle, clock=None):
                     purpose,
                 )
             cpv2 = evaluate(config, plan, out, state["latest"], purpose, opponent="cpv2") if three else None
-        state["evaluation_seconds"] += perf_counter() - started
         entry = {
             **result,
             "decisions": state["decisions"],
@@ -103,7 +97,7 @@ def development(config, plan, out, state, shuffle, clock=None):
                     gain_rule=experiment.get("early_gain_rule"),
                 )
             if config["ppo"].get("reward_profile") == LOSS_AVERSE_REWARD:
-                entry["paired_slices"] = _paired_slices(out, points["0"], entry)
+                entry["paired_slices"] = _paired_slices(points["0"], entry)
             for point in experiment["milestones"]:
                 if point <= state["decisions"]:
                     points.setdefault(str(point), entry)
@@ -131,6 +125,7 @@ def development(config, plan, out, state, shuffle, clock=None):
                 state["development_points"].setdefault(str(point), result["policy_hash"])
         if not three:
             check_development_gain(state, config)
+        state["evaluation_seconds"] += perf_counter() - started
         write_json(out / "state.json", state)
         report(config, out)
     finally:
@@ -232,7 +227,7 @@ def _confirm_three(config, plan, out, path, purpose):
             "cp": bot_comparison(out, baseline_cp, cp, "cp"),
             "cpv2": bot_comparison(out, baseline_cpv2, cpv2, "cpv2")}
     if config["ppo"].get("reward_profile") == LOSS_AVERSE_REWARD:
-        result["paired_slices"] = _paired_slices(out, result["baseline"], result["candidate"])
+        result["paired_slices"] = _paired_slices(result["baseline"], result["candidate"])
     return result
 
 

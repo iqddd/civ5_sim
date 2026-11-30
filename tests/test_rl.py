@@ -671,7 +671,8 @@ class RLTests(unittest.TestCase):
         for winner, side, expected in outcomes:
             self.assertEqual(learner_outcome(winner, side), expected)
         eval_summaries, diag_summaries = [], []
-        for profile in ("symmetric", "win_probability", "loss_averse_v1"):
+        for profile, rewards in (("symmetric", (1, 0, -1)), ("win_probability", (1, 0, 0)),
+                                 ("loss_averse_v1", (1, 0.25, 0))):
             episodes = [
                 {
                     "spec": {
@@ -709,13 +710,16 @@ class RLTests(unittest.TestCase):
                 }
                 for idx, (winner, side, _) in enumerate(outcomes)
             ]
+            self.assertEqual(tuple(e["result"]["reward"] for e in episodes), rewards)
             eval_summaries.append(summarize(episodes, samples=16)["greedy"])
             diag_summaries.append(outcome_summary(episodes))
         self.assertEqual(eval_summaries[0], eval_summaries[1])
+        self.assertEqual(eval_summaries[0], eval_summaries[2])
         self.assertEqual(eval_summaries[0]["wins"], 1)
         self.assertEqual(eval_summaries[0]["draws"], 1)
         self.assertEqual(eval_summaries[0]["losses"], 1)
         self.assertEqual(diag_summaries[0], diag_summaries[1])
+        self.assertEqual(diag_summaries[0], diag_summaries[2])
         self.assertEqual(diag_summaries[0]["wins"], 1)
         self.assertEqual(diag_summaries[0]["draws"], 1)
         self.assertEqual(diag_summaries[0]["losses"], 1)

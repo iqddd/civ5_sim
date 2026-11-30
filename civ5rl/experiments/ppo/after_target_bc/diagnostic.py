@@ -155,6 +155,7 @@ def _preserved_critic(policy, episodes, config, out, device):
                        for ep in selected)
     return {
         "outcomes": {key: outcomes[key] for key in ("W", "D", "L")},
+        "initial_checkpoint_sha256": file_sha256(out / "checkpoints/initial.pt"),
         **_compare_critics(policy, selected, config, out, device,
                            candidate=out / "checkpoints/update-0002.pt"),
     }
@@ -357,8 +358,11 @@ def _preserved_critic_pilot_report(out, rows, updates, config):
         raise ValueError("Preserved critic pilot requires three committed rollouts and pre-R3 critic metrics")
     r3 = rows["3"]
     rollout = read_json(out / "rollouts/latest.json")
+    initial_sha = r3.get("initial_checkpoint_sha256")
     if (r3["checkpoint_sha256"] != file_sha256(out / "checkpoints/update-0002.pt")
-            or rollout["update"] != 3 or r3["rollout_sha256"] != rollout["sha256"]):
+            or rollout["update"] != 3 or r3["rollout_sha256"] != rollout["sha256"]
+            or rollout["sha256"] != file_sha256(out / "rollouts/latest.pt")
+            or (initial_sha is not None and initial_sha != file_sha256(out / "checkpoints/initial.pt"))):
         raise ValueError("Pre-R3 critic metrics do not match the committed checkpoint and rollout")
     gate = _mse_ev_gate(r3["M4"], r3["after_R2"], rule=PRESERVED_CRITIC_GATE)
     critic_ok = gate["mse_passed"] and gate["ev_passed"]

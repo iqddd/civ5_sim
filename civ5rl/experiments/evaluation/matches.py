@@ -5,6 +5,7 @@ from __future__ import annotations
 from time import perf_counter
 from typing import Any
 
+from civ5rl.core.env import LOSS_AVERSE_REWARD
 from civ5rl.engine.evaluation.matches import run_policy_match
 from civ5rl.engine.runtime.shared import pool
 from civ5rl.experiments.evaluation.paired import run_chunked_pool
@@ -13,6 +14,7 @@ from civ5rl.protocols.turn_reset import validate_case
 from civ5rl.provenance.common import read_json, write_json
 from civ5rl.protocols.evaluation_outcomes import (
     MatchRow,
+    classify_outcome,
     match_summary,
     summarize_wdl,
 )
@@ -163,7 +165,8 @@ def _evaluate_target_scale(config, plan, out, path, purpose, *, opponent="cp"):
                 ),
             )
     summary = match_summary(directory, len(cases))
-    slices = _compute_evaluation_slices([read_json(path) for path in directory.glob("*/metrics.json")])
+    rows = [read_json(path) for path in directory.glob("*/metrics.json")]
+    slices = _compute_evaluation_slices(rows)
     result = {
         "checkpoint": path,
         "policy_hash": fingerprint,
@@ -174,6 +177,12 @@ def _evaluate_target_scale(config, plan, out, path, purpose, *, opponent="cp"):
         "runs": {"argmax": {opponent: {"directory": relative, "summary": summary}}},
         "slices": slices,
     }
+    if config.get("ppo", {}).get("reward_profile") == LOSS_AVERSE_REWARD:
+        outcomes = {row["case_hash"]: [row["side"], row["army_size"], classify_outcome(row["winner"], row["side"])]
+                    for row in rows}
+        if len(outcomes) != len(cases):
+            raise ValueError("Paired evaluation outcomes require distinct case hashes")
+        result["case_outcomes"] = outcomes
     cache[key] = result
     write_json(out / "evaluations.json", cache)
     print(f"Evaluation {purpose}: {summary}; wall={result['seconds']:.1f}s", flush=True)
