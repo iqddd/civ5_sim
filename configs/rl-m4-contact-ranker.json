@@ -1,0 +1,12 @@
+{
+  "kind": "rl01.contact_ranker",
+  "output": "artifacts/rl/m4-contact-ranker",
+  "source_config": "configs/rl-ppo-m4-round-exchange-v2.json",
+  "parent": "artifacts/rl/ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts/checkpoints/update-0088.pt",
+  "parent_sha256": "22509409d867c6378974ea5adf18ad20baaa2e3cbfe0a6d39d4c984b5ae86693",
+  "target_manifest": "artifacts/rl/cpv2/two-visible-compact/manifest.json",
+  "manifest_sha256": "546fff6da4aa8a16a3a5cafea0a5ffa33edc520dabf0bd0823dcc63ec267a9e5",
+  "epochs": 100,
+  "training_seconds": 1800,
+  "spatial_microbatch": 8
+}

@@ -163,6 +163,7 @@ def main(argv=None, *, root=ROOT):
             "rl01.rollout_comparison",
             "rl01.rollout_comparison_collection",
             "rl01.turn_comparison_fit",
+            "rl01.contact_ranker",
         }
         if args.mode == "resume":
             if kind in comparison_kinds and not has_progress:
@@ -181,7 +182,7 @@ def main(argv=None, *, root=ROOT):
         command = [
             sys.executable,
             runner_script,
-            "resume" if kind == "rl01.rollout_comparison" else
+            "resume" if kind in {"rl01.rollout_comparison", "rl01.contact_ranker"} else
             "collect" if kind == "rl01.rollout_comparison_collection" and args.mode == "run" else
             "train" if kind == "rl01.turn_comparison_fit" and args.mode == "run" else args.mode,
             "--config",

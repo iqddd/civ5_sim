@@ -522,13 +522,13 @@ class _PolicyExecutor:
             return x[:1], context[:1]
         return policy.spatial_runner(batch)
 
-    def score_heads(self, policy, batch, x, h, *, compute_value):
+    def score_heads(self, policy, batch, x, h, *, compute_value, return_actions=False):
         with policy.autocast(x):
-            return self._score_heads(policy, batch, x, h, compute_value=compute_value)
+            return self._score_heads(policy, batch, x, h, compute_value=compute_value, return_actions=return_actions)
 
-    def _score_heads(self, policy, batch, x, h, *, compute_value):
+    def _score_heads(self, policy, batch, x, h, *, compute_value, return_actions=False):
         if self.heads_runner is None:
-            return policy.heads(batch, x, h, compute_value=compute_value)
+            return policy.heads(batch, x, h, compute_value=compute_value, return_actions=return_actions)
         action_keys = ("sources", "targets", "action_features", "action_mask")
         if policy.variant_spec.attack_preview:
             action_keys += ("attack_preview",)
@@ -543,8 +543,11 @@ class _PolicyExecutor:
                 value = action_batch[key]
                 fill = -1 if key in ("sources", "targets") else 0
                 action_batch[key] = torch.cat((value, torch.full_like(value, fill)), 1)
-        logits, value = self.heads_runner(action_batch, x, h, compute_value=compute_value)
-        return logits[:num_rows, :num_actions], value[:num_rows] if compute_value else None
+        logits, value, *features = self.heads_runner(
+            action_batch, x, h, compute_value=compute_value, return_actions=return_actions
+        )
+        outputs = logits[:num_rows, :num_actions], value[:num_rows] if compute_value else None
+        return (*outputs, features[0][:num_rows, :num_actions]) if return_actions else outputs
 
     def run_recurrent_memory(self, policy, context_embedding, lengths, hidden, *, return_sequence):
         # CUDA autocast can select FP16 for cuDNN RNN even inside BF16 autocast.
@@ -573,15 +576,16 @@ class ActionAttention(nn.Module):
 
     num_heads = 4
 
-    def __init__(self):
+    def __init__(self, *, zero_output=True):
         super().__init__()
         self.norm = nn.LayerNorm(HEX_DIM)
         self.q_proj = nn.Linear(HEX_DIM, HEX_DIM)
         self.k_proj = nn.Linear(HEX_DIM, HEX_DIM)
         self.v_proj = nn.Linear(HEX_DIM, HEX_DIM)
         self.out_proj = nn.Linear(HEX_DIM, HEX_DIM)
-        nn.init.zeros_(self.out_proj.weight)
-        nn.init.zeros_(self.out_proj.bias)
+        if zero_output:
+            nn.init.zeros_(self.out_proj.weight)
+            nn.init.zeros_(self.out_proj.bias)
 
     def forward(self, actions, mask):
         batch_size, count, _ = actions.shape
@@ -791,8 +795,8 @@ class Policy(nn.Module):
             spatial_runner=spatial_runner,
         )
 
-    def score_heads(self, batch, x, h, *, compute_value=True):
-        return self._executor.score_heads(self, batch, x, h, compute_value=compute_value)
+    def score_heads(self, batch, x, h, *, compute_value=True, return_actions=False):
+        return self._executor.score_heads(self, batch, x, h, compute_value=compute_value, return_actions=return_actions)
 
     def _check_sequences(self, batch_size, lengths, hidden):
         if (
@@ -888,7 +892,7 @@ class Policy(nn.Module):
             )
         return x, context_embedding
 
-    def heads(self, batch, x, h, *, compute_value=True, return_value_features=False):
+    def heads(self, batch, x, h, *, compute_value=True, return_value_features=False, return_actions=False):
         b, n, _ = x.shape
         offsets = torch.arange(b, device=x.device)[:, None] * n
         flat = x.reshape(b * n, self.hex_dim)
@@ -922,7 +926,8 @@ class Policy(nn.Module):
                     actions = self.action_attention(actions, mask)
                 scores = self.action[2](actions)
             else:
-                scores = self.action(action_input.float())
+                actions = self.action[1](self.action[0](action_input.float()))
+                scores = self.action[2](actions)
             logits = scores.squeeze(-1).masked_fill(~mask, -torch.inf)
             value = None
             if compute_value and self.variant_spec.action_context:
@@ -935,7 +940,7 @@ class Policy(nn.Module):
                          else self._value_with_context(h.float(), context))
             elif compute_value:
                 value = self.value(h.float()).squeeze(-1)
-        return logits, value
+        return (logits, value, actions) if return_actions else (logits, value)
 
     def value_from_features(self, features):
         if not self.variant_spec.action_context:
@@ -956,7 +961,17 @@ class Policy(nn.Module):
             raise ValueError(f"Hidden state must have shape (1, {batch_size}, {self.hidden_size})")
 
     def forward(self, batch, hidden=None, *, sequence=False, compute_value=True):
+        return self._forward(batch, hidden, sequence=sequence, compute_value=compute_value)
+
+    def action_representations(self, batch, hidden=None):
+        """Expose actor features from the same pass and recurrence as regular decisions."""
+        logits, _, hidden, x, actions = self._forward(batch, hidden, compute_value=False, return_actions=True)
+        return logits, hidden, x, actions
+
+    def _forward(self, batch, hidden=None, *, sequence=False, compute_value=True, return_actions=False):
         if not self.is_recurrent:
+            if return_actions:
+                raise ValueError("Action representations require a recurrent policy")
             return self.forward_sequences(batch, [len(batch["cells"])], hidden, compute_value=compute_value)
         self._check_hidden(hidden, 1 if sequence else len(batch["cells"]))
         x, context_embedding = self.encode_spatial(batch)
@@ -965,8 +980,8 @@ class Policy(nn.Module):
         with torch.autocast(context_embedding.device.type, enabled=False):
             output, hidden = self.memory(recurrent_input.float(), None if hidden is None else hidden.float())
         h = output[:, 0] if sequence else output[0]
-        logits, value = self.score_heads(batch, x, h, compute_value=compute_value)
-        return logits, value, hidden
+        logits, value, *features = self.score_heads(batch, x, h, compute_value=compute_value, return_actions=return_actions)
+        return (logits, value, hidden, x, features[0]) if return_actions else (logits, value, hidden)
 
 
 def distribution_stats(logits, indices, *, entropy_grad=True):

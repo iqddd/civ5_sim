@@ -639,6 +639,14 @@ python tools/run_comparison.py resume --config CONFIG
 одной команды и оба условия допуска. Исходный стенд задаётся полем
 `source_diagnostic`.
 
+Для нового опыта сравнения команд M4 используйте
+`configs/rl-m4-contact-ranker.json` с `run_comparison.py`. Фаза `precheck`
+требует отдельный `--out`. Фазы `prepare`, `collect`, `train`, `evaluate`
+выполняют отдельные этапы. `resume` проходит их от сохранённой границы до
+отчёта. На Vast `remote_rl.py launch --mode run` запускает полный цикл.
+Ход сбора записывается в `collection.json`, метрики NVML в `telemetry/`,
+отбор и окончательный допуск в `selected.json` и `confirmation.json`.
+
 ### Измерение CPU/GPU сравнительного цикла
 
 ```powershell

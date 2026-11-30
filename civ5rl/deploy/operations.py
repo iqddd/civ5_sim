@@ -28,6 +28,7 @@ CAPABILITIES = {
     "rl01.rollout_comparison_collection": {"run", "tune", "resume"},
     "rl01.rollout_comparison": {"run", "resume"},
     "rl01.turn_comparison_fit": {"run", "resume"},
+    "rl01.contact_ranker": {"run", "resume"},
     "rl01.ppo_after_target_bc": {"run", "tune", "resume", "profile"},
     "rl01.ppo_target_scale": {"run", "resume"},
     "rl01.ppo_scale_up": {"run"},
@@ -211,7 +212,7 @@ def package(
     deployment = {
         "schema": 2,
         "archive_transport": 1,
-        "final_run_bundle": 1,
+        "final_run_bundle": int(resolved_config.get("kind") != "rl01.contact_ranker"),
         "input_packets": input_packets,
         "input_packet_files": input_packet_files,
         "kind": resolved_config["kind"],
@@ -864,7 +865,8 @@ def pull(directory, *, delete_instance=False, transport=None):
                 from civ5rl.reporting.snapshots.audit_report import audit_run
 
                 audit = audit_run(destination, audit_dir)
-                if audit["status"] == "passed" and _read(destination / "status.json").get("status") in ("complete", "completed", "finished", "closed"):
+                if (deployment["kind"] != "rl01.contact_ranker" and audit["status"] == "passed"
+                        and _read(destination / "status.json").get("status") in ("complete", "completed", "finished", "closed")):
                     from civ5rl.engine.evaluation.storage import archive_evaluations
 
                     archive_evaluations(destination)
@@ -900,6 +902,8 @@ def pull(directory, *, delete_instance=False, transport=None):
                 return {**receipt, "instance_deleted": True}
             if mode == "profile":
                 mandatory_ok = profile_verified
+            elif deployment["kind"] == "rl01.contact_ranker":
+                mandatory_ok = exit_code == 0 and audit["status"] == "passed"
             else:
                 mandatory_ok = (
                     exit_code == 0

@@ -133,6 +133,15 @@ def main():
             "history microbatch and compile options apply only to whole-turn fitting"
         )
 
+    if kind == "rl01.contact_ranker":
+        if args.runtime_config is not None or runtime_options.keys() - {"workers"}:
+            parser.error("contact ranker accepts --workers only")
+        if args.phase == "precheck":
+            _check_output(parser, args, config)
+        from civ5rl.experiments.comparison.contact_ranker import run
+
+        return run(args.phase, config, (args.out or ROOT / config["output"]).resolve(), args.workers)
+
     if kind == "rl01.turn_comparison_collection":
         protocol = config.get("protocol")
         if args.phase not in ("prepare", "precheck", "collect", "resume") and not (
