@@ -2,6 +2,7 @@
   "schema": 1,
   "baseline_single_thread": 2067,
   "minimum_score": 1250,
+  "preferred_machine_id": 154209,
   "processors": [
     {
       "name": "12th Gen Core™ i3-12100",

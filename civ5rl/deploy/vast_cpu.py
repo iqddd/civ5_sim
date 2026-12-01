@@ -16,10 +16,9 @@ def normalize_cpu(name):
     return " ".join(name.split())
 
 
-def cpu_ratings(document):
+def cpu_ratings(processors):
     ratings = {}
-    data = json.loads(Path(document).read_text(encoding="utf-8"))
-    for item in data["processors"]:
+    for item in processors:
         name, score = normalize_cpu(item["name"]), item["single_thread"]
         if name in ratings or (score is not None and (type(score) is not int or score <= 0)):
             raise ValueError(f"Invalid/duplicate CPU rating: {item['name']}")
@@ -70,9 +69,13 @@ def rent(argv):
     sys.modules[spec.name] = manager
     spec.loader.exec_module(manager)
     if args.cpu_score_min is not None or args.min_vram_gib is not None:
+        document = Path(__file__).resolve().parents[2] / "configs/vast-cpu-ratings.json"
+        data = json.loads(document.read_text(encoding="utf-8")) if args.cpu_score_min is not None else {}
+        preferred = data.get("preferred_machine_id")
+        if sort_by == "single-thread" and preferred is not None:
+            stock_args = ["--preferred-machine-id", str(preferred), *stock_args]
         config = manager.config_from_args(manager.parser().parse_args(["create", *stock_args]))
         select = manager.select_candidates
-        document = Path(__file__).resolve().parents[2] / "configs/vast-cpu-ratings.json"
 
         def filtered(offers, banned):
             affordable = [o for o in select(offers, banned) if manager.price_allowed(o.get("dph_total"), config)]
@@ -81,7 +84,7 @@ def rent(argv):
             if args.cpu_score_min is None:
                 return affordable
             try:
-                ratings = cpu_ratings(document)
+                ratings = cpu_ratings(data["processors"])
                 admitted = admit_offers(affordable, ratings, args.cpu_score_min)
                 if sort_by != "price":
                     rating = offer_single_thread if sort_by == "single-thread" else offer_cpu_score
