@@ -104,6 +104,13 @@ Development, additional validation, sampling и argmax нельзя объеди
 Базовые победы на Development-512 составляют 224, 326 и 401 против
 CPv2.06, исторического CPv2 и CP соответственно.
 
+[Пилот RTX 5090](../artifacts/rl/ppo-m5-stage2-pilot/pilot-report.json)
+прошёл допуск с 60 принятыми шагами в каждом из трёх роллаутов.
+На 8 076 позициях R3 MSE критика снизилась с 0,12842 до 0,11654,
+explained variance выросла с 0,50168 до 0,53096.
+[Профиль полного этапа](../configs/rl-ppo-m5-stage2-5090.json) задаёт
+8700 активных секунд по [замеру пилота](../artifacts/rl/ppo-m5-stage2-pilot/stage2-budget.json).
+
 ## Тактический ИИ и отдельные исследования
 
 <a id="combat-ai-и-отдельные-исследования"></a>
