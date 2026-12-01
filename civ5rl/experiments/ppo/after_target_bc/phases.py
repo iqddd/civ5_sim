@@ -108,7 +108,10 @@ def _step_collect_phase(
     if not episodes:
         state["stop_reason"] = "active_time_limit"
         return None, critic_started
-    summary = summarize_rollout(episodes)
+    summary = summarize_rollout(
+        episodes,
+        record_sampling_metrics=config["experiment"].get("record_sampling_metrics", False),
+    )
     record_collection(state, summary, config)
     state["next_episode"] = following
     state["collection"] = timing

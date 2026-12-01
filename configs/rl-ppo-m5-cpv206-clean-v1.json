@@ -20,6 +20,7 @@
   },
   "experiment": {
     "early_gain_min_wins": 244,
+    "record_sampling_metrics": true,
     "training_namespace": "ppo_m5_clean_v1_training",
     "shuffle_namespace": "ppo_m5_clean_v1_shuffle",
     "torch_namespace": "ppo_m5_clean_v1_torch",
