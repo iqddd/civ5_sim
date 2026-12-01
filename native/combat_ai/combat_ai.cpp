@@ -126,7 +126,7 @@ static int32_t run_plan(CaiContext* context, const CaiSearchRequest* request, in
   if (!context || !request || !result || capacity < 0 ||
       (capacity && !assignments)) return CAI_BAD_ARGUMENT;
   try {
-    if (!valid_request(*request) || mode < -1 || mode > CAI_FORMATION_RANGED_SUPPORT) return CAI_OK;
+    if (!valid_request(*request) || mode < -1 || mode > CAI_SCREEN) return CAI_OK;
     if (request->expected_turn != request->state->turn ||
         request->side != request->state->active_side) {
       result->reason = CAI_TURN_CHANGED;
@@ -137,7 +137,7 @@ static int32_t run_plan(CaiContext* context, const CaiSearchRequest* request, in
       if (request->aggression_override) config.aggression = request->aggression_override - 1;
       auto* trace = context->workspace.trace.enabled ? &context->workspace.trace : nullptr;
       auto* map_cache = &context->workspace.map_cache;
-      auto plan = mode < 0 ? combat_ai::find_assignments(context->workspace, config, *request)
+      auto plan = (mode < 0 || mode == CAI_SCREEN) ? combat_ai::find_assignments(context->workspace, config, *request, mode == CAI_SCREEN)
                  : mode >= CAI_FORMATION ? combat_ai::formation_plan(*request, *map_cache, static_cast<CaiSupportMode>(mode))
                  : mode == CAI_RECOVERY ? combat_ai::recovery_assignments(*request,context->workspace.diagnostics,trace,map_cache)
                  : combat_ai::support_assignments(*request, mode, trace, map_cache);
@@ -159,7 +159,7 @@ int32_t cai_search(CaiContext* context, const CaiSearchRequest* request,
 int32_t cai_support(CaiContext* context, const CaiSearchRequest* request, int32_t mode,
                     CaiAssignment* assignments, int32_t capacity, CaiSearchResult* result) {
   CAI_PROFILE_SCOPE(SupportCall);
-  if (mode < CAI_HEAL_BEFORE || mode > CAI_FORMATION_RANGED_SUPPORT) {
+  if (mode < CAI_HEAL_BEFORE || mode > CAI_SCREEN) {
     if (context) context->workspace.diagnostics = {};
     if (result) *result = {CAI_INVALID_REQUEST, 0, {0,0,0,0,0}};
     return CAI_BAD_ARGUMENT;
@@ -192,14 +192,38 @@ int32_t cai_attack_candidates(const CaiContext* context, const CaiSearchRequest*
   catch (...) { return CAI_INTERNAL_ERROR; }
 }
 
-int32_t cai_assess_plan(CaiContext* context, const CaiBattleState* board, int32_t target,
-                        const CaiAssignment* plan, int32_t count, double* score) {
+static int32_t assess_plan(CaiContext* context, const CaiBattleState* board, int32_t target,
+                        const CaiAssignment* plan, int32_t count, double* score, bool guarded) {
   if (!context || !board || !score || count < 0 || (count && !plan)) return CAI_BAD_ARGUMENT;
   CaiSearchRequest request{board, board->active_side, board->turn, target, nullptr, 0,
                            {0, -1, nullptr, 0}, 0};
   try {
     if (!valid_request(request)) return CAI_BAD_ARGUMENT;
-    *score = combat_ai::assess_plan(request, context->workspace.map_cache, plan, count);
+    *score = combat_ai::assess_plan(request, context->workspace.map_cache, plan, count, guarded);
+    return CAI_OK;
+  } catch (...) { return CAI_INTERNAL_ERROR; }
+}
+int32_t cai_assess_plan(CaiContext* context, const CaiBattleState* board, int32_t target,
+                        const CaiAssignment* plan, int32_t count, double* score) {
+  return assess_plan(context,board,target,plan,count,score,false);
+}
+int32_t cai_assess_guarded_plan(CaiContext* context, const CaiBattleState* board, int32_t target,
+                        const CaiAssignment* plan, int32_t count, double* score) {
+  return assess_plan(context,board,target,plan,count,score,true);
+}
+
+
+int32_t cai_continuation_matches(CaiContext* context, const CaiBattleState* board,
+                                 const CaiAssignment* orders, int32_t count,
+                                 const int32_t* expected_hp, int32_t hp_count, int32_t* matches) {
+  if (!context || !board || !matches || !expected_hp || hp_count != board->unit_count ||
+      count < 0 || (count && !orders)) return CAI_BAD_ARGUMENT;
+  CaiSearchRequest request{board, board->active_side, board->turn, 0, nullptr, 0,
+                           {0, -1, nullptr, 0}, 0};
+  try {
+    if (!valid_request(request)) return CAI_BAD_ARGUMENT;
+    *matches = combat_ai::continuation_matches(request, context->workspace.map_cache, orders,
+                                               count, expected_hp);
     return CAI_OK;
   } catch (...) { return CAI_INTERNAL_ERROR; }
 }

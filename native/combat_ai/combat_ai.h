@@ -24,7 +24,7 @@ enum CaiAssignmentKind {
   CAI_RESTART, CAI_SWAP, CAI_SWAP_REVERSE, CAI_FINISH_TEMP
 };
 enum CaiMovementRole { CAI_ROLE_NONE, CAI_FIRST_LINE, CAI_SECOND_LINE, CAI_THIRD_LINE };
-enum CaiSupportMode { CAI_HEAL_BEFORE, CAI_HEAL_AFTER, CAI_APPROACH, CAI_RECOVERY, CAI_FORMATION, CAI_FORMATION_RESPONSE, CAI_FORMATION_RANGED_SUPPORT };
+enum CaiSupportMode { CAI_HEAL_BEFORE, CAI_HEAL_AFTER, CAI_APPROACH, CAI_RECOVERY, CAI_FORMATION, CAI_FORMATION_RESPONSE, CAI_FORMATION_RANGED_SUPPORT, CAI_GUARDED_FORMATION, CAI_SCREEN };
 enum CaiRecoveryKind { CAI_RECOVERY_NONE, CAI_RECOVERY_ATTACK, CAI_RECOVERY_RETREAT, CAI_RECOVERY_WAIT };
 enum { CAI_ABI = 8, CAI_NO_ID = -1, CAI_MAX_SELECTED = 13, CAI_FIXED_ROLL = 600 };
 
@@ -126,6 +126,14 @@ CAI_API int32_t cai_attack_candidates(const CaiContext*, const CaiSearchRequest*
    visible replies as a hold. No access to the live RNG or search workspace. */
 CAI_API int32_t cai_assess_plan(CaiContext*, const CaiBattleState*, int32_t target,
                                const CaiAssignment*, int32_t count, double* score);
+CAI_API int32_t cai_assess_guarded_plan(CaiContext*, const CaiBattleState*, int32_t target,
+                               const CaiAssignment*, int32_t count, double* score);
+
+/* Compare the remaining public orders under forecast vs observed HP. A negative
+   HP entry leaves that unit unchanged. No branches are searched. */
+CAI_API int32_t cai_continuation_matches(CaiContext*, const CaiBattleState*, const CaiAssignment*,
+                                         int32_t count, const int32_t* expected_hp, int32_t hp_count,
+                                         int32_t* matches);
 
 #ifdef __cplusplus
 }

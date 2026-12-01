@@ -450,6 +450,86 @@ Choice exchange_search(State &root, const CaiSearchRequest &request,
     best = deploy_ranged_support(root, request.target, eligible, best);
   return best;
 }
+// A visible enemy can contribute once to a concentrated attack. Use the
+// total for fragile units, including attacks from a reachable firing origin.
+double strike_risk(State &s, const Threats &threats, int id, int tile) {
+  Unit &u=s.units[id];
+  int home=u.tile;
+  u.tile=tile;
+  double total=0;
+  for (auto [enemy, origin]:threats[tile]) {
+    Unit &v=s.units[enemy];
+    if (!v.hp) continue;
+    int from=v.tile;
+    v.tile=origin;
+    total+=s.combat(enemy,id,ranged[v.type]!=0,true).damage;
+    v.tile=from;
+  }
+  u.tile=home;
+  return total;
+}
+
+// A formation order can expose a unit to several attacks even though each
+// individual exchange is favorable. Compare the threatened position with
+// holding or withdrawing the endangered unit on the same public board.
+Choice protected_formation(State &state, const CaiSearchRequest &request) {
+  const Action end{END_TURN, -1, -1};
+  Choice deployment = search(state, request);
+  int allies = 0, enemies = 0;
+  for (const Unit &u : state.units) {
+    if (u.hp) {
+      allies += u.side == state.side;
+      enemies += u.side != state.side;
+    }
+  }
+  // An exchange rollout enumerates orders for both armies at each ply.
+  // Keep the cheaper deployment estimate for dense engagements.
+  if (allies * enemies <= 42)
+    deployment = exchange_search(state, request, deployment, CAI_FORMATION_RANGED_SUPPORT);
+  if (!enemies) return deployment;
+
+  const Action proposed = deployment.action;
+  if (proposed.kind != END_TURN && proposed.kind != MOVE) return deployment;
+
+  auto risk_after = [&](int id, int tile) {
+    State branch = state;
+    if (tile != branch.units[id].tile) branch.step({MOVE, id, tile});
+    // Compute fresh enemy routes after vacating the old blocking tile and
+    // changing zones of control. Holding can also heal or fortify the defender.
+    branch.step(end);
+    branch.side = state.side;  // threat_map selects enemies relative to this side.
+    auto threats = threat_map(branch);
+    return strike_risk(branch, threats, id, tile) - branch.units[id].hp;
+  };
+  for (int i = 0; i < request.selected_count; ++i) {
+    int id = request.selected_units[i];
+    const Unit &u = state.units[id];
+    if (proposed.kind == MOVE && proposed.unit != id) continue;
+    int tile = proposed.kind == MOVE ? proposed.target : u.tile;
+    double initial_risk = risk_after(id, tile);
+    if (initial_risk < 0) continue;
+
+    std::vector<int> remaining, previous;
+    state.paths(id, remaining, previous);
+    int safest = tile;
+    double best_margin = initial_risk;
+    double best_position = position(state, id, tile, request.target);
+    for (int to = 0; to < int(remaining.size()); ++to) {
+      if (to == tile || remaining[to] < 0 || (to != u.tile && state.occupied[to] >= 0)) continue;
+      double margin = risk_after(id, to);
+      double posture = position(state, id, to, request.target);
+      if (margin < best_margin || (margin == best_margin && posture > best_position)) {
+        best_margin = margin;
+        best_position = posture;
+        safest = to;
+      }
+    }
+    if (safest != tile)
+      return {best_position, safest == u.tile ? Action{SKIP, id, -1} : Action{MOVE, id, safest}};
+  }
+  return deployment;
+}
+
 State public_position(const CaiSearchRequest &r, MapCache &cache) {
   make_rules_adapter(*r.state, r.side, &cache);
   State state(cache.geometry);
@@ -475,9 +555,55 @@ State public_position(const CaiSearchRequest &r, MapCache &cache) {
 }
 } // namespace
 
+// Replay only the issued line, with the same deterministic damage rolls in both
+// branches. Incoming HP may change the next attack's strength as well as a kill.
+bool continuation_matches(const CaiSearchRequest &r, MapCache &cache, const CaiAssignment *orders,
+                          int count, const int32_t *expected_hp) {
+  State actual = public_position(r, cache);
+  State forecast = actual;
+  for (int id = 0; id < int(forecast.units.size()); ++id) {
+    if (expected_hp[id] < 0) continue;
+    if (!forecast.units[id].hp || expected_hp[id] < 1 || expected_hp[id] > 100) return false;
+    forecast.units[id].hp = expected_hp[id];
+  }
+  for (int i = 0; i < count; ++i) {
+    const auto &order = orders[i];
+    int kind;
+    switch (order.kind) {
+      case CAI_RESTART: return true;
+      case CAI_RANGED: kind = RANGED; break;
+      case CAI_MELEE: kind = MELEE; break;
+      case CAI_MOVE: kind = MOVE; break;
+      case CAI_SWAP: kind = SWAP; break;
+      case CAI_FINISH: kind = SKIP; break;
+      default: continue;
+    }
+    int id = order.unit;
+    if (id < 0 || id >= int(actual.units.size())) return false;
+    if (kind == SKIP && (!actual.units[id].hp || !actual.units[id].moves || actual.units[id].waiting))
+      continue;
+    if (actual.units[id].tile != order.from_tile) return false;
+    Action action{kind, id, order.command_target};
+    int victim = -1;
+    if (kind == RANGED || kind == MELEE) {
+      if (action.target < 0 || action.target >= int(actual.occupied.size())) return false;
+      victim = actual.occupied[action.target];
+      if (victim < 0) return false;
+    }
+    if (forecast.step(action).code != OK || actual.step(action).code != OK) return false;
+    if (victim >= 0 && ((!actual.units[victim].hp) != (order.killed_unit == victim) ||
+                        bool(actual.units[victim].hp) != bool(forecast.units[victim].hp))) return false;
+    const auto &u = actual.units[id], &v = forecast.units[id];
+    if (bool(u.hp) != bool(v.hp) || u.tile != v.tile || u.moves != v.moves) return false;
+  }
+  return true;
+}
+
 double assess_plan(const CaiSearchRequest &r, MapCache &cache,
-                   const CaiAssignment *plan, int count) {
+                   const CaiAssignment *plan, int count, bool guarded) {
   State state = public_position(r, cache);
+  std::vector<int> staging_origins;
+  if (guarded) staging_origins.assign(state.units.size(), -1);
   for (int i = 0; i < count; ++i) {
     const auto &a = plan[i];
     if (a.kind == CAI_RESTART) break;
@@ -493,8 +619,32 @@ double assess_plan(const CaiSearchRequest &r, MapCache &cache,
     if (a.unit < 0 || a.unit >= int(state.units.size())) break;
     const auto &u = state.units[a.unit];
     if (kind == SKIP && (!u.moves || u.waiting || !u.hp)) continue;
+    if (guarded && kind == MOVE && ranged[u.type] && staging_origins[a.unit] < 0)
+      staging_origins[a.unit] = u.tile;
     if (u.tile != a.from_tile || state.step({kind, a.unit, a.command_target}).code != OK)
       break;
+  }
+  double exposure = 0, firing_support = 0;
+  if (guarded) {
+    auto threats = threat_map(state);
+    for (int id = 0; id < int(state.units.size()); ++id) {
+      const Unit &u = state.units[id];
+      if (u.hp && u.side == r.side) {
+        double incoming = strike_risk(state, threats, id, u.tile);
+        exposure = std::max(exposure, std::clamp(incoming - u.hp + 10., 0., 60.));
+        // Value a newly opened firing lane for a second archer supporting an
+        // ally already committed this turn. The next shot is only prospective.
+        int from = staging_origins[id];
+        if (from >= 0 && !u.attacked && incoming < u.hp && !covers_enemy(state, from) &&
+            covers_enemy(state, u.tile)) {
+          bool engaged = std::any_of(state.units.begin(), state.units.end(), [&](const Unit &other) {
+            return &other != &u && other.hp && other.side == u.side && other.acted &&
+                   state.g->distance(other.tile, u.tile) <= 2;
+          });
+          if (engaged) firing_support += 0.3 * next_shot(state, id, r.target);
+        }
+      }
+    }
   }
   State hold = state;
   hold.step({END_TURN, -1, -1});
@@ -503,12 +653,13 @@ double assess_plan(const CaiSearchRequest &r, MapCache &cache,
     play_turn(state, r.target, false);
     value = std::max(value, exchange_value(state, r.side, r.target));
   }
-  return value;
+  return value - 2 * exposure + firing_support;
 }
 
 Plan formation_plan(const CaiSearchRequest &r, MapCache &cache, CaiSupportMode mode) {
   State state = public_position(r, cache);
-  auto best = exchange_search(state, r, search(state, r), mode);
+  auto best = mode == CAI_GUARDED_FORMATION ? protected_formation(state, r)
+                                            : exchange_search(state, r, search(state, r), mode);
   Plan plan{{}, {CAI_COMPLETED, 0, {}}};
   auto cmd = best.action;
   if (cmd.kind == END_TURN) {
@@ -517,6 +668,9 @@ Plan formation_plan(const CaiSearchRequest &r, MapCache &cache, CaiSupportMode m
       plan.assignments.push_back(
           {CAI_FINISH, u.id, u.tile, u.tile, u.moves, 0, 0, 0, 0, -1, -1});
     }
+  } else if (cmd.kind == SKIP) {
+    const auto &u = state.units[cmd.unit];
+    plan.assignments.push_back({CAI_FINISH, cmd.unit, u.tile, u.tile, u.moves, 0, 0, 0, 0, -1, -1});
   } else {
     int tile = state.units[cmd.unit].tile;
     int victim = state.occupied[cmd.target];

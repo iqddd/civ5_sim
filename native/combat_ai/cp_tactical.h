@@ -111,6 +111,7 @@ public:
   std::vector<int> initial_enemies;
   std::vector<SlotIdx> active_order;
   float bias = 1.f;
+  bool screen = false;
   // Root units own the last-turn history. It is fixed throughout this search.
   CpTactics(const RulesAdapter &, const Branch &, const CaiConfig &, const CaiSearchRequest &);
   // One-shot setup. Reinitializing the same search context is an invariant error.

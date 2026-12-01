@@ -44,6 +44,7 @@ class CPAgent:
     """Sequential army tasks, wide exploration, and one simulator Action per call."""
 
     formation_mode = SupportMode.FORMATION
+    retain_damage_rolls = False
 
     def __init__(self, config: SearchConfig | None = None):
         self.config = SearchConfig() if config is None else config
@@ -90,6 +91,7 @@ class CPAgent:
         self._new_turn()
 
     def _new_turn(self):
+        self._continuation_hp = {}
         self._queue = deque()
         self._pending = None
         self._group = None
@@ -369,6 +371,7 @@ class CPAgent:
         return events
 
     def _cancel(self, reason):
+        self._continuation_hp.clear()
         self._queue.clear()
         self._pending = None
         self._replan = True
@@ -610,6 +613,12 @@ class CPAgent:
             self._cancel("missing_action_result")
         if self._last_observation is not None and observation != self._last_observation:
             self._cancel("state_changed")
+        if self._continuation_hp:
+            if not planning.continuation_matches(tuple(self._queue), self._continuation_hp):
+                self._cancel("continuation_changed")
+            else:
+                self._event("continuation_kept", queued=len(self._queue))
+            self._continuation_hp.clear()
         if self._done:
             return self._end("task_already_finished")
         own = {u["id"]: u for u in observation["units"] if u["side"] == self.side}
@@ -776,13 +785,16 @@ class CPAgent:
         old = {u["id"]: u for u in before["units"]}
         now = {u["id"]: u for u in observation["units"]}
         reason = None
+        damage_changed = result.damage != a.damage or result.retaliation != a.self_damage
+        keep_roll = self.retain_damage_rolls and a.kind in (K.RANGED, K.MELEE)
+        predicted_hp = {}
         if action != expected_action or not result.ok:
             reason = "command_failed"
         elif observation["turn"] != before["turn"] or observation["active_side"] != self.side:
             reason = "turn_changed"
         elif any(u["side"] != self.side and u["id"] not in old for u in now.values()):
             reason = "new_contact"
-        elif result.damage != a.damage or result.retaliation != a.self_damage:
+        elif damage_changed and not keep_roll:
             reason = "damage_changed"
         else:
             expected = {}
@@ -813,18 +825,34 @@ class CPAgent:
                     reason = "target_changed"
                 else:
                     remaining = max(0, defender["hp"] - a.damage)
+                    if keep_roll:
+                        predicted_kill = defender["id"] == a.killed_unit
+                        if predicted_kill != (defender["id"] not in now):
+                            reason = "casualties_changed"
+                        # The plan records the kill explicitly. Earlier rolls may
+                        # already have changed the HP before this queued strike.
+                        remaining = 0 if predicted_kill else max(1, remaining)
                     expected[defender["id"]] = {"hp": remaining} if remaining else None
             for uid, values in expected.items():
+                if keep_roll and ((values is None) != (uid not in now)):
+                    reason = "casualties_changed"
+                    break
+                if keep_roll and damage_changed and values is not None and values["hp"] != now[uid]["hp"]:
+                    predicted_hp[uid] = values["hp"]
+                    values["hp"] = now[uid]["hp"]
                 if values is None:
                     matches = uid not in now
                 else:
                     matches = uid in now and all(now[uid].get(k) == v for k, v in values.items())
                 if not matches:
-                    reason = "state_changed"
+                    reason = reason or "state_changed"
                     break
             if reason is None and a.kind == K.MOVE and a.to_tile != a.command_target:
                 reason = "movement_interrupted"
-        self._event("action_result", action=asdict(action), reason=reason or "matched")
+        if reason is None and predicted_hp and any(order.kind in (K.MELEE, K.RANGED) for order in self._queue):
+            self._continuation_hp = predicted_hp
+        self._event("action_result", action=asdict(action),
+                    reason=reason or ("damage_roll" if damage_changed else "matched"))
         if result.ok and a.kind == K.MOVE and self._task is not None and self._task["kind"] == "recovery":
             self._recovery_moved.add(a.unit)
         if result.ok and result.damage > 0 and self._task is not None:

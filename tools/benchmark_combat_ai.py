@@ -169,6 +169,17 @@ def aggregate(records):
 
 
 def main():
+    if sys.argv[1:2] == ["paired-cpu"]:
+        from civ5rl.experiments.evaluation.cp_benchmark import paired_cpu
+
+        parser = argparse.ArgumentParser(description="Repeat a paired CP decision-thread CPU comparison.")
+        for name in ("cases-from", "manifest", "checkpoint", "out"):
+            parser.add_argument("--" + name, required=True, type=Path)
+        parser.add_argument("--agent", required=True, choices=CPV2_VARIANTS)
+        parser.add_argument("--device", default="cuda")
+        parser.add_argument("--workers", type=int, default=10)
+        paired_cpu(parser.parse_args(sys.argv[2:]))
+        return
     if sys.argv[1:2] == ["policy-check"]:
         from civ5rl.experiments.evaluation.cp_benchmark import compare_policy_scores
 

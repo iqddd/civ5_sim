@@ -59,6 +59,8 @@ class SupportMode(IntEnum):
     FORMATION = 4
     FORMATION_RESPONSE = 5
     FORMATION_RANGED_SUPPORT = 6
+    GUARDED_FORMATION = 7
+    SCREEN = 8
 
 
 @dataclass(frozen=True)
@@ -284,7 +286,9 @@ class PlanningServices(Protocol):
     def attack_candidates(self, target: int, selected_units: tuple[int, ...], *,
                           contacts: ContactMemory) -> tuple[int, ...]: ...
 
-    def assess_plan(self, target: int, assignments: tuple[Assignment, ...]) -> float: ...
+    def continuation_matches(self, assignments: tuple[Assignment, ...], expected_hp: dict[int, int]) -> bool: ...
+
+    def assess_plan(self, target: int, assignments: tuple[Assignment, ...], *, guarded: bool = False) -> float: ...
 
 
 class PlanningAgent(Protocol):
@@ -352,10 +356,15 @@ class CallPlanningServices:
                 self._state, self._side, self._turn, target, tuple(selected_units), contacts
             ), _packed_state=self._packed())
 
-    def assess_plan(self, target, assignments):
+    def continuation_matches(self, assignments, expected_hp):
         if self._state is None:
             raise RuntimeError("Planning service has expired")
-        return self._planner.assess_plan(self._packed(), target, assignments)
+        return self._planner.continuation_matches(self._packed(), assignments, expected_hp)
+
+    def assess_plan(self, target, assignments, *, guarded=False):
+        if self._state is None:
+            raise RuntimeError("Planning service has expired")
+        return self._planner.assess_plan(self._packed(), target, assignments, guarded=guarded)
 
     def expire(self):
         self._state = None
@@ -469,6 +478,13 @@ def _library():
         lib.cai_assess_plan.argtypes = [C.c_void_p, C.POINTER(_State), C.c_int32,
                                         C.POINTER(_Assignment), C.c_int32, C.POINTER(C.c_double)]
         lib.cai_assess_plan.restype = C.c_int32
+        if hasattr(lib, "cai_assess_guarded_plan"):
+            lib.cai_assess_guarded_plan.argtypes = lib.cai_assess_plan.argtypes
+            lib.cai_assess_guarded_plan.restype = C.c_int32
+    if hasattr(lib, "cai_continuation_matches"):
+        lib.cai_continuation_matches.argtypes = [C.c_void_p, C.POINTER(_State), C.POINTER(_Assignment),
+                                                 C.c_int32, C.POINTER(C.c_int32), C.c_int32, C.POINTER(C.c_int32)]
+        lib.cai_continuation_matches.restype = C.c_int32
     # ABI6 additions are optional for read-only comparisons to older planners.
     if hasattr(lib, "cai_search_diagnostics"):
         lib.cai_search_diagnostics.argtypes = [C.c_void_p, C.POINTER(_Diagnostics)]
@@ -560,14 +576,31 @@ class Planner:
     def attack_candidates(self, request: SearchRequest, *, _packed_state=None) -> tuple[int, ...]:
         return self._plan(request, candidates_only=True, packed_state=_packed_state)
 
-    def assess_plan(self, packed, target, assignments):
-        if not hasattr(self._lib, "cai_assess_plan"):
-            raise RuntimeError("Rebuild the combat AI library for plan assessment")
-        orders = (_Assignment * len(assignments))(*(
+    @staticmethod
+    def _orders(assignments):
+        return (_Assignment * len(assignments))(*(
             _Assignment(*(getattr(a, name) for name in _field_names(Assignment))) for a in assignments
         ))
+
+    def continuation_matches(self, packed, assignments, expected_hp):
+        count = packed.native.unit_count
+        hp = (C.c_int32 * count)(*[-1] * count)
+        for uid, value in expected_hp.items():
+            hp[uid] = value
+        matches = C.c_int32()
+        status = self._lib.cai_continuation_matches(self._handle, C.byref(packed.native),
+            self._orders(assignments), len(assignments), hp, count, C.byref(matches))
+        if status:
+            raise RuntimeError(f"Native continuation check failed with status {status}")
+        return bool(matches.value)
+
+    def assess_plan(self, packed, target, assignments, *, guarded=False):
+        if not hasattr(self._lib, "cai_assess_plan"):
+            raise RuntimeError("Rebuild the combat AI library for plan assessment")
+        orders = self._orders(assignments)
         value = C.c_double()
-        status = self._lib.cai_assess_plan(self._handle, C.byref(packed.native), target,
+        assess = self._lib.cai_assess_guarded_plan if guarded else self._lib.cai_assess_plan
+        status = assess(self._handle, C.byref(packed.native), target,
                                            orders, len(orders), C.byref(value))
         if status:
             raise RuntimeError(f"Native plan assessment failed with status {status}")

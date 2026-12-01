@@ -149,3 +149,52 @@ def benchmark_policy(args):
         }
     write_json(args.out, result)
     print(result["by_placement"], flush=True)
+
+def _paired_match(task):
+    return task[2], _match(task)
+
+
+def paired_cpu(args):
+    """Time both agents on the exact placements in a saved CPU comparison."""
+    from civ5rl.engine.evaluation.executor import EvaluationExecutor, EvaluationRuntime, evaluation_precision
+    from civ5rl.provenance.common import file_sha256
+    from civ5sim.combat_ai import LIBRARY_PATH
+
+    reference = read_json(args.cases_from)
+    manifest_sha, policy_sha = file_sha256(args.manifest), file_sha256(args.checkpoint)
+    if (manifest_sha, policy_sha) != (reference["manifest_sha256"], reference["checkpoint_sha256"]):
+        raise ValueError("Placement source or checkpoint differs from the reference comparison")
+    indexed = {case["case_hash"]: case for case in read_json(args.manifest)["development_512"]}
+    cases = [indexed[key] for key in reference["case_hashes"]]
+    if (not cases or len(set(reference["case_hashes"])) != len(cases)
+            or any(case_content_hash(c) != c["case_hash"] for c in cases)):
+        raise ValueError("Expected distinct, intact placements")
+    agents = ("cp", args.agent)
+    checkpoint = str(args.checkpoint.resolve())
+    tasks = [(case, checkpoint, name, True) for i, case in enumerate(cases)
+             for name in (agents if i % 2 == 0 else agents[::-1])]
+    metrics = {name: Counter() for name in agents}
+    results = {name: Counter() for name in agents}
+    with evaluation_precision():
+        executor = EvaluationExecutor(checkpoint, EvaluationRuntime(args.device, args.workers))
+        for i, (name, (_, _, outcome, counts)) in enumerate(executor.run(_paired_match, tasks), 1):
+            metrics[name].update(counts)
+            results[name][outcome] += 1
+            if i % 16 == 0:
+                print(f"{i}/{len(tasks)} timed matches", flush=True)
+    rows = {}
+    for name in agents:
+        counts = metrics[name]
+        if counts["matches"] != len(cases):
+            raise ValueError(f"Incomplete timing for {name}")
+        seconds = sum(counts[phase + "_ns"] for phase in DecisionCPU.phases) / 1e9
+        rows[name] = dict(seconds_per_match=seconds / len(cases), cpu_seconds=seconds,
+                          ms_per_decision=1000 * seconds / counts["decisions"],
+                          outcomes={k: results[name][k] for k in "WDL"}, phases=dict(counts))
+    ratio = rows[args.agent]["seconds_per_match"] / rows["cp"]["seconds_per_match"]
+    report = dict(metrics=rows, ratio=ratio, paired_cases=len(cases), matches_total=len(tasks),
+                  case_hashes=reference["case_hashes"], manifest_sha256=manifest_sha,
+                  checkpoint_sha256=policy_sha, ai_library_sha256=file_sha256(LIBRARY_PATH),
+                  clock=get_clock_info("thread_time").implementation, runtime=executor.runtime.identity())
+    write_json(args.out, report)
+    print(f"{args.agent} / cp = {ratio:.3f} CPU seconds per match", flush=True)

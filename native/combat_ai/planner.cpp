@@ -294,6 +294,7 @@ class Search {
   std::vector<int32_t> initial_enemy_ids;
   CaiSearchStats stats{};
   int64_t next_trace_id = 1;
+  bool screen;
   bool depth_first = false;
   bool exhausted = false;
   int32_t best_position = -1;
@@ -370,10 +371,10 @@ class Search {
     }
   }
  public:
-  Search(SearchWorkspace& workspace, const CaiConfig& settings, const CaiSearchRequest& input)
+  Search(SearchWorkspace& workspace, const CaiConfig& settings, const CaiSearchRequest& input, bool protect)
       : work(workspace), config(settings), request(input),
         adapter(make_rules_adapter(*input.state,input.side,&workspace.map_cache)),
-        selected(input.selected_units,input.selected_count,input.state->unit_count) {}
+        selected(input.selected_units,input.selected_count,input.state->unit_count), screen(protect) {}
   Plan run() {
     const auto& state = *request.state;
     std::vector<int32_t> map_key{state.width,state.height,state.row_parity,state.wrap_x};
@@ -420,6 +421,7 @@ class Search {
     }
     tactics = std::make_unique<CpTactics>(*adapter,*root->branch,config,request);
     tactics->trace = work.trace.enabled ? &work.trace : nullptr;
+    tactics->screen = screen;
     tactics->initialize(*root);
     roles = tactics->roles;
     initial_enemy_ids = tactics->initial_enemies;
@@ -541,13 +543,13 @@ class Search {
   }
 };
 } // namespace
-Plan find_assignments(SearchWorkspace& workspace, const CaiConfig& config, const CaiSearchRequest& request) {
+Plan find_assignments(SearchWorkspace& workspace, const CaiConfig& config, const CaiSearchRequest& request, bool screen) {
   // Release obsolete branch geometries on both normal and exceptional exits.
   struct Cleanup {
     SearchWorkspace& workspace;
     ~Cleanup() { workspace.release_unused_branches(); }
   } cleanup{workspace};
-  auto plan = Search(workspace,config,request).run();
+  auto plan = Search(workspace,config,request,screen).run();
   workspace.diagnostics.budget_exhausted = plan.result.reason == CAI_BUDGET_EXHAUSTED;
   return plan;
 }

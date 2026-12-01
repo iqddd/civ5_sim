@@ -6,7 +6,7 @@ from typing import Protocol
 
 from .engine import Action
 
-CPV2_VARIANTS = ("cpv2", "cpv2.01", "cpv2.02", "cpv2.03")
+CPV2_VARIANTS = ("cpv2", "cpv2.01", "cpv2.02", "cpv2.03", "cpv2.04")
 
 
 class Agent(Protocol):
@@ -63,6 +63,10 @@ def load_agent(spec):
         from .cp_coordinator import CPv203Agent
 
         return CPv203Agent()
+    if spec == "cpv2.04":
+        from .cp_coordinator import CPv204Agent
+
+        return CPv204Agent()
     if spec == "cp":
         from .cp_agent import CPAgent
 

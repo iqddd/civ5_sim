@@ -984,6 +984,26 @@ FinalEvaluation CpTactics::evaluate_final_position(const TacticalPosition &posit
                   (!current.enemies.empty() ? (positive_changes > negative_changes ||
                                                (positive_changes == negative_changes && attacked))
                                             : target_distance_after < target_distance_before);
+  if (screen) {
+    // The protected unit may already have fired. Moving a different unit to
+    // cover it is useful even without a new contact, kill or attack.
+    int guard = initial.occupied[target];
+    if (guard >= 0 && current.view.units[guard].hp > 0) {
+      const auto &before = initial.units[guard];
+      const auto &after = current.view.units[guard];
+      if (before.side == side) {
+        int initial_risk = danger(guard, before.tile, 0, {});
+        int final_risk = danger(guard, after.tile, before.hp - after.hp, position.killed);
+        if (cover(current, after.tile)) final_risk /= 2;
+        bool rescued = initial_risk >= before.hp && final_risk < after.hp &&
+                       (before.tile != after.tile || target_distance_after < target_distance_before);
+        bool reinforced = before.tile == after.tile && target_distance_after < target_distance_before &&
+                          current.plots[target].friends_end > 0;
+        improved = improved || rescued || reinforced;
+        if (rescued) evaluation.score += initial_risk - final_risk;
+      }
+    }
+  }
   evaluation.accepted = unsafe_positions <= loss_limit && improved;
   evaluation.risk_rejected = unsafe_positions > loss_limit;
   evaluation.improvement_rejected = !improved;

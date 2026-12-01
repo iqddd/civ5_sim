@@ -104,6 +104,26 @@ class PlannerTests(unittest.TestCase):
         )), shot))
         self.assertEqual(score(board, restart, wait), score(board))
 
+    def test_damage_roll_preserves_volley_until_kill_or_route_changes(self):
+        board = replace(state(), units=(PlanningUnit(0, 1, 0, 0), PlanningUnit(1, 0, 1, 1, hp=70)))
+        shot = Assignment(AssignmentKind.RANGED, 0, 0, 1, 0, 0, 0, 25, 0, -1, 1)
+        planner = self.planner()
+
+        def matches(hp, expected, *orders):
+            actual = replace(board, units=(board.units[0], replace(board.units[1], hp=hp)))
+            service = CallPlanningServices(planner, actual, 0, 0)
+            try:
+                return service.continuation_matches(orders, {1: expected})
+            finally:
+                service.expire()
+
+        self.assertTrue(matches(70, 73, shot))
+        self.assertFalse(matches(1, 73, shot))  # Earlier than the planned kill.
+        self.assertFalse(matches(70, 1, replace(shot, killed_unit=1)))  # Missed kill.
+        self.assertTrue(matches(2, 1, replace(shot, killed_unit=1)))
+        blocked = replace(shot, kind=AssignmentKind.MOVE)
+        self.assertFalse(matches(70, 73, blocked))
+
     def test_formation_response_fires_from_behind_wounded_warrior(self):
         board = PlanningState(
             5, 5, (PlanningTile(0, 0, 0, 0),) * 25,
