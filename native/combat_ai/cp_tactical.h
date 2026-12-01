@@ -84,6 +84,10 @@ class CpTactics {
   const CaiUnit &current_unit(const CpBoard &, SlotIdx) const;
   bool enemy_can_see(int tile) const;
   Damage damage(int attacker, int from, int defender, int to, int extra, bool unknown_origin = false);
+  std::vector<uint8_t> public_roster;
+  std::map<std::vector<int>,int> exchange_cache;
+  int exchange_score(const TacticalPosition &);
+  int battle_tile_value(const TacticalPosition &, const CpBoard &, SlotIdx, int tile);
   bool cover(const CpBoard &, int tile) const;
   enum class FriendCount { Current, Finished };
   struct EndQuery {

@@ -206,6 +206,7 @@ def main():
         parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
         parser.add_argument("--workers", type=int, default=10)
         parser.add_argument("--cpu-timing", action="store_true", help="Measure CP decision-thread CPU time")
+        parser.add_argument("--case-outcomes", action="store_true", help="Include CP W/D/L by development case hash")
         benchmark_policy(parser.parse_args(sys.argv[2:]))
         return
     parser = argparse.ArgumentParser(description=__doc__)

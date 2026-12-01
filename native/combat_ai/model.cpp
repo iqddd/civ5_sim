@@ -418,12 +418,35 @@ class Adapter final : public RulesAdapter {
       }
     return destinations;
   }
-  std::vector<int32_t> threatened_tiles(const Branch& base, int32_t id) const override {
+  std::vector<int32_t> threatened_tiles(const Branch& base, int32_t id, bool physical) const override {
     const auto& position = branch(base);
     unit(position, id);
     const auto& enemy_unit = position.rules.units[id];
     if (enemy_unit.hp <= 0)
       return {};
+    if (physical) {
+      State visible = position.rules;
+      for (auto &u : visible.units)
+        if (u.side != observer && !position.rules.known(observer, u.tile)) u.hp = 0;
+      if (!visible.units[id].hp) return {};
+      visible.fog = 0;
+      visible.rebuild();
+      visible.units[id].moves = combat_rules::moves[enemy_unit.type];
+      std::vector<int> remaining, previous;
+      visible.paths(id, remaining, previous);
+      std::vector<bool> reached(remaining.size(), false);
+      for (int from = 0; from < int(remaining.size()); ++from) {
+        if (remaining[from] <= 0 || (visible.occupied[from] >= 0 && from != enemy_unit.tile)) continue;
+        if (is_ranged(enemy_unit)) {
+          for (int to : geo->targets[from]) reached[to] = true;
+        } else {
+          for (int to : geo->neighbors[from]) if (to >= 0) reached[to] = true;
+        }
+      }
+      std::vector<int> tiles;
+      for (int to = 0; to < int(reached.size()); ++to) if (reached[to]) tiles.push_back(to);
+      return tiles;
+    }
     // CvDangerPlots::UpdateDangerSingleUnit, CP Only CORE_TWO_PASS_DANGER=0.
     // No branch copying, assumed enemy movement, occupancy or ZOC queries.
     auto remaining = movement_remainders(
@@ -779,6 +802,23 @@ class Danger final : public DangerModel {
   }
 };
 }  // namespace
+combat_rules::State public_next_turn(const Branch& base, const std::vector<uint8_t>& included) {
+  const auto &source = dynamic_cast<const OwnedBranch&>(base);
+  State next = source.rules;
+  for (int id = 0; id < int(included.size()); ++id) {
+    auto &unit = next.units[id];
+    if (!included[id]) { unit.hp = 0; continue; }
+    if (source.rules.fog && unit.side != source.observer) {
+      unit.moves = combat_rules::moves[unit.type];
+      unit.attacked = unit.waiting = unit.acted = 0;
+      unit.damage_taken_this_turn = unit.damage_taken_last_turn = 0;
+    }
+  }
+  next.fog = 0;
+  next.rebuild();
+  next.step({combat_rules::END_TURN,-1,-1});
+  return next;
+}
 std::unique_ptr<RulesAdapter> make_rules_adapter(const CaiBattleState& state, int32_t observer,
                                                 MapCache* cache) {
   return std::make_unique<Adapter>(state, observer, cache);

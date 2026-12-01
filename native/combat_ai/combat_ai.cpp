@@ -26,7 +26,8 @@ bool valid_config(const CaiConfig& c) {
          c.aggression >= CAI_NONE && c.aggression <= CAI_BRAVEHEART &&
          c.privileged_cp_queries == 1 &&
          c.risk_budget_base >= 0 && c.risk_budget_base <= 13 &&
-         c.risk_budget_per_kill >= 0 && c.risk_budget_per_kill <= 13;
+         c.risk_budget_per_kill >= 0 && c.risk_budget_per_kill <= 13 &&
+         c.battle_objective >= CAI_CP_OBJECTIVE && c.battle_objective <= CAI_GROUP_ENGAGEMENT;
 }
 bool valid_request(const CaiSearchRequest& r, int32_t max_selected = CAI_MAX_SELECTED) {
   CAI_PROFILE_SCOPE(ValidateRequest);
@@ -111,7 +112,7 @@ int32_t cai_trace_status(const CaiContext* context) {
 }
 int32_t cai_abi(void) { return CAI_ABI; }
 const char* cai_version(void) { return "civ5sim.combat_ai/0.9.8 CP-07"; }
-CaiConfig cai_default_config(void) { return {6000, 2560, 5, 5, CAI_MEDIUM, 1, 0, 1}; }
+CaiConfig cai_default_config(void) { return {6000, 2560, 5, 5, CAI_MEDIUM, 1, 0, 1, 0}; }
 CaiContext* cai_new(const CaiConfig* config) {
   if (!config || !valid_config(*config)) return nullptr;
   try { return new CaiContext(*config); } catch (...) { return nullptr; }
@@ -119,7 +120,8 @@ CaiContext* cai_new(const CaiConfig* config) {
 void cai_free(CaiContext* context) { delete context; }
 static int32_t run_plan(CaiContext* context, const CaiSearchRequest* request, int mode,
                    CaiAssignment* assignments, int32_t capacity,
-                   CaiSearchResult* result) {
+                   CaiSearchResult* result, const CaiContactEstimate* estimates = nullptr,
+                   int estimate_count = 0) {
   if (context) context->workspace.trace.reset();
   if (result) *result = {CAI_INVALID_REQUEST, 0, {0, 0, 0, 0, 0}};
   if (context) context->workspace.diagnostics = {};
@@ -137,7 +139,9 @@ static int32_t run_plan(CaiContext* context, const CaiSearchRequest* request, in
       if (request->aggression_override) config.aggression = request->aggression_override - 1;
       auto* trace = context->workspace.trace.enabled ? &context->workspace.trace : nullptr;
       auto* map_cache = &context->workspace.map_cache;
-      auto plan = (mode < 0 || mode == CAI_SCREEN) ? combat_ai::find_assignments(context->workspace, config, *request, mode == CAI_SCREEN)
+      auto plan = mode < 0 && config.battle_objective == CAI_GROUP_ENGAGEMENT
+                 ? combat_ai::group_engagement(*request, *map_cache, config, estimates, estimate_count)
+                 : (mode < 0 || mode == CAI_SCREEN) ? combat_ai::find_assignments(context->workspace, config, *request, mode == CAI_SCREEN)
                  : mode >= CAI_FORMATION ? combat_ai::formation_plan(*request, *map_cache, static_cast<CaiSupportMode>(mode))
                  : mode == CAI_RECOVERY ? combat_ai::recovery_assignments(*request,context->workspace.diagnostics,trace,map_cache)
                  : combat_ai::support_assignments(*request, mode, trace, map_cache);
@@ -150,6 +154,13 @@ static int32_t run_plan(CaiContext* context, const CaiSearchRequest* request, in
     *result = {CAI_INVALID_REQUEST, 0, {0, 0, 0, 0, 0}};
     return CAI_OK;
   } catch (...) { return CAI_INTERNAL_ERROR; }
+}
+int32_t cai_group_engagement(CaiContext* context, const CaiSearchRequest* request,
+    const CaiContactEstimate* estimates, int32_t count,
+    CaiAssignment* assignments, int32_t capacity, CaiSearchResult* result) {
+  if (!context || context->config.battle_objective != CAI_GROUP_ENGAGEMENT ||
+      count < 0 || count > 512 || (count && !estimates)) return CAI_BAD_ARGUMENT;
+  return run_plan(context, request, -1, assignments, capacity, result, estimates, count);
 }
 int32_t cai_search(CaiContext* context, const CaiSearchRequest* request,
                    CaiAssignment* assignments, int32_t capacity, CaiSearchResult* result) {
@@ -192,27 +203,17 @@ int32_t cai_attack_candidates(const CaiContext* context, const CaiSearchRequest*
   catch (...) { return CAI_INTERNAL_ERROR; }
 }
 
-static int32_t assess_plan(CaiContext* context, const CaiBattleState* board, int32_t target,
-                        const CaiAssignment* plan, int32_t count, double* score, bool guarded) {
+int32_t cai_assess_plan(CaiContext* context, const CaiBattleState* board, int32_t target,
+                        const CaiAssignment* plan, int32_t count, double* score) {
   if (!context || !board || !score || count < 0 || (count && !plan)) return CAI_BAD_ARGUMENT;
   CaiSearchRequest request{board, board->active_side, board->turn, target, nullptr, 0,
                            {0, -1, nullptr, 0}, 0};
   try {
     if (!valid_request(request)) return CAI_BAD_ARGUMENT;
-    *score = combat_ai::assess_plan(request, context->workspace.map_cache, plan, count, guarded);
+    *score = combat_ai::assess_plan(request, context->workspace.map_cache, plan, count);
     return CAI_OK;
   } catch (...) { return CAI_INTERNAL_ERROR; }
 }
-int32_t cai_assess_plan(CaiContext* context, const CaiBattleState* board, int32_t target,
-                        const CaiAssignment* plan, int32_t count, double* score) {
-  return assess_plan(context,board,target,plan,count,score,false);
-}
-int32_t cai_assess_guarded_plan(CaiContext* context, const CaiBattleState* board, int32_t target,
-                        const CaiAssignment* plan, int32_t count, double* score) {
-  return assess_plan(context,board,target,plan,count,score,true);
-}
-
-
 int32_t cai_continuation_matches(CaiContext* context, const CaiBattleState* board,
                                  const CaiAssignment* orders, int32_t count,
                                  const int32_t* expected_hp, int32_t hp_count, int32_t* matches) {

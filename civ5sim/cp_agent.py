@@ -46,9 +46,17 @@ class CPAgent:
     formation_mode = SupportMode.FORMATION
     retain_damage_rolls = False
 
+    deprecated_version = None
+
     def __init__(self, config: SearchConfig | None = None):
-        self.config = SearchConfig() if config is None else config
         self.planner = None
+        if self.deprecated_version is not None:
+            raise ValueError(f"{self.deprecated_version} is deprecated. Use cpv2.05 or cpv2.06.")
+        self.config = SearchConfig() if config is None else config
+
+    def config_for_army(self, army):
+        """Return the planning configuration for a match with this own roster."""
+        return self.config
 
     def close(self):
         if self.planner is not None:
@@ -87,6 +95,7 @@ class CPAgent:
                         neighbors.append(n)
             self._neighbors[tile] = tuple(neighbors)
         self._events = []
+        self._plan_number = 0
         self._turn = None
         self._new_turn()
 
@@ -360,6 +369,9 @@ class CPAgent:
                 "recovery_moved": sorted(self._recovery_moved), "replan": self._replan}
 
     def _event(self, kind, **values):
+        if kind in ("search", "search_reused"):
+            values["limits"] = {"generated": self.config.position_capacity,
+                                "completed": self.config.max_completed}
         event = {"event": kind, "turn": self._turn, **values}
         self._events.append(event)
         recorder = getattr(self, "_decision_recorder", None)
@@ -389,11 +401,18 @@ class CPAgent:
         self._event("task_finished", reason=reason)
         return self._issue(Action("end_turn"))
 
-    def _issue(self, action):
+    def _enqueue_plan(self, result, source, target, selected):
+        self._plan_number += 1
+        self._event("plan_selected", plan_id=self._plan_number, source=source,
+                    target=target, selected_units=list(selected))
+        self._queue.extend(result.assignments)
+
+    def _issue(self, action, *, from_plan=False):
         recorder = getattr(self, "_decision_recorder", None)
         if recorder is not None:
             recorder.action(action, self._pending[1] if self._pending else None)
-        self._event("action", action=asdict(action))
+        self._event("action", action=asdict(action),
+                    plan_id=self._plan_number if from_plan else None)
         return action
 
     def _wait(self, unit, observation, reason):
@@ -437,7 +456,7 @@ class CPAgent:
                                   "selected": (unit["id"],)}
                     self._group = self._task["selected"]
                     self._replan = False
-                    self._queue.extend(result.assignments)
+                    self._enqueue_plan(result, "tacticai", unit["tile"], (unit["id"],))
                     return True
             if self._recovery_calls >= self._recovery_limit:
                 return False
@@ -459,7 +478,7 @@ class CPAgent:
                 self._task = {"kind": "recovery", "target": unit["tile"], "selected": (unit["id"],)}
                 self._group = self._task["selected"]
                 self._replan = False
-                self._queue.extend(result.assignments)
+                self._enqueue_plan(result, "recovery", unit["tile"], (unit["id"],))
                 return True
         return False
 
@@ -669,7 +688,7 @@ class CPAgent:
                 self._pending = (action, a, reverse, _observation_snapshot(observation))
                 if a.kind == K.FINISH:
                     self._finished.add(a.unit)
-                return self._issue(action)
+                return self._issue(action, from_plan=True)
             available = [u for u in available if u["id"] not in self._finished]
             if not available:
                 return self._end("army_exhausted")
@@ -764,13 +783,14 @@ class CPAgent:
                 return self._end("turn_changed")
             if not self._has_commands(result):
                 if task["kind"] == "combat":
-                    reason = "no_executable_plan" if result.assignments else result.reason.value
+                    reason = "no_executable_plan" if result.assignments else (result.diagnostics.failure or result.reason.value)
                     self._enter_recovery(task, available, reason)
                 else:
                     self._finish_task(result.reason.value, retry_approach=bool(enemies or self._last_seen))
                 continue
             self._replan = False
-            self._queue.extend(result.assignments)
+            source = task.get("plan_source", "tacticai" if task["kind"] == "combat" else task["kind"])
+            self._enqueue_plan(result, source, task.get("plan_target", target), selected)
 
     def on_action_result(self, action, result, observation):
         """Validate immediately, including the action that ends a battle."""

@@ -6,6 +6,7 @@
 #include <vector>
 
 struct Geometry;
+namespace combat_rules { struct State; }
 
 namespace combat_ai {
 // One immutable map per planner context. Never retains a caller's pointers or
@@ -63,6 +64,11 @@ class Branch {
   virtual const ContactMemory& contacts() const = 0;
 };
 
+// Start the other side's hypothetical turn using only the supplied public roster.
+combat_rules::State public_next_turn(const Branch&, const std::vector<uint8_t>& included);
+
+int visible_exchange(const combat_rules::State&, int side, int target, bool group);
+
 class RulesAdapter {
  public:
   virtual ~RulesAdapter() = default;
@@ -75,7 +81,7 @@ class RulesAdapter {
   // intentions, not executable commands. Enemy cells are endpoints only.
   virtual std::vector<ReachableTile> move_intents(const Branch&, int32_t unit) const = 0;
   // CP danger-map reach: maximum moves, ignore occupancy and ZOC.
-  virtual std::vector<int32_t> threatened_tiles(const Branch&, int32_t unit) const = 0;
+  virtual std::vector<int32_t> threatened_tiles(const Branch&, int32_t unit, bool physical = false) const = 0;
   // ScoreAttackDamage/GetDanger query at assumed plots, without mutation,
   // movement validation or revealing contacts. Damage uses simulator rules.
   virtual Damage forecast(const Branch&, int32_t attacker, int32_t from, int32_t defender,

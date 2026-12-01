@@ -11,6 +11,7 @@ from civ5sim.combat_ai import (
     Aggression,
     Assignment,
     AssignmentKind,
+    BattleObjective,
     CallPlanningServices,
     Contact,
     ContactMemory,
@@ -80,6 +81,20 @@ class PlannerTests(unittest.TestCase):
             changed = replace(board, units=(board.units[0],
                 replace(board.units[1], moves=0, attacked=1), hidden))
             self.assertEqual(first.assignments, plan(changed).assignments)
+
+    def test_group_plan_with_remembered_contact_ignores_actual_hidden_position(self):
+        memory = ContactMemory(2, 0, (Contact(2, 0),), ((1, 13, 75, 1),))
+        units = (PlanningUnit(0, 1, 0, 6), PlanningUnit(1, 0, 1, 7, hp=10),
+                 PlanningUnit(2, 1, 1, 13))
+        board = PlanningState(5, 5, (PlanningTile(0, 0, 0, 0),) * 25, units,
+                              tuple(int(t < 12) for t in range(25)), turn=2, fog=True)
+        planner = self.planner(battle_objective=BattleObjective.GROUP_ENGAGEMENT)
+        def plan(board):
+            return planner.search(request(state=board, expected_turn=2, target=7, contacts=memory))
+        expected = plan(board)
+        self.assertTrue(any(a.kind == AssignmentKind.RANGED for a in expected.assignments))
+        for hidden in (replace(units[2], tile=24, hp=1), replace(units[2], hp=0)):
+            self.assertEqual(expected, plan(replace(board, units=(*units[:2], hidden))))
 
     def test_plan_assessment_uses_visible_units_and_stops_at_contact(self):
         board = replace(state(), fog=True, units=(
@@ -289,7 +304,7 @@ class PlannerTests(unittest.TestCase):
         native = p._lib.cai_default_config()
         self.assertEqual(
             [getattr(native, name) for name, _ in _Config._fields_],
-            [6000, 2560, 5, 5, 2, 1, 0, 1],
+            [6000, 2560, 5, 5, 2, 1, 0, 1, 0],
         )
         for changes in (
             {"position_capacity": 0},

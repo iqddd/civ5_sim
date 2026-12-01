@@ -73,8 +73,8 @@ def plan(*assignments, reason=SearchReason.COMPLETED):
 class ExecutorTests(unittest.TestCase):
     def test_assembly_does_not_repeat_a_failed_approach_without_movement(self):
         with Battle(scenario([unit("archer", 0, 0), unit("warrior", 1, 39)], fog=True)) as battle:
-            with load_agent("cpv2.03") as agent:
-                agent.reset({"side": 0, "map": battle._map})
+            with load_agent("cpv2.05") as agent:
+                agent.reset({"side": 0, "map": battle._map, "armies": [["archer"], ["warrior"]]})
                 obs = battle.observe(0)
                 agent._support_limit = 4
                 task = agent._next_task(obs["units"], [], obs)

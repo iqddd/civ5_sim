@@ -1,15 +1,13 @@
 // Group deployment and exchange search for the CPv2 coordinator.
-#include "../combat_state.h"
-#include "planner.h"
+#include "formation.h"
 #include <cmath>
 
 namespace combat_ai {
-namespace {
+namespace formation {
 using namespace combat_rules;
 
 // A reachable firing origin for each enemy and threatened destination.
 // Hypothesize a fresh enemy turn, using only the visible roster.
-using Threats = std::vector<std::vector<std::pair<int, int>>>;
 Threats threat_map(State &state) {
   Threats threats(state.occupied.size());
   for (int id = 0; id < int(state.units.size()); ++id) {
@@ -161,11 +159,6 @@ Choice search(State &s, const CaiSearchRequest &r) {
   }
   return best;
 }
-struct Order {
-  Action first;
-  Action strike;
-  double score;
-};
 
 // Enumerate both direct strikes and reachable firing positions. A move and its
 // intended strike form one alternative even though the real executor checks
@@ -450,86 +443,6 @@ Choice exchange_search(State &root, const CaiSearchRequest &request,
     best = deploy_ranged_support(root, request.target, eligible, best);
   return best;
 }
-// A visible enemy can contribute once to a concentrated attack. Use the
-// total for fragile units, including attacks from a reachable firing origin.
-double strike_risk(State &s, const Threats &threats, int id, int tile) {
-  Unit &u=s.units[id];
-  int home=u.tile;
-  u.tile=tile;
-  double total=0;
-  for (auto [enemy, origin]:threats[tile]) {
-    Unit &v=s.units[enemy];
-    if (!v.hp) continue;
-    int from=v.tile;
-    v.tile=origin;
-    total+=s.combat(enemy,id,ranged[v.type]!=0,true).damage;
-    v.tile=from;
-  }
-  u.tile=home;
-  return total;
-}
-
-// A formation order can expose a unit to several attacks even though each
-// individual exchange is favorable. Compare the threatened position with
-// holding or withdrawing the endangered unit on the same public board.
-Choice protected_formation(State &state, const CaiSearchRequest &request) {
-  const Action end{END_TURN, -1, -1};
-  Choice deployment = search(state, request);
-  int allies = 0, enemies = 0;
-  for (const Unit &u : state.units) {
-    if (u.hp) {
-      allies += u.side == state.side;
-      enemies += u.side != state.side;
-    }
-  }
-  // An exchange rollout enumerates orders for both armies at each ply.
-  // Keep the cheaper deployment estimate for dense engagements.
-  if (allies * enemies <= 42)
-    deployment = exchange_search(state, request, deployment, CAI_FORMATION_RANGED_SUPPORT);
-  if (!enemies) return deployment;
-
-  const Action proposed = deployment.action;
-  if (proposed.kind != END_TURN && proposed.kind != MOVE) return deployment;
-
-  auto risk_after = [&](int id, int tile) {
-    State branch = state;
-    if (tile != branch.units[id].tile) branch.step({MOVE, id, tile});
-    // Compute fresh enemy routes after vacating the old blocking tile and
-    // changing zones of control. Holding can also heal or fortify the defender.
-    branch.step(end);
-    branch.side = state.side;  // threat_map selects enemies relative to this side.
-    auto threats = threat_map(branch);
-    return strike_risk(branch, threats, id, tile) - branch.units[id].hp;
-  };
-  for (int i = 0; i < request.selected_count; ++i) {
-    int id = request.selected_units[i];
-    const Unit &u = state.units[id];
-    if (proposed.kind == MOVE && proposed.unit != id) continue;
-    int tile = proposed.kind == MOVE ? proposed.target : u.tile;
-    double initial_risk = risk_after(id, tile);
-    if (initial_risk < 0) continue;
-
-    std::vector<int> remaining, previous;
-    state.paths(id, remaining, previous);
-    int safest = tile;
-    double best_margin = initial_risk;
-    double best_position = position(state, id, tile, request.target);
-    for (int to = 0; to < int(remaining.size()); ++to) {
-      if (to == tile || remaining[to] < 0 || (to != u.tile && state.occupied[to] >= 0)) continue;
-      double margin = risk_after(id, to);
-      double posture = position(state, id, to, request.target);
-      if (margin < best_margin || (margin == best_margin && posture > best_position)) {
-        best_margin = margin;
-        best_position = posture;
-        safest = to;
-      }
-    }
-    if (safest != tile)
-      return {best_position, safest == u.tile ? Action{SKIP, id, -1} : Action{MOVE, id, safest}};
-  }
-  return deployment;
-}
-
 State public_position(const CaiSearchRequest &r, MapCache &cache) {
   make_rules_adapter(*r.state, r.side, &cache);
   State state(cache.geometry);
@@ -553,7 +466,85 @@ State public_position(const CaiSearchRequest &r, MapCache &cache) {
   state.rebuild();
   return state;
 }
-} // namespace
+} // namespace formation
+using namespace formation;
+
+// A unit's contribution to a local battle includes the squares it can fight
+// from next turn. Evaluate both armies on exactly the same board and scale.
+int battle_value(const State &state, int side, bool group) {
+  int force[2]{}, count[2]{};
+  for (const auto &u : state.units) if (u.hp) ++count[u.side];
+  for (const auto &u : state.units) {
+    if (!u.hp) continue;
+    int friendly = 0, nearest = 20, firing = 0, incoming = 0;
+    for (const auto &v : state.units) {
+      if (!v.hp || &v == &u) continue;
+      int d = state.g->distance(u.tile, v.tile);
+      if (v.side == u.side) { friendly += d <= 2; continue; }
+      nearest = std::min(nearest,d);
+      if (group) {
+        const auto &targets = state.g->targets[v.tile];
+        incoming += ranged[v.type] ? std::binary_search(targets.begin(), targets.end(), u.tile) : d == 1;
+      }
+      if (ranged[u.type]) {
+        const auto &targets = state.g->targets[u.tile];
+        if (std::binary_search(targets.begin(),targets.end(),v.tile)) ++firing;
+      } else if (d == 1) ++firing;
+    }
+    int material_weight = ranged[u.type] ? (group ? 20 : 12) : 10;
+    int worth = (u.hp + (group ? 90 : 65)) * material_weight;
+    int ground = state.g->defense(u.tile);
+    worth += (u.type == 2 || u.type == 4 ? 0 : ground) + 35 * int(u.fortified);
+    worth += (group ? 10 : 26) * std::min(friendly,3) + (group ? 40 : 60) * std::min(firing,2);
+    if (group) {
+      // Several enemies can concentrate their strikes on this unit before a
+      // nearby ally gets to act. Mere adjacency cannot absorb those hits.
+      worth -= 80 * std::clamp(incoming - 1, 0, 3) + 2 * std::clamp(incoming * 35 - u.hp + 15, 0, 85);
+    }
+    int range = ranged[u.type] ? 2 : 1;
+    int approach = count[u.side] > count[1-u.side] ? 30 : 10;
+    if (group) approach = approach * 6 / 10;
+    if (count[1-u.side]) worth -= approach * std::max(0,nearest - range);
+    force[u.side] += worth;
+  }
+  return force[side] - force[1-side];
+}
+
+int visible_exchange(const State &start, int side, int target, bool group) {
+  // Both armies can decline a losing exchange. Bounds use the same material
+  // and deployment value throughout the short public continuation.
+  auto minimax = [&](auto &&visit, const State &s, int depth, int alpha, int beta) -> int {
+    int value = battle_value(s, side, group);
+    if (!depth) return value;
+    bool maximize = s.side == side;
+    int best = maximize ? -10000000 : 10000000;
+    State strike = s;
+    play_turn(strike, maximize ? target : -1, false);
+    auto offer = [&](const State &candidate) {
+      int v = visit(visit, candidate, depth - 1, alpha, beta);
+      best = maximize ? std::max(best,v) : std::min(best,v);
+      if (maximize) alpha = std::max(alpha,best); else beta = std::min(beta,best);
+    };
+    offer(strike);
+    if (alpha >= beta) return best;
+    bool fought = false;
+    for (int id = 0; id < int(s.units.size()); ++id)
+      if (s.units[id].side != s.side && strike.units[id].hp < s.units[id].hp) fought = true;
+    if (fought) {
+      State hold = s;
+      hold.step({END_TURN,-1,-1});
+      offer(hold);
+      if (alpha >= beta) return best;
+    }
+    if (depth > 1) {
+      State advance = s;
+      play_turn(advance, maximize ? target : -1, true);
+      offer(advance);
+    }
+    return best;
+  };
+  return (battle_value(start, side, group) + 3 * minimax(minimax,start,3,-10000000,10000000)) / 4;
+}
 
 // Replay only the issued line, with the same deterministic damage rolls in both
 // branches. Incoming HP may change the next attack's strength as well as a kill.
@@ -600,10 +591,8 @@ bool continuation_matches(const CaiSearchRequest &r, MapCache &cache, const CaiA
 }
 
 double assess_plan(const CaiSearchRequest &r, MapCache &cache,
-                   const CaiAssignment *plan, int count, bool guarded) {
+                   const CaiAssignment *plan, int count) {
   State state = public_position(r, cache);
-  std::vector<int> staging_origins;
-  if (guarded) staging_origins.assign(state.units.size(), -1);
   for (int i = 0; i < count; ++i) {
     const auto &a = plan[i];
     if (a.kind == CAI_RESTART) break;
@@ -619,32 +608,8 @@ double assess_plan(const CaiSearchRequest &r, MapCache &cache,
     if (a.unit < 0 || a.unit >= int(state.units.size())) break;
     const auto &u = state.units[a.unit];
     if (kind == SKIP && (!u.moves || u.waiting || !u.hp)) continue;
-    if (guarded && kind == MOVE && ranged[u.type] && staging_origins[a.unit] < 0)
-      staging_origins[a.unit] = u.tile;
     if (u.tile != a.from_tile || state.step({kind, a.unit, a.command_target}).code != OK)
       break;
-  }
-  double exposure = 0, firing_support = 0;
-  if (guarded) {
-    auto threats = threat_map(state);
-    for (int id = 0; id < int(state.units.size()); ++id) {
-      const Unit &u = state.units[id];
-      if (u.hp && u.side == r.side) {
-        double incoming = strike_risk(state, threats, id, u.tile);
-        exposure = std::max(exposure, std::clamp(incoming - u.hp + 10., 0., 60.));
-        // Value a newly opened firing lane for a second archer supporting an
-        // ally already committed this turn. The next shot is only prospective.
-        int from = staging_origins[id];
-        if (from >= 0 && !u.attacked && incoming < u.hp && !covers_enemy(state, from) &&
-            covers_enemy(state, u.tile)) {
-          bool engaged = std::any_of(state.units.begin(), state.units.end(), [&](const Unit &other) {
-            return &other != &u && other.hp && other.side == u.side && other.acted &&
-                   state.g->distance(other.tile, u.tile) <= 2;
-          });
-          if (engaged) firing_support += 0.3 * next_shot(state, id, r.target);
-        }
-      }
-    }
   }
   State hold = state;
   hold.step({END_TURN, -1, -1});
@@ -653,13 +618,12 @@ double assess_plan(const CaiSearchRequest &r, MapCache &cache,
     play_turn(state, r.target, false);
     value = std::max(value, exchange_value(state, r.side, r.target));
   }
-  return value - 2 * exposure + firing_support;
+  return value;
 }
 
 Plan formation_plan(const CaiSearchRequest &r, MapCache &cache, CaiSupportMode mode) {
   State state = public_position(r, cache);
-  auto best = mode == CAI_GUARDED_FORMATION ? protected_formation(state, r)
-                                            : exchange_search(state, r, search(state, r), mode);
+  auto best = exchange_search(state, r, search(state, r), mode);
   Plan plan{{}, {CAI_COMPLETED, 0, {}}};
   auto cmd = best.action;
   if (cmd.kind == END_TURN) {

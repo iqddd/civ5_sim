@@ -71,6 +71,10 @@ CpTactics::CpTactics(const RulesAdapter &rules, const Branch &branch, const CaiC
       target(request.target), selected(request.selected_units, request.selected_count, root_state.unit_count),
       admitted_at_setup(root_state.unit_count, 0), initial(branch, request.side) {
   root_visible = initial.visibility;
+  if (config.battle_objective) {
+    for (const auto &u : initial.units)
+      public_roster.push_back(u.hp && (u.side == side || root_visible[u.tile]));
+  }
   visibility_score.assign(root_state.tile_count, 0);
   for (int slot_index = 0; slot_index < int(selected.size()); ++slot_index) {
     SlotIdx slot{slot_index};
@@ -88,7 +92,7 @@ CpTactics::CpTactics(const RulesAdapter &rules, const Branch &branch, const CaiC
   for (const auto &enemy : initial.units) {
     if (enemy.hp <= 0 || enemy.side == side || !known[enemy.id])
       continue;
-    for (int tile : adapter.threatened_tiles(root, enemy.id))
+    for (int tile : adapter.threatened_tiles(root, enemy.id, config.battle_objective))
       attackers[tile].push_back(enemy.id);
     // CP-only AddFogDanger(origin, enemy, 2, false). Hidden origins have a
     // fixed-radius bound; these full-map scans cost O(enemies * tiles).
@@ -149,7 +153,7 @@ int CpTactics::danger(int unit, int tile, int self_damage, const std::vector<int
   if (trace) {
     trace->event("danger_begin", {{"unit",unit},{"tile",tile},{"self_damage",self_damage},{"fog",fog_danger[tile]}});
   }
-  int total = fog_danger[tile];
+  int total = config.battle_objective ? std::min(12, fog_danger[tile]) : fog_danger[tile];
   bool visible = enemy_can_see(tile);
   for (int enemy : attackers[tile]) {
     const auto &enemy_unit = root_unit(UnitId{enemy});
@@ -365,6 +369,34 @@ EndScore CpTactics::turn_end(const CpBoard &board, SlotIdx slot, int tile, EndQu
       {"threshold",threshold_factor*adjusted_danger/remaining_hp},{"acceptable",acceptable},{"score",score}});
   return {score, acceptable};
 }
+int CpTactics::battle_tile_value(const TacticalPosition &position, const CpBoard &board, SlotIdx slot, int tile) {
+  const auto &unit = current_unit(board, slot);
+  int incoming = danger(unit.id, tile, root_unit(slot).hp - unit.hp, position.killed);
+  const auto &plot = board.plots[tile];
+  int support = plot.friends - int(tile != unit.tile && adapter.distance(tile, unit.tile) == 1);
+  int score = -std::min(unit.hp, incoming) - 3 * std::clamp(incoming - unit.hp + 12, 0, 35);
+  const bool group = config.battle_objective == CAI_GROUP_EXCHANGE;
+  if (group) score = score * 4 / 10;
+  if (can_fortify(unit.type)) score += adapter.defense(tile) / 2;
+  score += (group ? 9 : 6) * support - 3 * std::min(5, adapter.distance(tile, target));
+  if (ranged(unit.type)) score += 2 * visibility_score[tile];
+  int opportunity = 0;
+  for (int enemy : board.enemies) {
+    const auto &victim = board.view.units[enemy];
+    if (adapter.distance(tile, victim.tile) > attack_range(unit.type) ||
+        (ranged(unit.type) && !adapter.can_target(tile, victim.tile))) continue;
+    auto hit = damage(unit.id, tile, victim.id, victim.tile, root_unit(UnitId{enemy}).hp - victim.hp);
+    opportunity = std::max(opportunity, std::min(hit.damage, victim.hp) - hit.retaliation / 2);
+  }
+  score += group ? opportunity / 5 : opportunity;
+  if (!group && config.aggression >= CAI_HIGH) {
+    // When the coordinator concentrates superior numbers, every unit should
+    // close to its effective range instead of waiting for a defender to move.
+    score -= 24 * std::max(0, adapter.distance(tile, target) - attack_range(unit.type));
+  }
+  return score;
+}
+
 MoveScore CpTactics::move_score(const TacticalPosition &position, const CpBoard &board, SlotIdx slot,
                                 int tile, int remaining_moves, MoveEvaluation mode) {
   if (!visibility_scores_ready)
@@ -499,6 +531,7 @@ bool CpTactics::can_end(const TacticalPosition &position, const CpBoard &board, 
     if (trace) trace->event("end_precheck_invalid_plot", {{"unit",move.unit},{"tile",tile}});
     return false;
   }
+  if (config.battle_objective) return true; // Check the whole group after its other orders.
   if (safe[slot] == 0) {
     if (trace) trace->event("end_precheck_no_safe_plot", {{"unit",move.unit},{"tile",tile}});
     return true;
@@ -564,6 +597,8 @@ std::vector<CpMove> CpTactics::preferred(const TacticalPosition &position, const
   const auto &now = current_unit(board, slot);
   if (position.slot_states[slot] != SlotState::Pending || !board.plots[now.tile].valid)
     return moves;
+  int home_value = config.battle_objective ? battle_tile_value(position, board, slot, now.tile) : 0;
+  int rest = config.battle_objective == CAI_GROUP_EXCHANGE ? 2 : 3;
   for (auto reach : move_plots(position, board, slot)) {
     int tile = reach.tile;
     if (trace) trace->event("consider_destination", {{"unit",now.id},{"tile",tile},{"remaining",reach.remaining_moves}});
@@ -598,6 +633,13 @@ std::vector<CpMove> CpTactics::preferred(const TacticalPosition &position, const
       attack_move.score +=
           move_score(position, board, slot, after, attack_move.remaining, MoveEvaluation::Intermediate)
               .move.score;
+      if (config.battle_objective) {
+        const auto &victim = board.view.units[board.plots[tile].enemy];
+        auto hit = damage(now.id, now.tile, victim.id, tile, root_unit(UnitId{victim.id}).hp - victim.hp);
+        attack_move.score = 3 * (std::min(victim.hp, hit.damage) - hit.retaliation)
+                            + (attack_move.kill ? 180 : 0) + (100 - victim.hp) / 4
+                            + battle_tile_value(position, board, slot, after) - home_value;
+      }
       moves.push_back(attack_move);
       continue;
     }
@@ -620,10 +662,15 @@ std::vector<CpMove> CpTactics::preferred(const TacticalPosition &position, const
               roles[slot] != CAI_FIRST_LINE)
             attack_move.score /= 2;
           attack_move.score += (attack_move.kill ? 1000 : 0) + (destination == target ? 2 : 0) + move.score;
+          if (config.battle_objective) {
+            const auto &victim = board.view.units[enemy];
+            int dealt = damage(now.id, tile, enemy, destination, root_unit(UnitId{enemy}).hp - victim.hp).damage;
+            attack_move.score = 3 * std::min(victim.hp, dealt) + (attack_move.kill ? 180 : 0) + (100 - victim.hp) / 4;
+          }
           shots.push_back(attack_move);
         }
       }
-      if (shots.empty() && can_end(position, board, slot, move, tile)) {
+      if ((config.battle_objective || shots.empty()) && can_end(position, board, slot, move, tile)) {
         if (reach.remaining_moves == combat_rules::moves[now.type]) {
           if (root_unit(UnitId{now.id}).hp < 95)
             move.score += std::min(23, 100 - root_unit(UnitId{now.id}).hp);
@@ -632,6 +679,8 @@ std::vector<CpMove> CpTactics::preferred(const TacticalPosition &position, const
         }
         // CP's stay/FINISH branch intentionally discards the potential victim.
         move.score += potential(position, board, slot, tile, 1).score * 10;
+        if (config.battle_objective)
+          move.score = now.acted ? 0 : rest * std::min(10, 100 - now.hp);
         move.kind = CP_FINISH_TEMP;
         moves.push_back(move);
       }
@@ -647,6 +696,11 @@ std::vector<CpMove> CpTactics::preferred(const TacticalPosition &position, const
       // Preserve CP's arithmetic with kCpImpossibleScore and attack bonuses.
       auto potential_attack = potential(position, board, slot, tile, num_attacks);
       move.score += potential_attack.score * 10;
+      if (config.battle_objective) {
+        move.score = battle_tile_value(position, board, slot, tile) - home_value
+                     + (num_attacks ? 5 : 1) * potential_attack.score - 2;
+        if (!now.acted) move.score -= rest * std::min(10, 100 - now.hp);
+      }
       move.near_kill = potential_attack.assumed_victim;
       if ((move.remaining > kMoveDenominator && can_move_after_attacking(now.type)) ||
           can_end(position, board, slot, move, tile)) {
@@ -781,7 +835,7 @@ void CpTactics::initialize(TacticalPosition &position) {
     auto choices = preferred(position, initial_board, slot, 1);
     importance[slot] = choices.empty() ? kCpImpossibleScore : choices.front().score;
     const auto &original = root_unit(slot);
-    if (original.hp < kMinHpForTacticalSearch) {
+    if (!config.battle_objective && original.hp < kMinHpForTacticalSearch) {
       if (!choices.empty() && choices.front().kind == CP_MOVE && original.moves < 3 * kMoveDenominator) {
         importance[slot] = kCpImpossibleScore;
         if (trace) trace->event("drop_wounded_mover", {{"unit",original.id},{"hp",original.hp},{"moves",original.moves}});
@@ -815,7 +869,8 @@ std::vector<CpCombo> CpTactics::candidates(const TacticalPosition &position, boo
   std::vector<CpMove> overall;
   for (SlotIdx slot : active_order)
     if (position.slot_states[slot] == SlotState::Pending) {
-      auto choices = preferred(position, current, slot, depth_first ? 2 : config.choices_per_unit);
+      int limit = config.battle_objective && position.generation == 0 ? 20 : depth_first ? 2 : config.choices_per_unit;
+      auto choices = preferred(position, current, slot, limit);
       overall.insert(overall.end(), choices.begin(), choices.end());
     }
   std::stable_sort(overall.begin(), overall.end(), better);
@@ -833,7 +888,8 @@ std::vector<CpCombo> CpTactics::candidates(const TacticalPosition &position, boo
     result.push_back(std::move(combo));
   };
   size_t max_candidates =
-      std::max(size_t((depth_first ? 1 : config.max_branches) * kCandidateOversampling), overall.size() / 2);
+      config.battle_objective && position.generation == 0 ? overall.size()
+      : std::max(size_t((depth_first ? 1 : config.max_branches) * kCandidateOversampling), overall.size() / 2);
   if (trace) trace->event("candidate_shortlist", {{"available",int64_t(overall.size())},{"limit",int64_t(max_candidates)}});
   for (size_t candidate_index = 0; candidate_index < std::min(overall.size(), max_candidates);
        ++candidate_index) {
@@ -910,9 +966,25 @@ std::vector<CpCombo> CpTactics::candidates(const TacticalPosition &position, boo
   }
   return result;
 }
+int CpTactics::exchange_score(const TacticalPosition &end) {
+  const auto &state = end.branch->state();
+  std::vector<int> key;
+  for (int id = 0; id < state.unit_count; ++id) if (public_roster[id]) {
+    const auto &u = state.units[id];
+    key.insert(key.end(), {u.hp, u.tile, u.moves, u.attacked, u.acted, u.waiting, u.fortified});
+  }
+  auto found = exchange_cache.find(key);
+  if (found != exchange_cache.end()) return found->second;
+  auto next = public_next_turn(*end.branch, public_roster);
+  int score = visible_exchange(next, side, target, config.battle_objective == CAI_GROUP_EXCHANGE);
+  exchange_cache.emplace(std::move(key),score);
+  return score;
+}
 FinalEvaluation CpTactics::evaluate_final_position(const TacticalPosition &position) {
   FinalEvaluation evaluation;
-  evaluation.score = position.rank;
+  // Candidate scores include the potential of a future strike. In an arena
+  // finish that strike has either happened or expired, so count actual HP once.
+  evaluation.score = config.battle_objective ? 0 : position.rank;
   const auto &current = board(position);
   int unsafe_positions = 0;
   int positive_changes = 0;
@@ -940,14 +1012,14 @@ FinalEvaluation CpTactics::evaluate_final_position(const TacticalPosition &posit
       continue;
     }
     if (unit.hp <= 0) {
-      evaluation.score -= original.hp;
+      if (!config.battle_objective) evaluation.score -= original.hp;
       continue;
     }
     if (position.slot_states[slot] == SlotState::Pending) {
       if (trace) trace->event("end_skip_pending", {{"unit",unit.id},{"touched",position.touched[slot]}});
       // Contract: docs/combat-ai/combat-ai-contract.md#early-finish. Acted Pending units
       // are also handed back without end-position evaluation, but earn no bonus.
-      if (!position.touched[slot])
+      if (!config.battle_objective && !position.touched[slot])
         evaluation.score += kUntouchedEarlyFinishBonus;
       continue;
     }
@@ -961,8 +1033,10 @@ FinalEvaluation CpTactics::evaluate_final_position(const TacticalPosition &posit
       if (unsafe_positions > loss_limit && evaluation.bad_unit < 0)
         evaluation.bad_unit = unit_id.value;
     }
-    auto last_move = latest_move_score(position, unit_id);
-    evaluation.score += last_move ? std::max(0, end_score - *last_move) : end_score;
+    if (!config.battle_objective) {
+      auto last_move = latest_move_score(position, unit_id);
+      evaluation.score += last_move ? std::max(0, end_score - *last_move) : end_score;
+    }
 
     int distance = current.plots[unit.tile].distance;
     if (roles[slot] == CAI_THIRD_LINE) {
@@ -984,6 +1058,11 @@ FinalEvaluation CpTactics::evaluate_final_position(const TacticalPosition &posit
                   (!current.enemies.empty() ? (positive_changes > negative_changes ||
                                                (positive_changes == negative_changes && attacked))
                                             : target_distance_after < target_distance_before);
+  if (config.battle_objective && !screen) {
+    // Holding a firing line and withdrawing from concentrated fire are also
+    // operational objectives. Require a real order or an explicit hold.
+    improved = attacked || position.discovered || !evaluation.finishes.empty();
+  }
   if (screen) {
     // The protected unit may already have fired. Moving a different unit to
     // cover it is useful even without a new contact, kill or attack.
@@ -1005,6 +1084,7 @@ FinalEvaluation CpTactics::evaluate_final_position(const TacticalPosition &posit
     }
   }
   evaluation.accepted = unsafe_positions <= loss_limit && improved;
+  if (evaluation.accepted && config.battle_objective) evaluation.score = exchange_score(position);
   evaluation.risk_rejected = unsafe_positions > loss_limit;
   evaluation.improvement_rejected = !improved;
   if (trace) trace->event("final_evaluation", {{"accepted",evaluation.accepted},{"score",evaluation.score},

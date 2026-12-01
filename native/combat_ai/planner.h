@@ -75,7 +75,9 @@ struct SearchWorkspace {
 };
 struct Plan { std::vector<CaiAssignment> assignments; CaiSearchResult result; };
 Plan formation_plan(const CaiSearchRequest&, MapCache&, CaiSupportMode);
-double assess_plan(const CaiSearchRequest&, MapCache&, const CaiAssignment*, int, bool guarded = false);
+Plan group_engagement(const CaiSearchRequest&, MapCache&, const CaiConfig&,
+                      const CaiContactEstimate*, int count);
+double assess_plan(const CaiSearchRequest&, MapCache&, const CaiAssignment*, int);
 bool continuation_matches(const CaiSearchRequest&, MapCache&, const CaiAssignment*, int,
                           const int32_t* expected_hp);
 Plan find_assignments(SearchWorkspace&, const CaiConfig&, const CaiSearchRequest&, bool screen = false);

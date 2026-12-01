@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-/* ABI 7. Structs use native alignment, int32 fields and explicit pointers.
+/* ABI 9. Structs use native alignment, int32 fields and explicit pointers.
    All input arrays are borrowed for one synchronous call; no RNG is accepted.
    A context is owned by its caller and must not be used concurrently. */
 enum CaiStatus { CAI_OK, CAI_BAD_ARGUMENT, CAI_INTERNAL_ERROR, CAI_BUFFER_TOO_SMALL };
@@ -19,14 +19,16 @@ enum CaiReason {
   CAI_INVALID_REQUEST, CAI_NOT_IMPLEMENTED
 };
 enum CaiAggression { CAI_NONE, CAI_LOW, CAI_MEDIUM, CAI_HIGH, CAI_BRAVEHEART };
+enum CaiBattleObjective { CAI_CP_OBJECTIVE, CAI_EXCHANGE, CAI_GROUP_EXCHANGE,
+                         CAI_GROUP_ENGAGEMENT };
 enum CaiAssignmentKind {
   CAI_INITIAL, CAI_MOVE, CAI_MELEE, CAI_RANGED, CAI_FINISH, CAI_BLOCKED,
   CAI_RESTART, CAI_SWAP, CAI_SWAP_REVERSE, CAI_FINISH_TEMP
 };
 enum CaiMovementRole { CAI_ROLE_NONE, CAI_FIRST_LINE, CAI_SECOND_LINE, CAI_THIRD_LINE };
-enum CaiSupportMode { CAI_HEAL_BEFORE, CAI_HEAL_AFTER, CAI_APPROACH, CAI_RECOVERY, CAI_FORMATION, CAI_FORMATION_RESPONSE, CAI_FORMATION_RANGED_SUPPORT, CAI_GUARDED_FORMATION, CAI_SCREEN };
+enum CaiSupportMode { CAI_HEAL_BEFORE, CAI_HEAL_AFTER, CAI_APPROACH, CAI_RECOVERY, CAI_FORMATION, CAI_FORMATION_RESPONSE, CAI_FORMATION_RANGED_SUPPORT, CAI_SCREEN };
 enum CaiRecoveryKind { CAI_RECOVERY_NONE, CAI_RECOVERY_ATTACK, CAI_RECOVERY_RETREAT, CAI_RECOVERY_WAIT };
-enum { CAI_ABI = 8, CAI_NO_ID = -1, CAI_MAX_SELECTED = 13, CAI_FIXED_ROLL = 600 };
+enum { CAI_ABI = 9, CAI_NO_ID = -1, CAI_MAX_SELECTED = 13, CAI_FIXED_ROLL = 600 };
 
 typedef struct CaiConfig {
   int32_t position_capacity, max_completed, max_branches, choices_per_unit;
@@ -34,6 +36,7 @@ typedef struct CaiConfig {
   /* Required explicit opt-in for the CP-source hidden-position queries of v1. */
   int32_t privileged_cp_queries;
   int32_t risk_budget_base, risk_budget_per_kill; /* Each 0..13. */
+  int32_t battle_objective; /* CaiBattleObjective. */
 } CaiConfig;
 
 /* Encoding matches the simulator: terrain/elevation/feature enums, six river bits. */
@@ -82,12 +85,13 @@ typedef struct CaiSearchResult {
   int32_t reason, assignment_count;
   CaiSearchStats stats;
 } CaiSearchResult;
-/* Additive ABI6 diagnostics; result/layout and existing calls are unchanged.
+/* Search diagnostics.
    Counts are evidence encountered by this bounded search, not a proof of why
    every possible plan fails. IDs are sorted, unique, and selected by the caller. */
 typedef struct CaiSearchDiagnostics {
   int32_t budget_exhausted, risk_rejections, improvement_rejections;
   int32_t bad_unit_count, bad_units[13], recovery_kind;
+  int32_t admitted_count, risk_only_units_mask; /* Mask indexes the selected roster slots. */
 } CaiSearchDiagnostics;
 typedef struct CaiContext CaiContext;
 
@@ -109,6 +113,11 @@ CAI_API void cai_free(CaiContext* context); /* NULL is allowed. */
 CAI_API int32_t cai_search(CaiContext*, const CaiSearchRequest*,
                           CaiAssignment* assignments, int32_t capacity,
                           CaiSearchResult* result);
+/* Extra observations are supplied by the coordinator from its own public history. */
+typedef struct CaiContactEstimate { int32_t type, tile, hp, age; } CaiContactEstimate;
+CAI_API int32_t cai_group_engagement(CaiContext*, const CaiSearchRequest*,
+                                    const CaiContactEstimate*, int32_t estimate_count,
+                                    CaiAssignment*, int32_t capacity, CaiSearchResult*);
 CAI_API int32_t cai_support(CaiContext*, const CaiSearchRequest*, int32_t mode,
                            CaiAssignment* assignments, int32_t capacity,
                            CaiSearchResult* result);
@@ -125,8 +134,6 @@ CAI_API int32_t cai_attack_candidates(const CaiContext*, const CaiSearchRequest*
 /* Evaluate the executable public prefix of an existing plan against the same
    visible replies as a hold. No access to the live RNG or search workspace. */
 CAI_API int32_t cai_assess_plan(CaiContext*, const CaiBattleState*, int32_t target,
-                               const CaiAssignment*, int32_t count, double* score);
-CAI_API int32_t cai_assess_guarded_plan(CaiContext*, const CaiBattleState*, int32_t target,
                                const CaiAssignment*, int32_t count, double* score);
 
 /* Compare the remaining public orders under forecast vs observed HP. A negative

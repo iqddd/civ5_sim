@@ -346,6 +346,20 @@ class Search {
     // accompany BUDGET_EXHAUSTED, even when this completion empties the heap.
     if (stats.completed >= config.max_completed) exhausted = true;
   }
+  void consider_holding(const TacticalPosition &parent) {
+    if (work.used_positions >= config.position_capacity) return;
+    auto &hold = copy(parent);
+    for (int i = 0; i < int(selected.size()); ++i)
+      if (hold.slot_states[SlotIdx{i}] == SlotState::Pending)
+        hold.slot_states[SlotIdx{i}] = SlotState::Finished;
+    auto evaluation = tactics->evaluate_final_position(hold);
+    record_evaluation(evaluation);
+    if (!evaluation.accepted) { ++stats.pruned; return; }
+    finalize_assignments(hold, evaluation);
+    ++stats.generated;
+    record_completion(work.used_positions++, evaluation.score);
+    stats.peak_positions = std::max(stats.peak_positions,work.used_positions);
+  }
   Plan result() const {
     Plan plan{};
     plan.result.reason = exhausted ? CAI_BUDGET_EXHAUSTED : best_position < 0 ? CAI_NO_PLAN : CAI_COMPLETED;
@@ -361,6 +375,8 @@ class Search {
     diagnostics.risk_rejections += evaluation.risk_rejected;
     diagnostics.improvement_rejections += evaluation.improvement_rejected;
     if (evaluation.bad_unit >= 0) {
+      if (!evaluation.improvement_rejected)
+        diagnostics.risk_only_units_mask |= 1 << selected.slot_of(UnitId{evaluation.bad_unit}).value;
       auto begin = diagnostics.bad_units;
       auto end = begin + diagnostics.bad_unit_count;
       if (std::find(begin,end,evaluation.bad_unit) == end) {
@@ -430,6 +446,7 @@ class Search {
       SlotIdx slot{slot_index};
       UnitId unit_id = selected.unit_at(slot);
       const auto& unit = initial_units[unit_id];
+      work.diagnostics.admitted_count += root->slot_states[slot] != SlotState::ExcludedAtRoot;
       int32_t score = tactics->move_score(*root,board,slot,unit.tile,0,MoveEvaluation::Initial).move.score;
       root->assignments.push_back(stationary_assignment(CAI_INITIAL,unit,roles[slot],score));
       if (root->slot_states[slot] == SlotState::ExcludedAtRoot)
@@ -453,6 +470,7 @@ class Search {
       return result();
     }
     work.open.push_back(0);
+    if (config.battle_objective) consider_holding(*root);
     CandidateExecutor executor{*adapter,*tactics,selected,request.side};
     auto compare = [&](int32_t left, int32_t right) { return heap_compare(left,right); };
     while (!work.open.empty() && !exhausted) {
@@ -481,12 +499,17 @@ class Search {
         break;
       }
       auto choices = tactics->candidates(parent,depth_first);
+      int branch_limit = depth_first ? 1 : config.max_branches;
+      if (config.battle_objective) branch_limit = parent.generation == 0 ? 24 : 1;
       int32_t children = 0;
       int64_t candidate_id = 0;
       for (const auto& candidate : choices) {
         work.trace.position = parent.trace_id;
         work.trace.candidate = candidate_id++;
-        if (children >= (depth_first ? 1 : config.max_branches)) {
+        if (config.battle_objective && parent.generation == 0 && candidate.moves.size() == 1 &&
+            (candidate.moves.front().kind == CP_FINISH_TEMP || candidate.moves.front().kind == CP_BLOCKED))
+          continue;
+        if (children >= branch_limit) {
           work.trace.event("branch_limit"); break;
         }
         if (stats.generated >= config.position_capacity) {
@@ -534,6 +557,16 @@ class Search {
           record_completion(child_index,evaluation.score);
           if (exhausted) break;
         } else {
+          auto kind = candidate.moves.front().kind;
+          // In a large formation a short volley can consume the entire
+          // completion budget before the second line gets to move.
+          bool compare_hold = config.battle_objective == CAI_GROUP_EXCHANGE
+              ? child->generation % 4 == 0
+              : parent.generation == 0 || (parent.generation <= 2 && (kind == CP_RANGED || kind == CP_MELEE));
+          if (config.battle_objective && compare_hold && kind != CP_BLOCKED && kind != CP_FINISH_TEMP) {
+            consider_holding(*child);
+            if (exhausted) break;
+          }
           work.open.push_back(child_index);
           std::push_heap(work.open.begin(),work.open.end(),compare);
         }

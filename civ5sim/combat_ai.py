@@ -29,6 +29,13 @@ class Aggression(IntEnum):
     BRAVEHEART = 4
 
 
+class BattleObjective(IntEnum):
+    CP = 0
+    EXCHANGE = 1
+    GROUP_EXCHANGE = 2
+    GROUP_ENGAGEMENT = 3
+
+
 class SearchReason(StrEnum):
     COMPLETED = "completed"
     NO_PLAN = "no_plan"
@@ -59,8 +66,7 @@ class SupportMode(IntEnum):
     FORMATION = 4
     FORMATION_RESPONSE = 5
     FORMATION_RANGED_SUPPORT = 6
-    GUARDED_FORMATION = 7
-    SCREEN = 8
+    SCREEN = 7
 
 
 @dataclass(frozen=True)
@@ -73,6 +79,7 @@ class SearchConfig:
     privileged_cp_queries: bool = True
     risk_budget_base: int = 0
     risk_budget_per_kill: int = 1
+    battle_objective: bool | BattleObjective = False
 
 
 @dataclass(frozen=True)
@@ -180,6 +187,8 @@ class ContactMemory:
     turn: int = 0
     side: int = -1
     known_enemies: tuple[Contact, ...] = ()
+    # Public last sightings in (unit type, tile, estimated HP, age in turns) order.
+    estimates: tuple[tuple[int, int, int, int], ...] = ()
 
     def updated(self, observation: dict) -> "ContactMemory":
         """Return detached real history; neither hidden queries nor search update it."""
@@ -256,6 +265,9 @@ class SearchDiagnostics:
     improvement_rejections: int = 0
     bad_units: tuple[int, ...] = ()
     recovery_kind: str = "none"
+    admitted_count: int = 0
+    risk_only_units: tuple[int, ...] = ()
+    failure: str | None = None
 
 
 @dataclass(frozen=True)
@@ -288,7 +300,7 @@ class PlanningServices(Protocol):
 
     def continuation_matches(self, assignments: tuple[Assignment, ...], expected_hp: dict[int, int]) -> bool: ...
 
-    def assess_plan(self, target: int, assignments: tuple[Assignment, ...], *, guarded: bool = False) -> float: ...
+    def assess_plan(self, target: int, assignments: tuple[Assignment, ...]) -> float: ...
 
 
 class PlanningAgent(Protocol):
@@ -361,10 +373,10 @@ class CallPlanningServices:
             raise RuntimeError("Planning service has expired")
         return self._planner.continuation_matches(self._packed(), assignments, expected_hp)
 
-    def assess_plan(self, target, assignments, *, guarded=False):
+    def assess_plan(self, target, assignments):
         if self._state is None:
             raise RuntimeError("Planning service has expired")
-        return self._planner.assess_plan(self._packed(), target, assignments, guarded=guarded)
+        return self._planner.assess_plan(self._packed(), target, assignments)
 
     def expire(self):
         self._state = None
@@ -406,6 +418,7 @@ class _State(C.Structure):
 
 
 _Contact = _structure("_Contact", [f.name for f in fields(Contact)])
+_ContactEstimate = _structure("_ContactEstimate", ["type", "tile", "hp", "age"])
 
 
 class _Contacts(C.Structure):
@@ -441,7 +454,8 @@ class _Result(C.Structure):
 class _Diagnostics(C.Structure):
     _fields_ = [("budget_exhausted", C.c_int32), ("risk_rejections", C.c_int32),
                 ("improvement_rejections", C.c_int32), ("bad_unit_count", C.c_int32),
-                ("bad_units", C.c_int32 * 13), ("recovery_kind", C.c_int32)]
+                ("bad_units", C.c_int32 * 13), ("recovery_kind", C.c_int32),
+                ("admitted_count", C.c_int32), ("risk_only_units_mask", C.c_int32)]
 
 
 @lru_cache(maxsize=1)
@@ -469,7 +483,7 @@ def _library():
     ):
         fn = getattr(lib, name)
         fn.argtypes, fn.restype = arguments, result
-    if lib.cai_abi() != 8:
+    if lib.cai_abi() != 9:
         raise RuntimeError("Unsupported combat AI ABI; rebuild the planner")
     lib.cai_support.argtypes = [C.c_void_p, C.POINTER(_Request), C.c_int32,
                                C.POINTER(_Assignment), C.c_int32, C.POINTER(_Result)]
@@ -478,13 +492,14 @@ def _library():
         lib.cai_assess_plan.argtypes = [C.c_void_p, C.POINTER(_State), C.c_int32,
                                         C.POINTER(_Assignment), C.c_int32, C.POINTER(C.c_double)]
         lib.cai_assess_plan.restype = C.c_int32
-        if hasattr(lib, "cai_assess_guarded_plan"):
-            lib.cai_assess_guarded_plan.argtypes = lib.cai_assess_plan.argtypes
-            lib.cai_assess_guarded_plan.restype = C.c_int32
     if hasattr(lib, "cai_continuation_matches"):
         lib.cai_continuation_matches.argtypes = [C.c_void_p, C.POINTER(_State), C.POINTER(_Assignment),
                                                  C.c_int32, C.POINTER(C.c_int32), C.c_int32, C.POINTER(C.c_int32)]
         lib.cai_continuation_matches.restype = C.c_int32
+    if hasattr(lib, "cai_group_engagement"):
+        lib.cai_group_engagement.argtypes = [C.c_void_p, C.POINTER(_Request),
+            C.POINTER(_ContactEstimate), C.c_int32, C.POINTER(_Assignment), C.c_int32, C.POINTER(_Result)]
+        lib.cai_group_engagement.restype = C.c_int32
     # ABI6 additions are optional for read-only comparisons to older planners.
     if hasattr(lib, "cai_search_diagnostics"):
         lib.cai_search_diagnostics.argtypes = [C.c_void_p, C.POINTER(_Diagnostics)]
@@ -528,6 +543,9 @@ class Planner:
         config = SearchConfig() if config is None else config
         self._lib = _library()
         boolean(config.privileged_cp_queries, "privileged_cp_queries")
+        if not isinstance(config.battle_objective, int):
+            raise TypeError("battle_objective must name a battle objective")
+        objective = BattleObjective(config.battle_objective)
         if not isinstance(config.aggression, Aggression):
             raise TypeError("aggression must be an Aggression value")
         packed = _Config(
@@ -536,6 +554,7 @@ class Planner:
             int(config.privileged_cp_queries),
             _i32(config.risk_budget_base),
             _i32(config.risk_budget_per_kill),
+            int(objective),
         )
         self._handle = self._lib.cai_new(C.byref(packed))
         if not self._handle:
@@ -594,13 +613,12 @@ class Planner:
             raise RuntimeError(f"Native continuation check failed with status {status}")
         return bool(matches.value)
 
-    def assess_plan(self, packed, target, assignments, *, guarded=False):
+    def assess_plan(self, packed, target, assignments):
         if not hasattr(self._lib, "cai_assess_plan"):
             raise RuntimeError("Rebuild the combat AI library for plan assessment")
         orders = self._orders(assignments)
         value = C.c_double()
-        assess = self._lib.cai_assess_guarded_plan if guarded else self._lib.cai_assess_plan
-        status = assess(self._handle, C.byref(packed.native), target,
+        status = self._lib.cai_assess_plan(self._handle, C.byref(packed.native), target,
                                            orders, len(orders), C.byref(value))
         if status:
             raise RuntimeError(f"Native plan assessment failed with status {status}")
@@ -742,8 +760,19 @@ class Planner:
                 raise ValueError(f"Invalid attack candidate query (native status {status})")
             return tuple(output[:count.value])
 
+        joint = mode is None and self.config.battle_objective == BattleObjective.GROUP_ENGAGEMENT
+        if joint:
+            estimates = request.contacts.estimates
+            if len(estimates) > 512:
+                raise ValueError("Too many remembered contacts")
+            sightings = (_ContactEstimate * len(estimates))(*(
+                _ContactEstimate(*map(_i32, row)) for row in estimates))
+
         def invoke(buffer, capacity, result):
             args = (self._handle, C.byref(packed))
+            if joint:
+                return self._lib.cai_group_engagement(*args, sightings, len(sightings),
+                                                      buffer, capacity, C.byref(result))
             if mode is None:
                 return self._lib.cai_search(*args, buffer, capacity, C.byref(result))
             return self._lib.cai_support(*args, int(mode), buffer, capacity, C.byref(result))
@@ -778,10 +807,30 @@ class Planner:
                 raise RuntimeError("Native diagnostics failed")
             if not 0 <= packed_diagnostics.bad_unit_count <= 13 or not 0 <= packed_diagnostics.recovery_kind <= 3:
                 raise RuntimeError("Invalid native diagnostics")
+            d = packed_diagnostics
+            risk_only_units = tuple(uid for i, uid in enumerate(request.selected_units)
+                                    if d.risk_only_units_mask & (1 << i))
+            failure = None
+            reason = list(SearchReason)[result.reason]
+            if (mode in (None, SupportMode.SCREEN) and not assignments
+                    and reason in (SearchReason.NO_PLAN, SearchReason.BUDGET_EXHAUSTED)):
+                if not request.selected_units:
+                    failure = "empty_group"
+                elif not d.admitted_count:
+                    failure = "no_participants"
+                elif d.budget_exhausted:
+                    failure = "search_budget"
+                elif risk_only_units:
+                    failure = "unsafe_finish"
+                elif d.improvement_rejections:
+                    failure = "no_improving_finish"
+                else:
+                    failure = "no_terminal_position"
             diagnostics = SearchDiagnostics(bool(packed_diagnostics.budget_exhausted),
                 packed_diagnostics.risk_rejections, packed_diagnostics.improvement_rejections,
                 tuple(packed_diagnostics.bad_units[:packed_diagnostics.bad_unit_count]),
-                ("none", "attack", "retreat", "wait")[packed_diagnostics.recovery_kind])
+                ("none", "attack", "retreat", "wait")[d.recovery_kind],
+                d.admitted_count, risk_only_units, failure)
         return SearchResult(
             assignments,
             list(SearchReason)[result.reason],

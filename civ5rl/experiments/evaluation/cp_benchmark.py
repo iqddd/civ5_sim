@@ -1,4 +1,4 @@
-"""Evaluate a CP agent on frozen placements, publishing aggregate results only."""
+"""Evaluate a CP agent on frozen placements and compare paired policy scores."""
 
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -93,6 +93,10 @@ def _match(task):
         cp.close()
 
 
+def _indexed_match(task):
+    return task[0]["case_hash"], _match(task)
+
+
 def benchmark_policy(args):
     import hashlib
 
@@ -111,13 +115,15 @@ def benchmark_policy(args):
         raise ValueError("Expected 512 intact, paired development cases")
     totals = defaultdict(Counter)
     groups = defaultdict(Counter)
+    outcomes = {}
     cpu = defaultdict(Counter)
     started = perf_counter()
     runtime = EvaluationRuntime(args.device, args.workers)
     with evaluation_precision():
         executor = EvaluationExecutor(str(args.checkpoint), runtime)
         tasks = ((case, str(args.checkpoint), args.agent, args.cpu_timing) for case in cases)
-        for count, (placement, side, result, measured) in enumerate(executor.run(_match, tasks), 1):
+        for count, (case_hash, (placement, side, result, measured)) in enumerate(executor.run(_indexed_match, tasks), 1):
+            outcomes[case_hash] = result
             if measured:
                 cpu[placement].update(measured)
             totals[placement][result] += 1
@@ -141,6 +147,10 @@ def benchmark_policy(args):
         "by_placement": {p: counts(c) for p, c in totals.items()},
         "by_placement_and_side": {p: {str(s): counts(groups[p, s]) for s in (0, 1)} for p in totals},
     }
+    if set(outcomes) != {c["case_hash"] for c in cases} or len(outcomes) != 512:
+        raise ValueError("Incomplete Development-512 outcomes")
+    if getattr(args, "case_outcomes", False):
+        result["case_outcomes"] = dict(sorted(outcomes.items()))
     if args.cpu_timing:
         result["cpu_timing"] = {
             "clock": get_clock_info("thread_time").implementation,

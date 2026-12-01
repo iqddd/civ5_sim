@@ -1,13 +1,17 @@
 """CP coordinator for staging, assault and protection of an exposed shooter."""
 
 from dataclasses import asdict, replace
+from math import hypot
 
-from .combat_ai import Aggression, AssignmentKind as K, SearchConfig, SearchReason, SupportMode
-from .cp_agent import CPAgent
+from .combat_ai import Aggression, AssignmentKind as K, BattleObjective, SearchConfig, SearchReason, SupportMode
+from .cp_agent import CPAgent, hex_distance
+from .engine import UNIT_TYPES
 
 
 class CPv203Agent(CPAgent):
     """Choose objectives and compare the plans returned by the CP services."""
+
+    deprecated_version = "cpv2.03"
 
     def reset(self, context):
         super().reset(context)
@@ -93,6 +97,8 @@ class CPv203Agent(CPAgent):
             return assault
         chosen = max(scores, key=scores.get)
         self._event("plan_comparison", target=target, guard=guard["id"], scores=scores, chosen=chosen)
+        task["plan_source"] = {"assault": "tacticai", "screen": "screen", "formation": "formation"}[chosen]
+        task["plan_target"] = guard["tile"] if chosen == "screen" else target
         plan = plans[chosen]
         # Reassess after one real maneuver. The reverse swap record belongs to
         # the same command. A hold can still finish the remaining group.
@@ -114,14 +120,16 @@ class CPv204Agent(CPv203Agent):
     """Assemble a mutually supporting force and budget search across its turn."""
 
     # Scores are expressed per passable hex or terrain feature.
+    deprecated_version = "cpv2.04"
     retain_damage_rolls = True
     rollout_turns = 8
-    march_weights = (3.52, 8.54, 3.48, 5.6, .4, 7)
-    rally_weights = (1.55, .6, 3.33, 1.76, .4, 0)
-    screen_pressure = 0
+    march_weights = (3.22, 8.54, 3.48, 1.95, 0.28, 5.96)
+    rally_weights = (1.43, 0.85, 3.33, 1.76, 0.59, 0)
+    screen_pressure = 19.14
 
     def __init__(self):
-        super().__init__(SearchConfig(position_capacity=180, max_completed=36, max_branches=3))
+        super().__init__(SearchConfig(position_capacity=240, max_completed=72, max_branches=3,
+                                      battle_objective=True, risk_budget_base=2))
 
     def reset(self, context):
         super().reset(context)
@@ -129,6 +137,8 @@ class CPv204Agent(CPv203Agent):
         self._scout_goal = None
         self._deployed = False
         self._scout_step_turn = None
+        self._last_contact_area = None
+        self._sweep_goal = None
 
     @staticmethod
     def _ranged(unit):
@@ -157,9 +167,28 @@ class CPv204Agent(CPv203Agent):
 
         return min(self._neighbors, key=rank)
 
+    def _explore_target(self, group, observation):
+        if self._sweep_goal is not None and not observation["visibility"][self._sweep_goal]:
+            return self._sweep_goal
+        # Probe the last engagement first, then sweep unseen terrain toward
+        # the middle of the map where an opposing force can approach.
+        w, h = self.map["width"], self.map["height"]
+        origin = self._last_contact_area if self._last_contact_area is not None else (h // 2) * w + w // 2
+        routes = [self._distances(u["tile"]) for u in group]
+        unseen = [t for t in self._neighbors if not observation["visibility"][t] and t in routes[0]]
+        self._sweep_goal = min(unseen, key=lambda t: (
+            self._seen_at[t], min(r.get(t,1000) for r in routes) + 2 * hex_distance(self.map,t,origin), t
+        ), default=None)
+        return self._sweep_goal
+
     def act_with_planning(self, observation, actions, planning):
         army = [u for u in observation["units"] if u["side"] == self.side]
         if len(army) != len(observation["units"]):
+            enemies = [u for u in observation["units"] if u["side"] != self.side]
+            self._last_contact_area = min(enemies, key=lambda e: (
+                min(self._distance(u["tile"],e["tile"]) for u in army),e["hp"]
+            ))["tile"]
+            self._sweep_goal = None
             return super().act_with_planning(observation, actions, planning)
         if self._turn != observation["turn"]:
             self._new_turn()
@@ -174,7 +203,8 @@ class CPv204Agent(CPv203Agent):
             self._rally = self._assembly_tile(army)
         own_turn = (self._turn - self._first_turn) // 2
         goal = self._rally
-        if (self._deployed or not self._opening or own_turn >= self.rollout_turns):
+        exploring = self._deployed or not self._opening or own_turn >= self.rollout_turns
+        if exploring:
             if self._last_seen:
                 goal = min(self._last_seen.values(),
                            key=lambda tile: sum(self._distance(u["tile"], tile) for u in army))
@@ -209,27 +239,27 @@ class CPv204Agent(CPv203Agent):
             delta = value(unit, action.target) - base[action.unit]
             if unit["hp"] < 90 and not unit["acted"]:
                 delta -= 9
-            if (self._deployed and self._scout_step_turn != own_turn and unit["hp"] >= 90
+            if (exploring and self._scout_step_turn != own_turn and unit["hp"] >= 70
                     and routes.get(action.target, 100) < routes.get(unit["tile"], 100)
-                    and any(uid != unit["id"] and r.get(action.target, 100) <= 1 for uid, r in allies.items())):
-                rank = (not self._ranged(unit), delta, -routes[action.target])
+                    and (len(army) == 1 or any(uid != unit["id"] and r.get(action.target, 100) <= 2 for uid, r in allies.items()))):
+                rank = (not self._ranged(unit), unit["hp"], delta, -routes[action.target])
                 if scout_rank is None or rank > scout_rank:
                     scout, scout_rank = action, rank
             if delta > gain:
                 best, gain = action, delta
-        if best is not None:
-            return self._issue(best)
         if scout is not None:
             self._scout_step_turn = own_turn
             self._event("coordinator_choice", chosen="scout", reason="supported_recon", target=goal)
             return self._issue(scout)
+        if best is not None:
+            return self._issue(best)
         # Once the whole force has assembled, its next objective is reconnaissance.
         if all(self._distance(u["tile"], self._rally) <= 2 for u in army):
             self._deployed = True
         return self._end("formation_in_position")
 
     def _next_task(self, available, enemies, observation, eligibility=None, actions=()):
-        if not enemies or not self.screen_pressure:
+        if not enemies or self._searches >= self._search_limit:
             return super()._next_task(available, enemies, observation, eligibility, actions)
         army = [u for u in observation["units"] if u["side"] == self.side]
         def priority(enemy):
@@ -242,65 +272,148 @@ class CPv204Agent(CPv203Agent):
                     - 7*near - self.screen_pressure*threatened, enemy["id"])
         target = min(enemies, key=priority)
         return {"kind": "combat", "target": target["tile"], "enemy_id": target["id"],
-                "selected": self._select(available, target["tile"]), "aggression": Aggression.MEDIUM}
-
-    def _new_turn(self):
-        super()._new_turn()
-        self._contact_at_search = frozenset()
-
-    def _cancel(self, reason):
-        super()._cancel(reason)
-        if reason in ("casualties_changed", "continuation_changed", "precondition_failed",
-                      "state_changed", "movement_interrupted", "target_changed"):
-            self._contact_at_search = frozenset()
+                "selected": self._select(available, target["tile"]), "aggression": Aggression.BRAVEHEART}
 
     def _choose_combat_plan(self, task, observation, own, enemies, planning):
-        tile, group = task["target"], task["selected"]
-        formation = planning.support(tile, group, contacts=self.memory, mode=SupportMode.GUARDED_FORMATION)
-        contacts = frozenset(u["id"] for u in enemies)
-        # Each newly sighted opponent can reopen tactical planning in this turn.
-        if self._searches and contacts <= self._contact_at_search:
-            self._event("coordinator_choice", chosen="formation", reason="contacts_already_searched")
-            return formation
-        self._contact_at_search |= contacts
         assault, _ = self._combat_search(task, observation, own, enemies, planning)
-        plans = {"formation": formation}
-        reason = "plan_scores"
-        if self._has_commands(assault):
-            # Score the executable maneuvers and their first action separately.
-            # A second unit may be better off healing. RESTART needs a fresh observation.
-            first = None
-            stop = len(assault.assignments)
-            for i, order in enumerate(assault.assignments):
-                if order.kind in (K.RESTART, K.FINISH):
-                    stop = i
-                    break
-                if first is None and order.kind in (K.MOVE, K.RANGED, K.MELEE, K.SWAP):
-                    first = i + 1 + (order.kind == K.SWAP)
-            if first is not None:
-                plans["tacticai"] = replace(assault, assignments=assault.assignments[:stop])
-                if first < stop:
-                    plans["tacticai_first"] = replace(assault, assignments=assault.assignments[:first])
-        else:
-            failures = assault.diagnostics
-            if failures.risk_rejections and failures.bad_units:
-                reason = "unsafe_finish"
-                guard = min((own[uid] for uid in failures.bad_units if uid in own),
-                            key=lambda u: u["hp"], default=None)
-                if guard is not None:
-                    screen = planning.support(guard["tile"], group, contacts=self.memory, mode=SupportMode.SCREEN)
-                    if self._has_commands(screen):
-                        plans["screen"] = screen
-            elif failures.budget_exhausted:
-                reason = "search_budget"
-            elif failures.improvement_rejections:
-                reason = "no_improving_finish"
-            else:
-                reason = assault.reason.value
+        diagnostics = assault.diagnostics
+        chosen, result = "tacticai", assault
+        if diagnostics.failure == "unsafe_finish":
+            guard = min((own[uid] for uid in diagnostics.risk_only_units), key=lambda u: u["hp"])
+            screen = planning.support(guard["tile"], task["selected"], contacts=self.memory,
+                                      mode=SupportMode.SCREEN)
+            if self._has_commands(screen):
+                chosen, result = "screen", screen
+        if not self._has_commands(result):
+            chosen = "recovery"
+        task["plan_source"] = chosen
+        task["plan_target"] = guard["tile"] if chosen == "screen" else task["target"]
+        self._event("coordinator_choice", chosen=chosen, reason=diagnostics.failure or assault.reason.value,
+                    target=task["target"], diagnostics=asdict(diagnostics))
+        return result
 
-        scores = ({name: planning.assess_plan(tile, plan.assignments, guarded=True)
-                   for name, plan in plans.items()} if len(plans) > 1 else {})
-        chosen = max(scores, key=scores.get) if scores else "formation"
-        self._event("coordinator_choice", chosen=chosen, reason=reason, scores=scores,
-                    search_reason=assault.reason.value, diagnostics=asdict(assault.diagnostics))
-        return plans[chosen]
+
+class CPv205Agent(CPv204Agent):
+    """Deploy compact armies together and assign local groups in larger battles."""
+
+    rally_weights = (1, 1, 0.5, 2, 1, 0)
+    large_army_objective = BattleObjective.GROUP_EXCHANGE
+    deprecated_version = None
+
+    def config_for_army(self, army):
+        # A center and its six neighbors can accommodate one compact formation.
+        objective = self.large_army_objective if len(army) > 7 else BattleObjective.EXCHANGE
+        return replace(self.config, battle_objective=objective)
+
+    def reset(self, context):
+        self.config = self.config_for_army(context["armies"][context["side"]])
+        group = self.config.battle_objective == self.large_army_objective
+        self.rally_weights = CPv204Agent.rally_weights if group else type(self).rally_weights
+        super().reset(context)
+
+    def _next_task(self, available, enemies, observation, eligibility=None, actions=()):
+        task = super()._next_task(available, enemies, observation, eligibility, actions)
+        if (self.config.battle_objective != self.large_army_objective or
+                not task or task["kind"] != "combat" or not eligibility):
+            return task
+        groups = {e["id"]: [u for u in available if u["id"] in eligibility.get(e["id"], ())]
+                  for e in enemies}
+        candidates = [e for e in enemies if len(groups[e["id"]]) >= 2]
+        if candidates:
+            target = max(candidates, key=lambda e: (e["id"] == task["enemy_id"], len(groups[e["id"]])))
+            task.update(enemy_id=target["id"], target=target["tile"],
+                        selected=self._select(groups[target["id"]], target["tile"]))
+        return task
+
+
+class CPv206Agent(CPv205Agent):
+    """Deploy a large force by role and assign visible contacts to tactical groups."""
+
+    large_army_objective = BattleObjective.GROUP_ENGAGEMENT
+
+    def reset(self, context):
+        super().reset(context)
+        self._posts = {}
+        self._sightings = {}
+        self._visible_targets = {}
+
+    def _observe(self, observation):
+        super()._observe(observation)
+        if self.config.battle_objective != self.large_army_objective:
+            return
+        turn = observation["turn"]
+        visible = {u["id"]: u for u in observation["units"] if u["side"] != self.side}
+        self._visible_targets = {u["tile"]: (uid, u["hp"]) for uid, u in visible.items()}
+        for uid, unit in visible.items():
+            self._sightings[uid] = (UNIT_TYPES.index(unit["type"]), unit["tile"], unit["hp"], turn)
+        estimates = []
+        for uid, (kind, tile, hp, last_turn) in self._sightings.items():
+            age = (turn - last_turn + 1) // 2
+            if uid not in visible and age <= 1:
+                estimates.append((kind, tile, min(100, hp + age * 5), age))
+        estimates.sort(key=lambda e: (e[3], e[0] not in (1, 2)))
+        self.memory = replace(self.memory, estimates=tuple(estimates))
+
+    def on_action_result(self, action, result, observation):
+        if action.kind in ("ranged", "melee") and action.target in self._visible_targets:
+            target, hp = self._visible_targets[action.target]
+            if result.damage >= hp:
+                self._sightings.pop(target, None)
+        super().on_action_result(action, result, observation)
+
+    def _deployment_posts(self, army):
+        width, height = self.map["width"], self.map["height"]
+        cx = sum(u["tile"] % width for u in army) / len(army)
+        cy = sum(u["tile"] // width for u in army) / len(army)
+        dx, dy = (width - 1) / 2 - cx, (height - 1) / 2 - cy
+        scale = max(1., hypot(dx, dy))
+        dx, dy = dx / scale, dy / scale
+        cx, cy = cx + 5 * dx, cy + 5 * dy
+        posts = {}
+        spacing = dict.fromkeys(self._neighbors, 0)
+        for unit in sorted(army, key=lambda u: (not self._ranged(u), u["id"])):
+            routes = self._distances(unit["tile"])
+            front = 0 if self._ranged(unit) else -1
+            mobile = unit["type"] in ("chariot_archer", "horseman")
+
+            def cost(tile):
+                x, y = tile % width - cx, tile // width - cy
+                ground = self.map["tiles"][tile]
+                cover = ((ground["elevation"] == "hills") * (1.3 if self._ranged(unit) else 1.)
+                         + .5 * (ground["feature"] in ("forest", "jungle"))
+                         - 1.6 * (ground["feature"] in ("marsh", "flood_plains")))
+                return (abs(x * dx + y * dy - front) + .35 * abs(y * dx - x * dy)
+                        + .2 * routes[tile] - 3 * cover * (.45 if mobile else 1.)
+                        + 1.8 * spacing[tile], tile)
+
+            tile = min((t for t in routes if t not in posts.values()), key=cost)
+            posts[unit["id"]] = tile
+            for neighbor in self._neighbors[tile]:
+                spacing[neighbor] += 1
+        return posts
+
+    def act_with_planning(self, observation, actions, planning):
+        if (self.config.battle_objective != self.large_army_objective
+                or self._last_contact_area is not None or observation["turn"] >= 24
+                or any(u["side"] != self.side for u in observation["units"])):
+            return super().act_with_planning(observation, actions, planning)
+        if self._turn != observation["turn"]:
+            self._new_turn()
+            self._turn = observation["turn"]
+        self._observe(observation)
+        units = {u["id"]: u for u in observation["units"]}
+        if not self._posts:
+            self._posts = self._deployment_posts(units.values())
+        best, best_rank = None, None
+        for action in actions:
+            if action.kind != "move":
+                continue
+            unit = units[action.unit]
+            routes = self._distances(self._posts[action.unit])
+            gain = routes[unit["tile"]] - routes[action.target]
+            rank = (gain, -routes[action.target], not self._ranged(unit), -action.unit)
+            if gain > 0 and (best_rank is None or rank > best_rank):
+                best, best_rank = action, rank
+        if best is None:
+            return self._end("formation_in_position")
+        return self._issue(best)

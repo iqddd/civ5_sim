@@ -129,10 +129,11 @@ def play_cases(manifest_path, checkpoint, out, *, turn_reset_mode=None, opponent
     opponent = opponent or source.get("opponent", "cp")
     if opponent not in ("cp", *CPV2_VARIANTS):
         raise ValueError(f"Unsupported showcase opponent: {opponent}")
-    config = asdict(load_agent(opponent).config) if opponent in CPV2_VARIANTS else source["teacher_search"]
+    agent = load_agent(opponent) if opponent in CPV2_VARIANTS else None
     for case in cases:
         case["opponent"] = opponent
-        case["opponent_search"] = config
+        army = case["armies"][1 - case["learner_side"]]
+        case["opponent_search"] = asdict(agent.config_for_army(army)) if agent else source["teacher_search"]
         case["case_hash"] = digest({k: v for k, v in case.items() if k != "case_hash"})
     if out.exists() and any(out.iterdir()):
         raise ValueError("Use a new empty output directory")
