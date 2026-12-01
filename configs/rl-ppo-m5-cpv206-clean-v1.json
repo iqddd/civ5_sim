@@ -1,0 +1,28 @@
+{
+  "base_config": "configs/rl-ppo-m5-stage2.json",
+  "output": "artifacts/rl/ppo-m5-cpv206-clean-v1",
+  "reward": {
+    "draw": 0.25
+  },
+  "ppo": {
+    "reward_profile": "side1_nonlead_draw_placement_v1",
+    "episode_equal_weighting": false,
+    "entropy_coefficient": 0.001
+  },
+  "performance": {
+    "cuda_expandable_segments": true
+  },
+  "self_play": {
+    "cpv206_share": 0.65,
+    "cpv2_share": 0.05,
+    "current_share": 0.1,
+    "namespace": "ppo_m5_clean_v1_opponent"
+  },
+  "experiment": {
+    "early_gain_min_wins": 244,
+    "training_namespace": "ppo_m5_clean_v1_training",
+    "shuffle_namespace": "ppo_m5_clean_v1_shuffle",
+    "torch_namespace": "ppo_m5_clean_v1_torch",
+    "critic_namespace": "ppo_m5_clean_v1_critic"
+  }
+}

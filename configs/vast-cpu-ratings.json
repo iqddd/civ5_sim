@@ -47,6 +47,12 @@
       "provenance": "PassMark CPU Single Threaded Mark, 2026-11-29"
     },
     {
+      "name": "Xeon® w7-3465X",
+      "single_thread": 3171,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpu=Intel+Xeon+w7-3465X&id=5478",
+      "provenance": "PassMark Single Thread checked 2026-12-02"
+    },
+    {
       "name": "AMD Eng Sample: 100-000000946-01",
       "single_thread": null,
       "source": "https://www.amd.com/content/dam/amd/en/documents/legal/product-master.pdf",

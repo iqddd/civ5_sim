@@ -15,7 +15,12 @@ END_TURN = "end_turn"
 NUM_SIDES = 2
 LOSS_AVERSE_REWARD = "loss_averse_v1"
 SIDE1_NONLEAD_DRAW_REWARD = "side1_nonlead_draw_v1"
-SIDE1_DRAW_REWARDS = {SIDE1_NONLEAD_DRAW_REWARD: 0.25, "side1_nonlead_draw_low_v1": 0.10}
+PLACEMENT_DRAW_PROFILE = "side1_nonlead_draw_placement_v1"
+SIDE1_DRAW_REWARDS = {
+    SIDE1_NONLEAD_DRAW_REWARD: 0.25,
+    "side1_nonlead_draw_low_v1": 0.10,
+    PLACEMENT_DRAW_PROFILE: 0.25,
+}
 POSITIVE_DRAW_PROFILES = frozenset((LOSS_AVERSE_REWARD, *SIDE1_DRAW_REWARDS))
 
 
@@ -42,12 +47,20 @@ def learner_outcome(winner: int | None, learner_side: int) -> Literal["W", "D", 
 
 def _terminal_reward(
     winner: int | None, side: int, profile: str, alive: tuple[int, int] | None = None,
+    placement: str | None = None,
 ) -> int | float:
     if winner is None:
         if profile in SIDE1_DRAW_REWARDS and side == 1:
             if alive is None:
                 raise ValueError("Side 1 draw reward requires final army counts")
-            return SIDE1_DRAW_REWARDS[profile] if alive[1] <= alive[0] else 0
+            if alive[1] > alive[0]:
+                return 0
+            if profile == PLACEMENT_DRAW_PROFILE:
+                if placement not in ("contact", "separated"):
+                    raise ValueError("Placement-dependent reward requires a known starting placement")
+                if placement == "separated":
+                    return 0.05
+            return SIDE1_DRAW_REWARDS[profile]
         return 0.25 if profile == LOSS_AVERSE_REWARD else 0
     if winner == side:
         return 1
@@ -291,7 +304,7 @@ class DecisionEnv:
                 }} if self.exchange_states is not None else {}),
                 "result": {
                     **self.terminal,
-                    "reward": _terminal_reward(winner, self.side, self.reward_profile, alive),
+                    "reward": _terminal_reward(winner, self.side, self.reward_profile, alive, self.spec.get("placement")),
                     "commands": self.commands,
                     "learner_decisions": self.learner_decisions,
                     "rounds": self.turns / NUM_SIDES,

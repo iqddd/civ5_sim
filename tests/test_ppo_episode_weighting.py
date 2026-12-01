@@ -47,3 +47,14 @@ def test_low_draw_reward_preserves_the_side_and_material_conditions():
     assert _terminal_reward(1, 1, profile) == 1
     assert _terminal_reward(0, 1, profile) == 0
     assert _terminal_reward(None, 1, "side1_nonlead_draw_v1", (3, 2)) == 0.25
+
+
+def test_draw_reward_uses_episode_start_placement():
+    profile = "side1_nonlead_draw_placement_v1"
+    for placement, reward in (("contact", 0.25), ("separated", 0.05)):
+        for counts in ((3, 3), (3, 2)):
+            assert _terminal_reward(None, 1, profile, counts, placement) == reward
+        assert _terminal_reward(None, 1, profile, (2, 3), placement) == 0
+        assert _terminal_reward(None, 0, profile, (3, 2), placement) == 0
+        assert _terminal_reward(1, 1, profile, placement=placement) == 1
+        assert _terminal_reward(0, 1, profile, placement=placement) == 0

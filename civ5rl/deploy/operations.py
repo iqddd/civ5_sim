@@ -748,6 +748,8 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
             str(directory / job["result"]),
             "--detach",
         ]
+        if resolved_cfg.get("performance", {}).get("cuda_expandable_segments"):
+            args.extend(["--env", "PYTORCH_ALLOC_CONF=expandable_segments:True"])
         _receipt(deployment, "launch_intent", mode=mode)
         _write(directory / "deployment.json", deployment)
         code = transport.invoke(target, args)
