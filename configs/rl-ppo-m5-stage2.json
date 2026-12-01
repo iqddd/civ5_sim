@@ -1,0 +1,66 @@
+{
+  "base_config": "configs/rl-ppo-m4-t075-side1-draw-v1.json",
+  "output": "artifacts/rl/ppo-m5-stage2",
+  "policy_temperature": 0.75,
+  "reward": {"draw": 0.10},
+  "ppo": {
+    "reward_profile": "side1_nonlead_draw_low_v1",
+    "episode_equal_weighting": true
+  },
+  "self_play": {
+    "cp_share": 0.10,
+    "cpv2_share": 0.10,
+    "cpv206_share": 0.55,
+    "current_share": 0.15,
+    "parent_share": 0.05,
+    "archive_share": 0.05,
+    "archive_interval_updates": 10,
+    "opponent_temperature": 0.5,
+    "namespace": "ppo_m5_stage2_opponent"
+  },
+  "experiment": {
+    "parent": "artifacts/rl/ppo-m4-t075-side1-draw-v1/checkpoints/update-0209.pt",
+    "parent_label": "M5",
+    "parent_sha256": "e53e4297a6adb78298de9d831aafcd111675f500ef9f6102a6839e9d62539905",
+    "parent_policy_hash": "1f61a7d55e74cc1cf2b2a42c001cece8ede0cea179e4d9b202a0daa7ae9adcfe",
+    "parent_run": "artifacts/rl/ppo-m4-t075-side1-draw-v1",
+    "parent_run_sha256": "91c06ad9f1aaf4f946c6db734102f5261d375b374fbca92a7c44a4ba941aa529",
+    "parent_final_state": "artifacts/rl/ppo-m4-t075-side1-draw-v1/state.json",
+    "parent_final_state_sha256": "41627f149ae9156eae190e2475141b5bf3d1327e2cc1bd765ebc0877af55056f",
+    "parent_manifest": "artifacts/rl/ppo-m4-t075-side1-draw-v1/manifest.json",
+    "parent_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+    "parent_optimizer_steps": 12540,
+    "parent_optimizer_counters": {
+      "shared_actor": 63845,
+      "value": 17352,
+      "attack_preview": 34455,
+      "action_context": 17208,
+      "value_actions": 17352
+    },
+    "parent_optimizer_group_lrs": {
+      "shared_actor": 0.000008,
+      "value": 0.00002,
+      "attack_preview": 0.000008,
+      "action_context": 0.00002,
+      "value_actions": 0.000004
+    },
+    "episode_id_source": null,
+    "start_episode": 275950,
+    "decisions": 8388608,
+    "active_seconds": 8100,
+    "time_budget_check": null,
+    "historical_active_time_estimate": {
+      "source": "artifacts/rl/ppo-m4-t075-side1-draw-v1/state.json",
+      "source_sha256": "41627f149ae9156eae190e2475141b5bf3d1327e2cc1bd765ebc0877af55056f",
+      "decisions_per_second_range": [1100, 1216]
+    },
+    "primary_cpv2": "cpv2.06",
+    "expected_development_baseline_wins": {"cp": 401, "cpv2": 224, "legacy_cpv2": 326},
+    "early_gain_rule": "fixed_cpv2_wins",
+    "early_gain_min_wins": 250,
+    "training_namespace": "ppo_m5_stage2_training",
+    "shuffle_namespace": "ppo_m5_stage2_shuffle",
+    "torch_namespace": "ppo_m5_stage2_torch",
+    "critic_namespace": "ppo_m5_stage2_critic"
+  }
+}

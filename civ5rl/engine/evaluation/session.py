@@ -130,7 +130,9 @@ def evaluation_key(config, plan, out, path, purpose, runtime_identity, *, oppone
             "evaluator": evaluator,
             "runtime": runtime_identity,
             "search": config["teacher_search"],
-            **({"opponent": opponent, "agent": file_sha256(ROOT / "civ5sim/cpv2_agent.py")} if opponent in CPV2_VARIANTS else {}),
+            **({"opponent": opponent, "agent_version": 1} if opponent == "cpv2.06" else
+               {"opponent": opponent, "agent": file_sha256(ROOT / "civ5sim/cpv2_agent.py")}
+               if opponent in CPV2_VARIANTS else {}),
         }
     )
     return fingerprint, key

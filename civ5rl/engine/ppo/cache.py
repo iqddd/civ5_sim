@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from civ5rl.engine.ppo import replay
-from civ5rl.engine.ppo.objective import encode_episode, returns_and_targets
+from civ5rl.engine.ppo.objective import encode_episode, episode_equal_weights, returns_and_targets
 from civ5rl.engine.runtime.sequence import (
     DEFAULT_GPU_RESERVE_BYTES,
     DEFAULT_PINNED_REPLAY_BYTES,
@@ -39,6 +39,7 @@ class RolloutCache(SequenceBuffer):
         cpu_labels=False,
         gamma=1.0,
         gae_lambda=1.0,
+        episode_equal_weighting=False,
         sort_replay_sequences=False,
     ):
         self.episodes, self.device = episodes, device
@@ -52,7 +53,8 @@ class RolloutCache(SequenceBuffer):
             del encoded
         self.resident = resident
         self.cpu_labels = cpu_labels
-        self._prepare_labels(episodes, gamma=gamma, gae_lambda=gae_lambda)
+        weights = episode_equal_weights(episodes) if episode_equal_weighting else None
+        self._prepare_labels(episodes, gamma=gamma, gae_lambda=gae_lambda, weights=weights)
         self._prepare_behavior_distribution(episodes)
         self.resident_bytes = _part_tensor_bytes(self.data or {}, self.labels, None)
         self.spatial_cell_padding = 0
@@ -68,9 +70,9 @@ class RolloutCache(SequenceBuffer):
         self.replay_memory_admission = None
         self.resident_replay_indices = False
 
-    def _prepare_labels(self, episodes, *, gamma, gae_lambda):
+    def _prepare_labels(self, episodes, *, gamma, gae_lambda, weights):
         label_device = "cpu" if self.cpu_labels else self.device
-        returns, advantages = returns_and_targets(episodes, gamma=gamma, gae_lambda=gae_lambda)
+        returns, advantages = returns_and_targets(episodes, gamma=gamma, gae_lambda=gae_lambda, weights=weights)
         self.labels = {
             "indices": torch.tensor([v for ep in episodes for v in ep["chosen"]], device=label_device),
             "old_logp": torch.tensor([v for ep in episodes for v in ep["old_logp"]], device=label_device),
@@ -81,6 +83,8 @@ class RolloutCache(SequenceBuffer):
             ),
             "advantages": torch.tensor(np.concatenate(advantages), device=label_device),
         }
+        if weights is not None:
+            self.labels["loss_weights"] = torch.tensor(np.concatenate(weights), device=label_device)
 
     def _prepare_behavior_distribution(self, episodes):
         has_full = ["old_log_probs" in ep for ep in episodes]
@@ -391,6 +395,8 @@ class RolloutCache(SequenceBuffer):
         for key, value in self.labels.items():
             if key in ("old_log_probs", "behavior_log_normalizer") and not include_behavior:
                 continue
+            if key == "loss_weights" and include_behavior:
+                continue  # Replay uses the original, unweighted behavior distribution.
             if key == "old_log_probs":
                 value = value[:, : data["action_mask"].shape[1]]
             labels[key] = value.index_select(0, selected).to(device)

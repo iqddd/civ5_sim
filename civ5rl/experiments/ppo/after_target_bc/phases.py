@@ -172,6 +172,10 @@ def _step_critic_phase(
                 preparation_started=critic_started,
             )
         )
+    if (config["experiment"].get("initial_value") == "warmup_parent_first_rollout"
+            and state["critic"]["epochs_completed"] != config["critic"]["epochs"]
+            and not config["experiment"].get("diagnostic_training_only")):
+        raise RuntimeError("Critic warmup did not finish both epochs")
     state["critic"]["runtime_compilation_seconds"] = sum(b - a for a, b in compiler.intervals)
     state["critic_complete"] = True
     state["phase"] = Phase.PPO.value

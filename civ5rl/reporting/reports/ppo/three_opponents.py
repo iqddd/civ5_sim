@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from civ5rl.protocols.three_opponents import joint_score, results
+from civ5rl.protocols.three_opponents import bot_run, joint_score, results
 from civ5rl.provenance.common import read_json
 from civ5rl.provenance.model_registry import ModelRegistry
 from civ5rl.reporting.core.fmt import fmt_wdl
@@ -37,7 +37,7 @@ def load_report_data(config: Record, out: Path) -> ReportData:
         ],
         load_performance_reports(out),
         registry.run_name(config),
-        registry.reference_name(config) or "опорной модели",
+        registry.reference_name(config) or config.get("experiment", {}).get("parent_label") or "опорной модели",
         registry.selection_name(config, state["best"]) if state.get("best") else "",
         {
             point: registry.selection_name(config, {
@@ -50,25 +50,29 @@ def load_report_data(config: Record, out: Path) -> ReportData:
 
 def render_report(data: ReportData) -> MarkdownReport:
     state = data.state
-    lines = MarkdownReport([f"# {data.run_name} против CPv2, CP и {data.reference_name}", "",
+    points = state.get("three_opponent_points", {})
+    legacy = "legacy_cpv2" in points.get("0", {})
+    primary = "CPv2.06" if legacy else "CPv2"
+    lines = MarkdownReport([f"# {data.run_name} против {primary}, CP и {data.reference_name}", "",
                             f"{state['decisions']:,} решений learner, {state['rollouts']} rollout, {state['optimizer_steps']} принятых шагов Adam.",
                             f"Активное время {state['active_seconds']:.0f} с. Статус `{state['stop_reason'] or state['phase']}`.", ""])
     if data.selected_name:
         lines += [f"Выбран `{data.selected_name}`.", ""]
     if "rewarded_draws" in state:
         lines += [f"Учебную награду получили {state['rewarded_draws']:,} ничьих.", ""]
-    points = state.get("three_opponent_points", {})
     paired = [(point, row["paired_slices"]) for point, row in points.items() if "paired_slices" in row]
     if points:
-        lines.table(("Веха", "Модель", "CPv2 W/D/L", "CP W/D/L", "H2H W/D/L", "J"),
-                    ("right", "left", "right", "right", "right", "right"),
-                    ((point, data.milestone_names[point], fmt_wdl(row["cpv2"]["runs"]["argmax"]["cpv2"]["summary"]),
+        legacy_header = ("Исторический CPv2 W/D/L",) if legacy else ()
+        lines.table(("Веха", "Модель", f"{primary} W/D/L", *legacy_header, "CP W/D/L", "H2H W/D/L", "J"),
+                    ("right", "left", *("right",) * (4 + legacy)),
+                    ((point, data.milestone_names[point], fmt_wdl(bot_run(row["cpv2"])["summary"]),
+                      *((fmt_wdl(bot_run(row["legacy_cpv2"])["summary"]),) if legacy else ()),
                       fmt_wdl(row["runs"]["argmax"]["cp"]["summary"]), fmt_wdl(row["h2h"]["summary"]),
                       joint_score(v2, cp, balance))
                      for point, row in points.items() for v2, cp, balance in (results(row),)))
         exchange_rows = []
         for point, row in points.items():
-            for opponent, result in (("CPv2", row["cpv2"]), ("CP", row)):
+            for opponent, result in ((primary, row["cpv2"]), ("CP", row)):
                 for placement, item in result.get("slices", {}).get("round_exchange", {}).items():
                     exchange_rows.append((point, opponent, placement, fmt_wdl(item),
                                           f"{item['one_sided_loss']}/{item['early_exchange_matches']}",
@@ -85,19 +89,20 @@ def render_report(data: ReportData) -> MarkdownReport:
         for label in ("additional", "reserve"):
             if label in record:
                 v2, cp, balance = results(record[label]["candidate"])
-                lines.append(f"{label.capitalize()} — CPv2 {v2}/256, CP {cp}/256, очный баланс {balance:+d}.")
+                lines.append(f"{label.capitalize()} — {primary} {v2}/256, CP {cp}/256, очный баланс {balance:+d}.")
                 if "paired_slices" in record[label]:
                     paired.append((label.capitalize(), record[label]["paired_slices"]))
         lines.append(f"Продвижение `{record['promotion']['promoted']}`. Двойной порог `{record['promotion']['dual_target_confirmed']}`.")
     if paired:
-        lines += ["", "## Парные исходы против M4", ""]
+        lines += ["", f"## Парные исходы относительно {data.reference_name}", ""]
         names = {"side_0": "Side 0", "side_1": "Side 1", "army_5_7": "5–7 юнитов",
-                 "side_1_army_5_7": "Side 1, 5–7 юнитов"}
+                 "side_1_army_5_7": "Side 1, 5–7 юнитов", "contact": "Контакт", "separated": "Раздельно"}
+        opponents = {"cp": "CP", "cpv2": primary, "legacy_cpv2": "Исторический CPv2"}
         changes = ("LD", "LW", "WD", "DL", "WL", "DW")
-        lines.table(("Веха", "Соперник", "Срез", "M4 W/D/L", "Модель W/D/L", "ΔW/D/L",
+        lines.table(("Веха", "Соперник", "Срез", "База W/D/L", "Модель W/D/L", "ΔW/D/L",
                      *(f"{a} → {b}" for a, b in changes)),
                     ("right", "left", "left", *("right",) * 9),
-                    ((point, "CPv2" if opponent == "cpv2" else "CP", names[label],
+                    ((point, opponents[opponent], names.get(label, f"{label} юнитов"),
                       fmt_wdl(item["baseline"]), fmt_wdl(item["candidate"]),
                       "/".join(f"{item['candidate'][k] - item['baseline'][k]:+d}" for k in "WDL"),
                       *(item["transitions"][key] for key in changes))

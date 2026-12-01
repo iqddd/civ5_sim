@@ -106,10 +106,16 @@ class TemperatureTests(unittest.TestCase):
                                    rtol=0, atol=0)
 
     def test_accelerated_backend_gradients_and_full_replay(self):
+        for equal in (False, True):
+            with self.subTest(episode_equal_weighting=equal):
+                self._check_accelerated_backend(equal)
+
+    def _check_accelerated_backend(self, equal):
         # Exercise the actual backend with recurrent episodes, a mask and forced actions.
         config = load_config("configs/rl-ppo-target-bc-t05.json")
         config["policy_temperature"] = temperature = 0.75
         config["performance"]["compile"] = False
+        config["ppo"]["episode_equal_weighting"] = equal
         original = scenario()
         with Battle(original) as battle:
             observation, actions = battle.observe(0), tuple(battle.available_actions())
@@ -149,14 +155,27 @@ class TemperatureTests(unittest.TestCase):
         with torch.no_grad():
             next(policy.parameters()).add_(0.001)
         reference = deepcopy(policy)
-        spans = [(0, 0, 3), (1, 0, 1)]
+        spans = [(1, 0, 1), (0, 0, 3)]
+        if equal:
+            _, train_labels, _ = backend.cache.batch([(1, 0, 1), (0, 1, 3)], include_behavior=False)
+            torch.testing.assert_close(train_labels["loss_weights"], torch.tensor([2., 2 / 3, 2 / 3]))
         backend.backward(spans, 4, 0.03)
         encoded = [item for ep in episodes for item in encode_episode(ep, "C")]
         logits, value, _ = reference.forward_sequences(batch_inputs(encoded, "cpu"), [3, 1])
         old = torch.tensor([v for ep in episodes for v in ep["old_logp"]])
         ret = torch.tensor([1.0, 1.0, 1.0, 0.0])
-        adv = torch.from_numpy(np.concatenate(targets(episodes)))
-        loss, _ = objective(logits / temperature, value, torch.zeros(4, dtype=torch.long), old, ret, adv, 0.03)
+        if equal:
+            raw = ret - torch.tensor([v for ep in episodes for v in ep["old_value"]])
+            mean = (raw[:3].mean() + raw[3:].mean()) / 2
+            centered = raw - mean
+            std = ((centered[:3].square().mean() + centered[3:].square().mean()) / 2).sqrt()
+            adv = centered / (std + 1e-8)
+            loss = sum(objective(logits[s] / temperature, value[s], torch.zeros(len(value[s]), dtype=torch.long),
+                                 old[s], ret[s], adv[s], 0.03)[0]
+                       for s in (slice(0, 3), slice(3, None))) / 2
+        else:
+            adv = torch.from_numpy(np.concatenate(targets(episodes)))
+            loss, _ = objective(logits / temperature, value, torch.zeros(4, dtype=torch.long), old, ret, adv, 0.03)
         loss.backward()
         for (name, p), (_, q) in zip(policy.named_parameters(), reference.named_parameters()):
             torch.testing.assert_close(p.grad, q.grad, rtol=3e-5, atol=2e-6, msg=name)

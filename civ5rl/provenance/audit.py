@@ -778,22 +778,29 @@ def _three_opponent_confirmation_check(directory, state, confirmation, config):
         "gain": experiment.get("early_gain_min_wins"),
         "gain_boundary": experiment["early_gain_decisions"],
         "gain_rule": gain_rule,
+        "stop_on_dual_target": experiment.get("primary_cpv2", "cpv2") == "cpv2",
     }
     if gain_rule is not None:
         if points["0"]["checkpoint"] != "checkpoints/initial.pt" or points["0"]["decisions"] != 0:
             raise ValueError("Early gain baseline is not the initial checkpoint")
-        cpv2_wins, cp_wins, _ = triple.results(points["0"])
+        cpv2_wins, _, _ = triple.results(points["0"])
         expected = experiment.get("expected_development_baseline_wins")
-        if expected is not None and expected != {"cpv2": cpv2_wins, "cp": cp_wins}:
+        if expected is not None and expected != triple.baseline_wins(points["0"]):
             raise ValueError("Saved Development-512 baseline differs from the configured win counts")
         required = triple.required_gain_wins(cpv2_wins, stop_options["gain"], gain_rule=gain_rule)
         if state.get("early_gain_required_wins") != required:
             raise ValueError("Saved early gain threshold differs from the baseline")
+        primary = experiment.get("primary_cpv2", "cpv2")
+        opponents = [("cpv2", primary)]
+        if primary != "cpv2":
+            opponents.append(("legacy_cpv2", "cpv2"))
         for point in (points["0"], *(points[key] for key in state["development_points"])):
-            cpv2 = point["cpv2"]
-            if (cpv2["purpose"] != "development_512" or cpv2["checkpoint"] != point["checkpoint"]
-                    or cpv2["policy_hash"] != point["policy_hash"]):
-                raise ValueError("Early gain CPv2 series does not match its development checkpoint")
+            for name, opponent in opponents:
+                series = point[name]
+                if (series["purpose"] != "development_512" or series["checkpoint"] != point["checkpoint"]
+                        or series["policy_hash"] != point["policy_hash"]
+                        or set(series["runs"]["argmax"]) != {opponent}):
+                    raise ValueError(f"{opponent} series does not match its development checkpoint")
         reason = triple.stop_reason(points, experiment["milestones"], continuation=continuation, **stop_options)
         if (reason == triple.NO_DEVELOPMENT_GAIN) != (state.get("stop_reason") == triple.NO_DEVELOPMENT_GAIN):
             raise ValueError("Saved early gain stop differs from the milestone results")
@@ -830,15 +837,21 @@ def _three_opponent_confirmation_check(directory, state, confirmation, config):
         if (candidate["checkpoint"] != candidate_path or candidate["cpv2"]["checkpoint"] != candidate_path
                 or baseline["checkpoint"] != reference or baseline["cpv2"]["checkpoint"] != reference):
             raise ValueError("Confirmed checkpoint differs from selected checkpoint")
-        for enemy in ("cp", "cpv2"):
-            old, new = (baseline, candidate) if enemy == "cp" else (baseline[enemy], candidate[enemy])
+        primary = experiment.get("primary_cpv2", "cpv2")
+        series_names = [("cp", "cp"), ("cpv2", primary)]
+        if primary != "cpv2":
+            series_names.append(("legacy_cpv2", "cpv2"))
+        for section, enemy in series_names:
+            old, new = (baseline, candidate) if section == "cp" else (baseline[section], candidate[section])
+            if old["checkpoint"] != reference or new["checkpoint"] != candidate_path:
+                raise ValueError(f"Wrong checkpoint for {enemy}")
             for item in (old, new):
                 if item["purpose"] != purpose:
                     raise ValueError(f"Saved {enemy} series belongs to another split")
                 check_cases(item["runs"]["argmax"][enemy]["directory"], purpose)
             actual = bot_comparison(directory, old, new, enemy)
             for key in ("delta", "CI95"):
-                if not np.allclose(actual[key], series[enemy][key], atol=1e-12, rtol=0):
+                if not np.allclose(actual[key], series[section][key], atol=1e-12, rtol=0):
                     raise ValueError(f"Saved {enemy} bootstrap differs")
         h2h = candidate["h2h"]
         if (h2h["checkpoint"] != candidate_path or h2h["reference"] != reference or h2h["purpose"] != purpose
@@ -876,7 +889,10 @@ def _three_opponent_confirmation_check(directory, state, confirmation, config):
         confirmed = all(triple.meets(item["candidate"], triple.ADDITIONAL_TARGET) for item in (additional, reserve))
         promotion = {"promoted": confirmed, "dual_target_confirmed": confirmed}
     else:
-        promotion = triple.initial_promotion(additional["cpv2"], additional["cp"], additional["candidate"])
+        promotion = triple.initial_promotion(
+            additional["cpv2"], additional["cp"], additional["candidate"],
+            legacy_cpv2_comparison=additional.get("legacy_cpv2"),
+        )
     if confirmation["promotion"] != promotion:
         raise ValueError("Three-opponent promotion differs from recomputation")
     return promotion
@@ -935,7 +951,10 @@ def _evaluation_check(directory, evaluations, adaptive_points=None):
     summaries = {}
     development_dirs = set()
     if adaptive_points:
-        cpv2_entries = [point["cpv2"]["runs"]["argmax"]["cpv2"] for point in adaptive_points.values()]
+        from civ5rl.protocols.three_opponents import bot_run
+
+        cpv2_entries = [bot_run(point[key]) for point in adaptive_points.values()
+                        for key in ("cpv2", "legacy_cpv2") if key in point]
         evaluations = [*evaluations, *cpv2_entries]
         development_dirs = {entry["directory"] for entry in cpv2_entries}
         development = read_json(directory / "manifest.json")["development_512"]

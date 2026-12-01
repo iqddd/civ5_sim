@@ -72,7 +72,7 @@ class BaseWorker:
         """Exercise CP once in an owned temporary episode, outside collection."""
         spec = deepcopy(spec)
         spec["learner_side"] = 1  # Initial side zero belongs to CP in this episode.
-        if spec["opponent"] != "cpv2":
+        if spec["opponent"] not in ("cpv2", "cpv2.06"):
             spec["opponent"] = "cp"
         spec.pop("opponent_id", None)
         if not spec.get("opponent_search"):

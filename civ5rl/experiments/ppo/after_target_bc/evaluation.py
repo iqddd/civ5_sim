@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from time import perf_counter
 
-from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_NONLEAD_DRAW_REWARD
+from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_DRAW_REWARDS
 
 from civ5rl.engine.collection.opponents import u0_checkpoint
 from civ5rl.provenance.model_registry import ModelRegistry
@@ -29,29 +29,45 @@ from civ5rl.protocols.evaluation_outcomes import collect_paired_outcomes
 from civ5rl.reporting.reports.ppo.after_target_bc import report
 
 
-def _paired_slices(baseline, candidate, *, include_side_0=False):
+def _paired_slices(baseline, candidate, *, include_side_0=False, cases=None):
     slices = {}
-    for opponent, section in (("cp", None), ("cpv2", "cpv2")):
+    series = [("cp", None), ("cpv2", "cpv2")]
+    if "legacy_cpv2" in baseline:
+        series.append(("legacy_cpv2", "legacy_cpv2"))
+    placements = {c["case_hash"]: c["placement"] for c in cases} if cases is not None else None
+    for opponent, section in series:
         before = (baseline[section] if section else baseline)["case_outcomes"]
         after = (candidate[section] if section else candidate)["case_outcomes"]
         if before.keys() != after.keys() or any(row[:2] != after[key][:2] for key, row in before.items()):
             raise ValueError("Evaluation slices require exactly paired cases")
         slices[opponent] = {}
-        groups = [("side_1", 1, False), ("army_5_7", None, True), ("side_1_army_5_7", 1, True)]
+        groups = [("side_1", 1, None), ("army_5_7", None, (5, 7)), ("side_1_army_5_7", 1, (5, 7))]
         if include_side_0:
-            groups.insert(0, ("side_0", 0, False))
-        for label, side, small in groups:
+            groups.insert(0, ("side_0", 0, None))
+        if placements is not None:
+            groups.extend((str(size), None, (size, size)) for size in range(5, 14))
+        for label, side, sizes in groups:
             pairs = [(old, after[key][2]) for key, (learner_side, size, old) in before.items()
-                     if (side is None or learner_side == side) and (not small or 5 <= size <= 7)]
-            counts = Counter(pairs)
-            baseline_wdl = Counter(old for old, _ in pairs)
-            candidate_wdl = Counter(new for _, new in pairs)
-            slices[opponent][label] = {
-                "baseline": {key: baseline_wdl[key] for key in "WDL"},
-                "candidate": {key: candidate_wdl[key] for key in "WDL"},
-                "transitions": {f"{a}{b}": counts[a, b] for a in "WDL" for b in "WDL" if a != b},
-            }
+                     if (side is None or learner_side == side) and (sizes is None or sizes[0] <= size <= sizes[1])]
+            slices[opponent][label] = _transition_counts(pairs)
+        if placements is not None:
+            if placements.keys() != before.keys():
+                raise ValueError("Placement slices require exactly paired cases")
+            for placement in ("contact", "separated"):
+                pairs = [(row[2], after[key][2]) for key, row in before.items() if placements[key] == placement]
+                slices[opponent][placement] = _transition_counts(pairs)
     return slices
+
+
+def _transition_counts(pairs):
+    counts = Counter(pairs)
+    baseline_wdl = Counter(old for old, _ in pairs)
+    candidate_wdl = Counter(new for _, new in pairs)
+    return {
+        "baseline": {key: baseline_wdl[key] for key in "WDL"},
+        "candidate": {key: candidate_wdl[key] for key in "WDL"},
+        "transitions": {f"{a}{b}": counts[a, b] for a in "WDL" for b in "WDL" if a != b},
+    }
 
 
 def development(config, plan, out, state, shuffle, clock=None):
@@ -61,6 +77,7 @@ def development(config, plan, out, state, shuffle, clock=None):
     purpose = config.get("ppo", {}).get("evaluation_purpose", "development")
     dual = bool(config.get("self_play", {}).get("enabled"))
     three = config["experiment"].get("three_opponent_evaluation", False)
+    primary = config["experiment"].get("primary_cpv2", "cpv2")
     try:
         with isolated_rng(shuffle):
             result = evaluate(config, plan, out, state["latest"], purpose)
@@ -74,7 +91,8 @@ def development(config, plan, out, state, shuffle, clock=None):
                     u0_checkpoint(config),
                     purpose,
                 )
-            cpv2 = evaluate(config, plan, out, state["latest"], purpose, opponent="cpv2") if three else None
+            cpv2 = evaluate(config, plan, out, state["latest"], purpose, opponent=primary) if three else None
+            legacy = evaluate(config, plan, out, state["latest"], purpose, opponent="cpv2") if primary != "cpv2" else None
         entry = {
             **result,
             "decisions": state["decisions"],
@@ -86,10 +104,11 @@ def development(config, plan, out, state, shuffle, clock=None):
         experiment = config["experiment"]
         if three:
             entry["cpv2"] = cpv2
+            if legacy is not None:
+                entry["legacy_cpv2"] = legacy
             expected = experiment.get("expected_development_baseline_wins")
             if not state["decisions"] and expected is not None:
-                cpv2_wins, _, _ = triple.results(entry)
-                observed = {"cpv2": cpv2_wins, "cp": wins}
+                observed = triple.baseline_wins(entry)
                 if observed != expected:
                     raise ValueError(f"Development-512 baseline mismatch: expected {expected}, got {observed}")
         state["evaluated"][result["policy_hash"]] = entry
@@ -108,7 +127,8 @@ def development(config, plan, out, state, shuffle, clock=None):
             profile = config["ppo"].get("reward_profile")
             if profile in POSITIVE_DRAW_PROFILES:
                 entry["paired_slices"] = _paired_slices(
-                    points["0"], entry, include_side_0=profile == SIDE1_NONLEAD_DRAW_REWARD,
+                    points["0"], entry, include_side_0=profile in SIDE1_DRAW_REWARDS,
+                    cases=plan[purpose] if legacy is not None else None,
                 )
             for point in experiment["milestones"]:
                 if point <= state["decisions"]:
@@ -118,7 +138,8 @@ def development(config, plan, out, state, shuffle, clock=None):
                                         gain=experiment.get("early_gain_min_wins"),
                                         gain_boundary=experiment["early_gain_decisions"],
                                         gain_rule=experiment.get("early_gain_rule"),
-                                        continuation=state.get("dual_target_continuation"))
+                                        continuation=state.get("dual_target_continuation"),
+                                        stop_on_dual_target=primary == "cpv2")
             if reason:
                 state["stop_reason"] = reason
                 if reason == triple.EARLY_GOAL:
@@ -229,19 +250,27 @@ def finish(config, plan, out):
 
 def _confirm_three(config, plan, out, path, purpose):
     u0 = u0_checkpoint(config)
+    primary = config["experiment"].get("primary_cpv2", "cpv2")
     cp = evaluate(config, plan, out, path, purpose)
     baseline_cp = evaluate(config, plan, out, u0, purpose)
-    cpv2 = evaluate(config, plan, out, path, purpose, opponent="cpv2")
-    baseline_cpv2 = evaluate(config, plan, out, u0, purpose, opponent="cpv2")
+    cpv2 = evaluate(config, plan, out, path, purpose, opponent=primary)
+    baseline_cpv2 = evaluate(config, plan, out, u0, purpose, opponent=primary)
     h2h = evaluate_h2h(config, plan, out, path, u0, purpose)
     result = {"candidate": {**cp, "cpv2": cpv2, "h2h": h2h},
             "baseline": {**baseline_cp, "cpv2": baseline_cpv2},
             "cp": bot_comparison(out, baseline_cp, cp, "cp"),
-            "cpv2": bot_comparison(out, baseline_cpv2, cpv2, "cpv2")}
+            "cpv2": bot_comparison(out, baseline_cpv2, cpv2, primary)}
+    if primary != "cpv2":
+        legacy = evaluate(config, plan, out, path, purpose, opponent="cpv2")
+        before = evaluate(config, plan, out, u0, purpose, opponent="cpv2")
+        result["candidate"]["legacy_cpv2"] = legacy
+        result["baseline"]["legacy_cpv2"] = before
+        result["legacy_cpv2"] = bot_comparison(out, before, legacy, "cpv2")
     profile = config["ppo"].get("reward_profile")
     if profile in POSITIVE_DRAW_PROFILES:
         result["paired_slices"] = _paired_slices(
-            result["baseline"], result["candidate"], include_side_0=profile == SIDE1_NONLEAD_DRAW_REWARD,
+            result["baseline"], result["candidate"], include_side_0=profile in SIDE1_DRAW_REWARDS,
+            cases=plan[purpose] if primary != "cpv2" else None,
         )
     return result
 
@@ -267,7 +296,10 @@ def finish_three(config, plan, out, state):
                         for series in (additional, reserve))
         result = {"reserve": reserve, "promotion": {"promoted": confirmed, "dual_target_confirmed": confirmed}}
     else:
-        result = {"promotion": triple.initial_promotion(additional["cpv2"], additional["cp"], additional["candidate"])}
+        result = {"promotion": triple.initial_promotion(
+            additional["cpv2"], additional["cp"], additional["candidate"],
+            legacy_cpv2_comparison=additional.get("legacy_cpv2"),
+        )}
     write_json(file, {"attempt": attempt, "additional": additional, **result})
 
 

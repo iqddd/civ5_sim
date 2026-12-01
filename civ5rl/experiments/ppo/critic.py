@@ -64,8 +64,8 @@ def critic_statistics(predictions: ArrayLike, returns: ArrayLike) -> CriticStati
     }
 
 
-def cpv2_contact_mask(episodes):
-    return np.repeat([ep["spec"]["opponent"] == "cpv2" and ep["spec"].get("placement") == "contact"
+def cpv2_contact_mask(episodes, *, opponent="cpv2"):
+    return np.repeat([ep["spec"]["opponent"] == opponent and ep["spec"].get("placement") == "contact"
                       for ep in episodes], [len(ep["chosen"]) for ep in episodes])
 
 
@@ -530,12 +530,14 @@ def _fit_critic_batches(
     deadline,
     tick,
     commit,
+    weights=None,
 ):
     position_count = len(labels)
     optimizer.zero_grad(set_to_none=True)
     old_lrs = [group["lr"] for group in value_groups]
-    for group in value_groups:
-        group["lr"] = settings["lr"]
+    if config["experiment"].get("value_optimizer") != "warmup_then_preserve":
+        for group in value_groups:
+            group["lr"] = settings["lr"]
     parameters = [p for group in value_groups for p in group["params"]]
     batches = (position_count + settings["batch_size"] - 1) // settings["batch_size"]
     shuffle_epochs = bool(settings.get("shuffle", bool(config.get("self_play", {}).get("enabled"))))
@@ -567,12 +569,13 @@ def _fit_critic_batches(
                         epoch_order = torch.tensor(permutation, device=device, dtype=torch.long)
                         cached_epoch = epoch_idx
                     indices = epoch_order[first:stop]
-                    loss = F.mse_loss(_value_predictions(policy, features[indices]), labels[indices])
                 else:
-                    loss = F.mse_loss(
-                        _value_predictions(policy, features[first:stop]),
-                        labels[first:stop],
-                    )
+                    indices = slice(first, stop)
+                prediction = _value_predictions(policy, features[indices])
+                if weights is None:
+                    loss = F.mse_loss(prediction, labels[indices])
+                else:
+                    loss = ((prediction - labels[indices]).square() * weights[indices]).mean()
             loss.backward()
             norm = torch.nn.utils.clip_grad_norm_(parameters, settings["max_gradient_norm"])
             finite_loss, finite_norm = torch.isfinite(torch.stack((loss.detach(), norm))).tolist()
@@ -629,7 +632,7 @@ def _critic_adaptation_result(
     horizon_statistics = _critic_horizon_statistics(episodes, refreshed, returns, advantages, statistics)
     contact_stats = {}
     if config.get("experiment", {}).get("diagnostic_training_only"):
-        contact = cpv2_contact_mask(episodes)
+        contact = cpv2_contact_mask(episodes, opponent=config["experiment"].get("primary_cpv2", "cpv2"))
         contact_stats["cpv2_contact_after"] = statistics(refreshed[contact], returns[contact]) if contact.any() else None
     return {
         "steps": progress["steps"],
@@ -742,6 +745,11 @@ def adapt_critic(
         # Move the cache and labels once for the entire fit.
         features = features.to(device)
         labels = torch.from_numpy(returns).to(device)
+        weights = None
+        if config["ppo"].get("episode_equal_weighting", False):
+            from civ5rl.engine.ppo.objective import episode_equal_weights
+
+            weights = torch.from_numpy(np.concatenate(episode_equal_weights(episodes))).to(device)
         with value_only_grad_mode(policy, parameters):
             batches = _fit_critic_batches(
                 policy,
@@ -757,6 +765,7 @@ def adapt_critic(
                 deadline,
                 tick,
                 commit,
+                weights=weights,
             )
         tick()
         fit_finished = True

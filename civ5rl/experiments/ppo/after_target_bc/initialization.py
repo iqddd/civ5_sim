@@ -232,7 +232,7 @@ def _initial_run_record(
         "critic_preserved": inherited,
         **(
             {
-                "value_optimizer": "reset_then_preserve",
+                "value_optimizer": experiment.get("value_optimizer", "reset_then_preserve"),
                 "Adam_counter_groups": [g["name"] for g in optimizer.param_groups],
             }
             if adapts_value(config)
@@ -254,6 +254,10 @@ def _initial_run_record(
             "cp_search": config["teacher_search"],
             "cpv2_agent_sha256": file_sha256(ROOT / "civ5sim/cpv2_agent.py"),
             "combat_ai_sha256": file_sha256(LIBRARY_PATH),
+            **({"primary_cpv2": "cpv2.06",
+                "cp_coordinator_sha256": file_sha256(ROOT / "civ5sim/cp_coordinator.py"),
+                "cp_executor_sha256": file_sha256(ROOT / "civ5sim/cp_agent.py")}
+               if experiment.get("primary_cpv2") == "cpv2.06" else {}),
         }
     record["run_id"] = digest(record)
     identity = {"run_id": record["run_id"]}
@@ -309,7 +313,8 @@ def _initial_training_state(config: dict[str, Any], *, inherited: bool, extensio
         state["origin_Adam_counters"][extension.adam_group] = 0
     if "value_optimizer" in experiment:
         state["value_optimizer"] = experiment["value_optimizer"]
-    if adapts_value(config) and "origin_Adam_counters" in state:
+    if (adapts_value(config) and state.get("value_optimizer") != "warmup_then_preserve"
+            and "origin_Adam_counters" in state):
         state["value_optimizer"] = "reset_then_preserve"
         state["origin_Adam_counters"]["value"] = 0
         if variant_spec(config["model"]["variant"]).action_context:

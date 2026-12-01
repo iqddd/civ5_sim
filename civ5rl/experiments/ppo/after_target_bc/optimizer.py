@@ -156,6 +156,6 @@ def load_initial_optimizer(policy: Policy, saved: dict[str, Any], config: dict[s
         if tuple(group["betas"]) != tuple(config["optimizer"]["betas"]):
             raise ValueError("Parent Adam betas differ from experiment")
         group["lr"] = group_lr(config, name)
-    if adapts_value(config):
+    if adapts_value(config) and experiment.get("value_optimizer") != "warmup_then_preserve":
         return _reset_value_optimizer(policy, config, optimizer)
     return optimizer

@@ -110,8 +110,10 @@ class TargetBCPPOAdapter(PPOAdapter):
         if experiment.get("diagnostic_training_only"):
             return observation
         three = experiment.get("three_opponent_evaluation", False)
+        primary = experiment.get("primary_cpv2", "cpv2")
         seconds = _evaluation_seconds(source, purpose, "cp" if three else None)
-        cpv2_seconds = _evaluation_seconds(source, purpose, "cpv2") if three else None
+        cpv2_seconds = _evaluation_seconds(source, purpose, primary) if three else None
+        legacy_seconds = _evaluation_seconds(source, purpose, "cpv2") if primary != "cpv2" else None
         h2h_seconds = _h2h_evaluation_seconds(source, purpose) if dual else None
         points = state.get("development_points", {})
         stopped = bool(state.get("stop_reason"))
@@ -133,7 +135,9 @@ class TargetBCPPOAdapter(PPOAdapter):
             pending = []
         observation.stages.append(Stage(purpose, len(pending), seconds))
         if three:
-            observation.stages.append(Stage(f"cpv2_{purpose}", len(pending), cpv2_seconds))
+            observation.stages.append(Stage(f"{primary}_{purpose}", len(pending), cpv2_seconds))
+        if primary != "cpv2":
+            observation.stages.append(Stage(f"cpv2_{purpose}", len(pending), legacy_seconds))
         if dual:
             observation.stages.append(Stage(f"h2h_{purpose}", len(pending), h2h_seconds))
         confirmation = source.read("confirmation.json")
@@ -150,7 +154,11 @@ class TargetBCPPOAdapter(PPOAdapter):
             additional = seconds * 512 / matches if seconds is not None and matches else None
             observation.stages.append(Stage("additional_256_two_policies", 1, additional, conditional=True))
             if three:
-                observation.stages.append(Stage("additional_256_cpv2", 1, cpv2_seconds, conditional=True))
+                primary_additional = cpv2_seconds * 512 / matches if cpv2_seconds is not None and matches else None
+                observation.stages.append(Stage(f"additional_256_{primary}", 1, primary_additional, conditional=True))
+            if primary != "cpv2":
+                legacy_additional = legacy_seconds * 512 / matches if legacy_seconds is not None and matches else None
+                observation.stages.append(Stage("additional_256_cpv2", 1, legacy_additional, conditional=True))
             if continuation:
                 reserve = seconds + cpv2_seconds + h2h_seconds / 2 if None not in (seconds, cpv2_seconds, h2h_seconds) else None
                 observation.stages.append(Stage("reserve_256", 1, reserve, conditional=True))

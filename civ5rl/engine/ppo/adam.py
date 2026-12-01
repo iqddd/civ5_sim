@@ -8,7 +8,9 @@ GROUP_ORDER = ("shared_actor", "value", "attack_preview", "action_context", "val
 
 
 def adapts_value(config):
-    return config.get("experiment", {}).get("initial_value") == "adapt_parent_first_rollout"
+    return config.get("experiment", {}).get("initial_value") in (
+        "adapt_parent_first_rollout", "warmup_parent_first_rollout",
+    )
 
 
 def uses_grouped_adam(config):
@@ -92,7 +94,7 @@ def expected_counters(state, extra_ppo_steps=0):
     if "origin_Adam_counters" in state:
         critic_steps = (
             int(state.get("critic_progress", {}).get("steps", 0))
-            if state.get("value_optimizer") == "reset_then_preserve"
+            if state.get("value_optimizer") in ("reset_then_preserve", "warmup_then_preserve")
             else 0
         )
         return {

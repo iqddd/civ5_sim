@@ -1,0 +1,9 @@
+{
+  "base_config": "configs/rl-ppo-m5-stage2-pilot.json",
+  "output": "artifacts/rl/ppo-m5-stage2-pilot-warmup",
+  "critic": {"epochs": 2, "active_seconds": 300},
+  "experiment": {
+    "initial_value": "warmup_parent_first_rollout",
+    "value_optimizer": "warmup_then_preserve"
+  }
+}

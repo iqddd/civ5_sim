@@ -32,10 +32,11 @@ def self_play_config(config: dict[str, Any]) -> dict[str, Any] | None:
         return None
     cp_share = float(settings.get("cp_share", 0.5))
     cpv2_share = float(settings.get("cpv2_share", 0.0))
+    cpv206_share = float(settings.get("cpv206_share", 0.0))
     current_share = float(settings.get("current_share", 0.3))
     parent_share = float(settings.get("parent_share", 0.1))
     archive_share = float(settings.get("archive_share", 0.1))
-    shares = (cp_share, cpv2_share, current_share, parent_share, archive_share)
+    shares = (cp_share, cpv2_share, cpv206_share, current_share, parent_share, archive_share)
     total = sum(shares)
     if not all(0 <= x <= 1 for x in shares) or abs(total - 1.0) > 1e-9:
         raise ValueError(f"Self-play shares must be nonnegative and sum to 1.0 (got {total})")
@@ -49,6 +50,7 @@ def self_play_config(config: dict[str, Any]) -> dict[str, Any] | None:
         "enabled": True,
         "cp_share": cp_share,
         "cpv2_share": cpv2_share,
+        "cpv206_share": cpv206_share,
         "current_share": current_share,
         "parent_share": parent_share,
         "archive_share": archive_share,
@@ -72,7 +74,7 @@ def select_opponent(
     """Deterministically choose ('cp', None) or ('policy', opponent_id) for one episode.
 
     When the archive is empty (updates 1..archive_interval), archive_share is
-    added to parent_share (u0 = u171), preserving the 50% CP / 50% neural split.
+    added to the frozen parent share.
     """
     settings = self_play_config(config)
     if settings is None:
@@ -86,6 +88,9 @@ def select_opponent(
     if u < settings["cpv2_share"]:
         return "cpv2", None
     u -= settings["cpv2_share"]
+    if u < settings["cpv206_share"]:
+        return "cpv2.06", None
+    u -= settings["cpv206_share"]
     if u < settings["current_share"]:
         return "policy", "current"
     u -= settings["current_share"]

@@ -15,7 +15,8 @@ END_TURN = "end_turn"
 NUM_SIDES = 2
 LOSS_AVERSE_REWARD = "loss_averse_v1"
 SIDE1_NONLEAD_DRAW_REWARD = "side1_nonlead_draw_v1"
-POSITIVE_DRAW_PROFILES = frozenset((LOSS_AVERSE_REWARD, SIDE1_NONLEAD_DRAW_REWARD))
+SIDE1_DRAW_REWARDS = {SIDE1_NONLEAD_DRAW_REWARD: 0.25, "side1_nonlead_draw_low_v1": 0.10}
+POSITIVE_DRAW_PROFILES = frozenset((LOSS_AVERSE_REWARD, *SIDE1_DRAW_REWARDS))
 
 
 class PendingAttack(NamedTuple):
@@ -43,10 +44,10 @@ def _terminal_reward(
     winner: int | None, side: int, profile: str, alive: tuple[int, int] | None = None,
 ) -> int | float:
     if winner is None:
-        if profile == SIDE1_NONLEAD_DRAW_REWARD and side == 1:
+        if profile in SIDE1_DRAW_REWARDS and side == 1:
             if alive is None:
                 raise ValueError("Side 1 draw reward requires final army counts")
-            return 0.25 if alive[1] <= alive[0] else 0
+            return SIDE1_DRAW_REWARDS[profile] if alive[1] <= alive[0] else 0
         return 0.25 if profile == LOSS_AVERSE_REWARD else 0
     if winner == side:
         return 1
@@ -278,7 +279,7 @@ class DecisionEnv:
             lost = [sum(u["hp"] <= 0 for u in final["units"] if u["side"] == s) for s in range(NUM_SIDES)]
             winner = self.terminal["winner"]
             alive = None
-            if winner is None and self.side == 1 and self.reward_profile == SIDE1_NONLEAD_DRAW_REWARD:
+            if winner is None and self.side == 1 and self.reward_profile in SIDE1_DRAW_REWARDS:
                 alive = tuple(sum(u["hp"] > 0 for u in final["units"] if u["side"] == s) for s in range(NUM_SIDES))
             return {
                 "done": True,

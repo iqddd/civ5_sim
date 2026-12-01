@@ -15,6 +15,7 @@ import torch
 
 from civ5rl.core.model import batch_inputs
 from civ5rl.engine.ppo.backend import BatchedBackend
+from civ5rl.engine.ppo.objective import advantage_moments, episode_equal_weights
 from civ5rl.engine.ppo.metrics import (
     ADAPTIVE_KL,
     KL_DIAGNOSTIC_KEYS,
@@ -564,7 +565,10 @@ def update(
     del gate
     gamma = float(config.get("ppo", {}).get("gamma", 1.0))
     gae_lambda = float(config.get("ppo", {}).get("gae_lambda", 1.0))
-    summary = _summarize_ppo_update(backend, episodes, metrics, gamma=gamma, gae_lambda=gae_lambda)
+    summary = _summarize_ppo_update(
+        backend, episodes, metrics, gamma=gamma, gae_lambda=gae_lambda,
+        episode_equal_weighting=options.get("episode_equal_weighting", False),
+    )
     summary.update(
         attempted_optimizer_steps=metrics.attempts,
         accepted_optimizer_steps=metrics.steps,
@@ -601,11 +605,14 @@ def update(
     return summary
 
 
-def _summarize_ppo_update(backend, episodes, metrics: _UpdateMetrics, *, gamma=1.0, gae_lambda=1.0):
+def _summarize_ppo_update(backend, episodes, metrics: _UpdateMetrics, *, gamma=1.0, gae_lambda=1.0,
+                          episode_equal_weighting=False):
     stats, gradient_mean, gradient_max = backend.statistics(metrics.tokens)
     critic_predictions = np.concatenate([e["old_value"] for e in episodes])
     returns = np.concatenate(episode_returns(episodes, gamma=gamma))
-    raw_advantages = np.concatenate(raw_gae_advantages(episodes, gamma=gamma, gae_lambda=gae_lambda))
+    raw_advantages = raw_gae_advantages(episodes, gamma=gamma, gae_lambda=gae_lambda)
+    weights = episode_equal_weights(episodes) if episode_equal_weighting else None
+    raw_mean, raw_std = advantage_moments(raw_advantages, weights=weights)
     variance = np.var(returns)
     extras = backend.extras(metrics.optimizer_seconds)
     return {
@@ -625,8 +632,8 @@ def _summarize_ppo_update(backend, episodes, metrics: _UpdateMetrics, *, gamma=1
         "return_std": float(returns.std()),
         "value_mean": float(critic_predictions.mean()),
         "value_std": float(critic_predictions.std()),
-        "raw_advantage_mean": float(raw_advantages.mean()),
-        "raw_advantage_std": float(raw_advantages.std()),
+        "raw_advantage_mean": float(raw_mean),
+        "raw_advantage_std": float(raw_std),
         "explained_variance": None
         if variance == 0
         else float(1 - np.var(returns - critic_predictions) / variance),

@@ -1,7 +1,8 @@
 """Measure the CPv2 pilot on untouched decisions from new training rollouts."""
 
 from collections import Counter
-from math import isclose, isfinite
+from math import ceil, isclose, isfinite
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -13,8 +14,8 @@ from civ5rl.engine.ppo.core import encode_episode, episode_returns
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.experiments.imitation.helpers import isolated_rng
 from civ5rl.experiments.ppo.critic import batched_recurrent_features, cpv2_contact_mask, critic_statistics
-from civ5rl.protocols.ppo_after_target_bc import MSE_WITH_EV_FLOOR, PRESERVED_CRITIC_GATE
-from civ5rl.provenance.common import file_sha256, read_json, write_json
+from civ5rl.protocols.ppo_after_target_bc import MSE_WITH_EV_FLOOR, PRESERVED_CRITIC_GATE, stage2_timing_profile
+from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
 from civ5rl.provenance.identity import policy_hash
 from civ5rl.provenance.jsonl import read_jsonl
 
@@ -149,7 +150,8 @@ def _round_exchange_critic(policy, episodes, config, out, device):
 
 
 def _preserved_critic(policy, episodes, config, out, device):
-    selected = [ep for ep in episodes if ep["spec"]["opponent"] == "cpv2"
+    opponent = config["experiment"].get("primary_cpv2", "cpv2")
+    selected = [ep for ep in episodes if ep["spec"]["opponent"] == opponent
                 and ep["spec"].get("placement") == "contact"]
     outcomes = Counter(learner_outcome(ep["result"]["winner"], ep["spec"]["learner_side"])
                        for ep in selected)
@@ -165,7 +167,8 @@ def _preserved_critic(policy, episodes, config, out, device):
 def _compare_critics(policy, episodes, config, out, device, *, mask=slice(None), candidate=None):
     returns_list = episode_returns(episodes, gamma=config["ppo"]["gamma"])
     returns = np.concatenate(returns_list)[mask] if returns_list else np.empty(0)
-    result = {"matches": len(episodes), "positions": len(returns), "M4": {}, "after_R2": {},
+    baseline = "M5" if config["experiment"].get("primary_cpv2") == "cpv2.06" else "M4"
+    result = {"matches": len(episodes), "positions": len(returns), baseline: {}, "after_R2": {},
               "checkpoint_sha256": file_sha256(candidate or out / "checkpoints/pending.pt"),
               "rollout_sha256": read_json(out / "rollouts/latest.json")["sha256"]}
     if not len(returns):
@@ -190,7 +193,7 @@ def _compare_critics(policy, episodes, config, out, device, *, mask=slice(None),
     finally:
         policy.load_state_dict(state)
         policy.train(training)
-    for key, predictions in (("M4", before), ("after_R2", after)):
+    for key, predictions in ((baseline, before), ("after_R2", after)):
         if np.isfinite(predictions).all():
             result[key] = critic_statistics(predictions, returns)
     return result
@@ -364,11 +367,79 @@ def _preserved_critic_pilot_report(out, rows, updates, config):
             or rollout["sha256"] != file_sha256(out / "rollouts/latest.pt")
             or (initial_sha is not None and initial_sha != file_sha256(out / "checkpoints/initial.pt"))):
         raise ValueError("Pre-R3 critic metrics do not match the committed checkpoint and rollout")
-    gate = _mse_ev_gate(r3["M4"], r3["after_R2"], rule=PRESERVED_CRITIC_GATE)
+    baseline = "M5" if config["experiment"].get("primary_cpv2") == "cpv2.06" else "M4"
+    gate = _mse_ev_gate(r3[baseline], r3["after_R2"], rule=PRESERVED_CRITIC_GATE)
     critic_ok = gate["mse_passed"] and gate["ev_passed"]
     checks = _pilot_update_checks(updates, config["experiment"]["pilot_min_accepted_steps"])
-    return {"passed": critic_ok and checks["update_completeness_passed"] and checks["behavior_replay_passed"],
+    warmup = config["experiment"].get("initial_value") == "warmup_parent_first_rollout"
+    if warmup:
+        preparation = read_json(out / "critic-preparation.json")
+        checks["critic_warmup_passed"] = (preparation["epochs_completed"] == 2
+                                          and preparation["behavior_parameters_unchanged"])
+    return {"passed": critic_ok and checks["update_completeness_passed"] and checks["behavior_replay_passed"]
+                      and checks.get("critic_warmup_passed", True),
             **checks, "critic_passed": critic_ok, "critic_gate": gate, "R3_pre": r3}
+
+
+def stage2_budget(out, config_path, config):
+    """Bind the full-run budget to a passed pilot on the target GPU."""
+    run = read_json(out / "run.json")
+    pilot = run["config"]
+    experiment = config["experiment"]
+    keys = ("parent_sha256", "initial_value", "value_optimizer", "primary_cpv2")
+    if (experiment.get("primary_cpv2") != "cpv2.06" or experiment.get("pilot_only")
+            or not pilot["experiment"].get("pilot_only")
+            or any(experiment[key] != pilot["experiment"][key] for key in keys)
+            or stage2_timing_profile(pilot) != stage2_timing_profile(config)):
+        raise ValueError("Pilot settings differ from the M5 stage 2 profile")
+    if "RTX 5090" not in run["GPU"] or not pilot_report(out)["passed"]:
+        raise ValueError("M5 stage 2 requires a passed RTX 5090 pilot for its active budget")
+    rows = read_jsonl(out / "updates.jsonl")
+    first, second, third = rows
+    steady = (second, third)
+    steady_decisions = sum(row["decisions"] for row in steady)
+    steady_collection = sum(row["collection"]["collection_seconds"] for row in steady)
+    steady_ppo = sum(row["ppo"]["operation_without_compilation_seconds"] for row in steady)
+    attempted_steps = sum(row["ppo"]["attempted_optimizer_steps"] for row in steady)
+    if min(steady_collection, steady_ppo, steady_decisions, attempted_steps) <= 0:
+        raise ValueError("Pilot has no timed steady rollouts")
+    epochs = config["ppo"]["epochs"]
+    tokens = config["ppo"]["valid_tokens_per_minibatch"]
+    pilot_schedule = sum(ceil(row["decisions"] / tokens) * epochs for row in steady)
+    # Keep one full schedule in the projection even when KL stopped pilot epochs early.
+    # PPO wall time already includes KL. R3's extra critic measurement sits outside it.
+    nominal_ppo_steps = ceil(experiment["decisions"] / tokens) * epochs
+    rollout_count = ceil(experiment["decisions"] * len(steady) / steady_decisions)
+    planned_ppo_steps = ceil(rollout_count * pilot_schedule / len(steady))
+    seconds_per_step = steady_ppo / attempted_steps
+    projected_ppo = max(rollout_count * steady_ppo / len(steady), planned_ppo_steps * seconds_per_step)
+    projected_collection = experiment["decisions"] * steady_collection / steady_decisions
+    overhead = max(0, second["active_seconds"] - first["active_seconds"]
+                   - second["collection"]["collection_seconds"] - second["ppo"]["operation_seconds"])
+    startup = max(first["ppo"]["runtime_compilation_seconds"],
+                  first["active_seconds"] - (steady_collection + steady_ppo) / len(steady) - overhead)
+    startup += sum(row["ppo"]["runtime_compilation_seconds"] for row in steady)
+    forecast = startup + projected_collection + projected_ppo + overhead * rollout_count
+    active_seconds = ceil(1.10 * forecast / 300) * 300
+    record = {
+        "parent_sha256": experiment["parent_sha256"], "initial_value": experiment["initial_value"],
+        "decisions": experiment["decisions"], "gpu": run["GPU"], "timing_profile": stage2_timing_profile(config),
+        "runtime": read_json(out / "runtime.json"),
+        "pilot_updates_sha256": file_sha256(out / "updates.jsonl"),
+        "pilot_run_sha256": file_sha256(out / "run.json"),
+        "steady_decisions": steady_decisions, "steady_attempted_ppo_steps": attempted_steps,
+        "startup_seconds": startup, "forecast_seconds": forecast, "active_seconds": active_seconds,
+        "nominal_ppo_steps": nominal_ppo_steps, "planned_ppo_steps": planned_ppo_steps,
+        "projected_collection_seconds": projected_collection, "projected_ppo_seconds": projected_ppo,
+        "steady_collection_seconds": steady_collection, "steady_ppo_seconds": steady_ppo,
+        "steady_kl_seconds": sum(row["ppo"]["kl_seconds"] for row in steady),
+    }
+    path = (out / "stage2-budget.json").resolve()
+    relative = path.relative_to(ROOT).as_posix()
+    base = Path(config_path).resolve().relative_to(ROOT).as_posix()
+    write_json(path, record)
+    return {"base_config": base, "experiment": {"active_seconds": active_seconds,
+            "stage2_pilot_budget": {"path": relative, "sha256": file_sha256(path)}}}
 
 
 def _round_exchange_pilot_report(out, rows, updates, first, config):

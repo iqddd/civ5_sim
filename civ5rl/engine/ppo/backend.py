@@ -104,6 +104,7 @@ class BatchedBackend:
             cpu_labels=options.get("cpu_rollout_labels", False),
             gamma=float(ppo_cfg.get("gamma", 1.0)),
             gae_lambda=float(ppo_cfg.get("gae_lambda", 1.0)),
+            episode_equal_weighting=ppo_cfg.get("episode_equal_weighting", False),
             sort_replay_sequences=options.get("kl_sort_sequences_by_length", False),
         )
         if consume_encoded and self.cache.resident:
@@ -227,6 +228,7 @@ class BatchedBackend:
                 clip_ratio=self.config["ppo"]["clip_ratio"],
                 value_coefficient=self.config["ppo"]["value_coefficient"],
                 temperature=self.temperature,
+                weights=labels.get("loss_weights"),
             )
             valid_tokens = sum(lengths)
             valid, totals, k3_sum, free_tokens = self.diagnostics_runner(

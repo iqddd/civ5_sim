@@ -9,9 +9,23 @@ ADAPTIVE_CPV2_GAIN = "adaptive_cpv2_v1"
 FIXED_CPV2_WINS = "fixed_cpv2_wins"
 
 
+def bot_run(series):
+    """Return the single argmax run in a bot evaluation section."""
+    run, = series["runs"]["argmax"].values()
+    return run
+
+
+def baseline_wins(entry):
+    cpv2, cp, _ = results(entry)
+    wins = {"cp": cp, "cpv2": cpv2}
+    if "legacy_cpv2" in entry:
+        wins["legacy_cpv2"] = bot_run(entry["legacy_cpv2"])["summary"]["W"]
+    return wins
+
+
 def results(entry):
     cp = entry["runs"]["argmax"]["cp"]["summary"]["W"]
-    cpv2 = entry["cpv2"]["runs"]["argmax"]["cpv2"]["summary"]["W"]
+    cpv2 = bot_run(entry["cpv2"])["summary"]["W"]
     h2h = entry["h2h"]["summary"]
     return cpv2, cp, h2h["W"] - h2h["L"]
 
@@ -29,6 +43,7 @@ def joint_score(cpv2_wins, cp_wins, h2h_balance):
 def select(points, *, continuation=None):
     baseline = points["0"]
     baseline_v2, baseline_cp, _ = results(baseline)
+    baseline_legacy = baseline_wins(baseline).get("legacy_cpv2")
     floor = DEV_TARGET if any(results(item)[1] >= DEV_TARGET for item in points.values()) else baseline_cp
     old_policies = {item["policy_hash"] for point, item in points.items()
                     if continuation and int(point) <= continuation["milestone"]}
@@ -36,6 +51,8 @@ def select(points, *, continuation=None):
     for point, item in points.items():
         cpv2, cp, balance = results(item)
         if not int(point) or balance < 0:
+            continue
+        if baseline_legacy is not None and baseline_wins(item)["legacy_cpv2"] < baseline_legacy:
             continue
         if continuation:
             if int(point) <= continuation["milestone"] or item["policy_hash"] in old_policies or not meets(item, DEV_TARGET):
@@ -71,7 +88,8 @@ def required_gain_wins(baseline, gain, *, gain_rule=None):
     return min(DEV_TARGET, max(285, baseline + 20, quarter_gap_target))
 
 
-def stop_reason(points, milestones, *, gain, gain_boundary, gain_rule=None, continuation=None):
+def stop_reason(points, milestones, *, gain, gain_boundary, gain_rule=None, continuation=None,
+                stop_on_dual_target=True):
     if continuation:
         return None
     early = [str(point) for point in milestones if point <= gain_boundary]
@@ -79,15 +97,19 @@ def stop_reason(points, milestones, *, gain, gain_boundary, gain_rule=None, cont
         required = required_gain_wins(results(points["0"])[0], gain, gain_rule=gain_rule)
         if max(results(points[point])[0] for point in early) < required:
             return NO_DEVELOPMENT_GAIN
+    if not stop_on_dual_target:
+        return None
     for previous, current in zip((0, *milestones), milestones):
         if all(str(point) in points and meets(points[str(point)], EARLY_TARGET) for point in (previous, current)):
             return EARLY_GOAL
     return None
 
 
-def initial_promotion(cpv2_comparison, cp_comparison, entry):
+def initial_promotion(cpv2_comparison, cp_comparison, entry, *, legacy_cpv2_comparison=None):
     _, _, balance = results(entry)
     promoted = cpv2_comparison["delta"] > 0 and cpv2_comparison["CI95"][0] > 0 and cp_comparison["delta"] >= 0 and balance >= 0
+    if legacy_cpv2_comparison is not None:
+        promoted = promoted and legacy_cpv2_comparison["delta"] >= 0
     return {"promoted": promoted, "dual_target_confirmed": promoted and meets(entry, ADDITIONAL_TARGET)}
 
 

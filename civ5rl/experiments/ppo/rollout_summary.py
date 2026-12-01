@@ -25,7 +25,7 @@ def summarize_rollout(episodes):
         "forced_decisions": total - free,
         "positive_reward_episodes": sum(episode["result"]["reward"] > 0 for episode in episodes),
     }
-    if any(episode["spec"].get("opponent") in ("policy", "cpv2") for episode in episodes):
+    if any(episode["spec"].get("opponent") in ("policy", "cpv2", "cpv2.06") for episode in episodes):
         buckets = {}
         for episode in episodes:
             spec = episode["spec"]

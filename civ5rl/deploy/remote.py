@@ -304,6 +304,8 @@ def stage_inputs(
         names.extend(episode_source[key] for key in ("state", "run"))
     if historical:
         names.append(historical["source"])
+    if experiment.get("stage2_pilot_budget"):
+        names.append(experiment["stage2_pilot_budget"]["path"])
     corpus = experiment.get("corpus")
     if corpus:
         names.append(corpus)

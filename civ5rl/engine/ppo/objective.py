@@ -149,21 +149,43 @@ def targets(episodes, *, gamma=1.0, gae_lambda=1.0):
     return _normalize_advantages(raw_gae_advantages(episodes, gamma=gamma, gae_lambda=gae_lambda))
 
 
-def returns_and_targets(episodes, *, gamma=1.0, gae_lambda=1.0):
+def episode_equal_weights(episodes):
+    lengths = [len(ep["chosen"]) for ep in episodes]
+    positive = sum(length > 0 for length in lengths)
+    if not positive:
+        raise ValueError("Empty PPO rollout")
+    mean_length = sum(lengths) / positive
+    return [np.full(length, mean_length / length, np.float32) if length
+            else np.empty(0, np.float32) for length in lengths]
+
+
+def returns_and_targets(episodes, *, gamma=1.0, gae_lambda=1.0, weights=None):
     if not any(_has_round_exchange(episode) for episode in episodes):
-        return episode_returns(episodes, gamma), targets(episodes, gamma=gamma, gae_lambda=gae_lambda)
+        returns = episode_returns(episodes, gamma)
+        advantages = raw_gae_advantages(episodes, gamma=gamma, gae_lambda=gae_lambda)
+        return returns, _normalize_advantages(advantages, weights=weights)
     if not all(_has_round_exchange(episode) for episode in episodes):
         raise ValueError("Mixed reward modes within a rollout")
     returns, advantages = zip(*(_round_exchange_targets(e, gamma, gae_lambda) for e in episodes))
-    return returns, _normalize_advantages(advantages)
+    return returns, _normalize_advantages(advantages, weights=weights)
 
 
-def _normalize_advantages(advantages):
-    all_advantages = np.concatenate(advantages) if advantages else np.empty(0, np.float32)
+def _normalize_advantages(advantages, *, weights=None):
+    mean, std = advantage_moments(advantages, weights=weights)
+    return [(a - mean) / (std + 1e-8) for a in advantages]
+
+
+def advantage_moments(advantages, *, weights=None):
+    all_advantages = np.concatenate(advantages) if len(advantages) else np.empty(0, np.float32)
     if not len(all_advantages):
         raise ValueError("Empty PPO rollout")
-    mean, std = all_advantages.mean(), all_advantages.std()
-    return [(a - mean) / (std + 1e-8) for a in advantages]
+    if weights is None:
+        mean, std = all_advantages.mean(), all_advantages.std()
+    else:
+        weights = np.concatenate(weights).astype(np.float64)
+        mean = np.float32(np.average(all_advantages, weights=weights))
+        std = np.float32(np.sqrt(np.average((all_advantages - mean) ** 2, weights=weights)))
+    return mean, std
 
 
 def objective(
@@ -178,6 +200,7 @@ def objective(
     clip_ratio=0.2,
     value_coefficient=0.5,
     temperature=1.0,
+    weights=None,
 ):
     use_entropy = bool(entropy_coefficient)
     logp, entropy, normalized_entropy = distribution_stats(
@@ -186,18 +209,27 @@ def objective(
         entropy_grad=use_entropy,
     )
     ratio = (logp - old_logp).exp()
-    policy = -torch.minimum(
+    policy_rows = -torch.minimum(
         ratio * advantages, ratio.clamp(1 - clip_ratio, 1 + clip_ratio) * advantages
-    ).mean()
-    value = (values - returns).square().mean()
+    )
+    value_rows = (values - returns).square()
+    if weights is not None:
+        policy_rows = policy_rows * weights
+        value_rows = value_rows * weights
+    policy = policy_rows.mean()
+    value = value_rows.mean()
     loss = policy + value_coefficient * value
+    if weights is not None:
+        normalized_entropy = normalized_entropy * weights
+        entropy = entropy * weights
+    normalized_entropy_mean = normalized_entropy.mean()
     if use_entropy:
-        loss = loss - entropy_coefficient * normalized_entropy.mean()
+        loss = loss - entropy_coefficient * normalized_entropy_mean
     return loss, {
         "policy_loss": policy.detach(),
         "value_loss": value.detach(),
         "entropy": entropy.mean().detach(),
-        "normalized_entropy": normalized_entropy.mean().detach(),
+        "normalized_entropy": normalized_entropy_mean.detach(),
         "clip_fraction": ((ratio - 1).abs() > clip_ratio).float().mean().detach(),
         "logp": logp.detach(),
     }

@@ -5,6 +5,18 @@
   "preferred_machine_id": 154209,
   "processors": [
     {
+      "name": "AMD EPYC 9B14 96-Core Processor",
+      "single_thread": 2886,
+      "source": "https://www.cpubenchmark.net/single-thread/server",
+      "provenance": "PassMark Single Thread, 2026-12-01"
+    },
+    {
+      "name": "AMD EPYC 9755 128-Core Processor",
+      "single_thread": 3526,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+EPYC+9755",
+      "provenance": "PassMark Single Thread, 2026-12-01"
+    },
+    {
       "name": "12th Gen Core™ i3-12100",
       "single_thread": 3249,
       "source": "https://www.cpubenchmark.net/cpu.php?cpu=Intel+Core+i3-12100&id=4687",

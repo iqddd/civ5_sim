@@ -18,7 +18,7 @@ os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("prepare", "train", "evaluate", "report", "run", "pause", "resume",
-                                          "prepare-carrier", "pilot-report"))
+                                          "prepare-carrier", "pilot-report", "pilot-budget"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--max-updates", type=int)
@@ -65,12 +65,17 @@ def main(argv=None):
     if name != "after_imitation":
         protocol = importlib.import_module("civ5rl.protocols.ppo_" + name)
         config = protocol.load_config(ROOT / args.config)
-    if args.phase in ("prepare-carrier", "pilot-report"):
+    if args.phase in ("prepare-carrier", "pilot-report", "pilot-budget"):
         if not config.get("experiment", {}).get("three_opponent_evaluation") or args.out is None:
             parser.error("CPv2 pilot tools require the CPv2 configuration and --out")
-        from civ5rl.experiments.ppo.after_target_bc.diagnostic import pilot_report, prepare_carrier
+        from civ5rl.experiments.ppo.after_target_bc.diagnostic import pilot_report, prepare_carrier, stage2_budget
 
-        result = prepare_carrier(config, args.out) if args.phase == "prepare-carrier" else pilot_report(args.out)
+        if args.phase == "prepare-carrier":
+            result = prepare_carrier(config, args.out)
+        elif args.phase == "pilot-budget":
+            result = stage2_budget(args.out, ROOT / args.config, config)
+        else:
+            result = pilot_report(args.out)
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return
     if args.diagnostic_cpv2 or args.continue_after_dual_target:
@@ -94,6 +99,8 @@ def main(argv=None):
         parser.error("--continue-after-dual-target requires a production resume")
     runner = importlib.import_module("civ5rl.experiments.ppo." + name).run
     out = args.out or ROOT / config["output"]
+    if kind == "rl01.ppo_after_target_bc" and args.phase in ("run", "train", "resume"):
+        protocol.require_stage2_budget(config)
     from civ5rl.provenance.execution import execution_session
 
     execution_session(out, args.phase, reopening=args.continue_after_dual_target)

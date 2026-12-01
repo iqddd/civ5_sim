@@ -1,0 +1,14 @@
+{
+  "base_config": "configs/rl-ppo-m5-stage2.json",
+  "output": "artifacts/rl/ppo-m5-stage2-pilot",
+  "self_play": {"namespace": "ppo_m5_stage2_pilot_opponent"},
+  "experiment": {
+    "pilot_only": true,
+    "pilot_min_accepted_steps": 36,
+    "pilot_critic_gate": "preserved_critic_v1",
+    "training_namespace": "ppo_m5_stage2_pilot_training",
+    "shuffle_namespace": "ppo_m5_stage2_pilot_shuffle",
+    "torch_namespace": "ppo_m5_stage2_pilot_torch",
+    "critic_namespace": "ppo_m5_stage2_pilot_critic"
+  }
+}

@@ -14,7 +14,7 @@ from civ5rl.experiments._shared.lifecycle import experiment_run_guard
 from civ5rl.experiments.ppo.after_target_bc.evaluation import continue_after_dual_target, finish
 from civ5rl.experiments.ppo.after_target_bc.initialization import initialize
 from civ5rl.experiments.ppo.after_target_bc.training import train
-from civ5rl.protocols.ppo_after_target_bc import validate_profile
+from civ5rl.protocols.ppo_after_target_bc import require_stage2_budget, validate_profile
 from civ5rl.protocols.turn_reset import validate_case
 from civ5rl.provenance.common import read_json, write_json
 from civ5rl.reporting.reports.ppo.after_target_bc import report
@@ -51,6 +51,8 @@ def run(
         (out / "pause.request").write_text("pause requested\n", encoding="utf-8")
         return
     trains = phase in ("train", "run", "resume")
+    if trains:
+        require_stage2_budget(config)
     if phase == "resume" and (out / "evaluation.storage").is_dir() and not (out / "evaluation").exists():
         from civ5rl.engine.evaluation.storage import restore_evaluations
 

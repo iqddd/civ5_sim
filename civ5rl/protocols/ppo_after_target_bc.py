@@ -3,17 +3,44 @@
 import math
 
 from civ5rl.config import load_config as resolve_config
-from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_NONLEAD_DRAW_REWARD
+from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_DRAW_REWARDS
 from civ5rl.core.preview import model_extension
 from civ5rl.core.variants import variant_spec
 from civ5rl.engine.ppo.metrics import ADAPTIVE_KL
 from civ5rl.engine.runtime.control import TrainingCounters
 from civ5rl.protocols import three_opponents
 from civ5rl.protocols.ppo_validation import validate_bounded_training
+from civ5rl.provenance.common import ROOT, file_sha256, read_json
+from civ5sim.engine import digest
 
 KIND = "rl01.ppo_after_target_bc"
 MSE_WITH_EV_FLOOR = "mse_with_ev_floor_v1"
 PRESERVED_CRITIC_GATE = "preserved_critic_v1"
+
+
+def stage2_timing_profile(config):
+    keys = ("ppo", "optimizer", "critic", "policy_temperature", "collection",
+            "performance", "model", "environment", "teacher_search")
+    settings = {key: config[key] for key in keys}
+    settings["self_play"] = {key: value for key, value in config["self_play"].items() if key != "namespace"}
+    return digest(settings)
+
+
+def require_stage2_budget(config):
+    experiment = config["experiment"]
+    if experiment.get("primary_cpv2") != "cpv2.06" or experiment.get("diagnostic_training_only"):
+        return
+    budget = experiment.get("stage2_pilot_budget")
+    if not budget:
+        raise ValueError("Use pilot-budget with the passed RTX 5090 pilot before M5 stage 2")
+    path = ROOT / budget["path"]
+    record = read_json(path)
+    if (file_sha256(path) != budget["sha256"]
+            or "RTX 5090" not in record["gpu"]
+            or record["timing_profile"] != stage2_timing_profile(config)
+            or any(record[key] != experiment[key]
+                   for key in ("parent_sha256", "initial_value", "decisions", "active_seconds"))):
+        raise ValueError("M5 stage 2 launch differs from its measured pilot budget")
 
 
 def validate_profile(config):
@@ -22,7 +49,14 @@ def validate_profile(config):
     positive_draw = profile in POSITIVE_DRAW_PROFILES
     if profile != "win_probability" and not positive_draw:
         raise ValueError("Unknown PPO reward profile")
-    validate_bounded_training(config, kinds=(KIND,), draw_reward=0.25 if positive_draw else 0)
+    validate_bounded_training(config, kinds=(KIND,),
+                              draw_reward=SIDE1_DRAW_REWARDS.get(profile, 0.25 if positive_draw else 0))
+    episode_equal = ppo.get("episode_equal_weighting", False)
+    if type(episode_equal) is not bool or (episode_equal and (
+        not config["collection"]["complete_episodes_only"]
+        or config["collection"].get("carry_episodes_between_updates")
+    )):
+        raise ValueError("Episode-equal PPO requires complete episodes in each rollout")
     if ppo.get("kl_measurement") == ADAPTIVE_KL and (
         ppo.get("step_acceptance") != "full_categorical_kl_rollback"
         or type(ppo.get("stop_kl")) not in (int, float)
@@ -42,10 +76,17 @@ def validate_profile(config):
     )):
         raise ValueError("Round exchange rewards require end_turn, gamma=0.99 and gae_lambda=0.67")
     experiment = config["experiment"]
+    primary = experiment.get("primary_cpv2", "cpv2")
+    if primary not in ("cpv2", "cpv2.06") or (
+        primary != "cpv2" and not experiment.get("three_opponent_evaluation")
+    ):
+        raise ValueError("Invalid primary CPv2 evaluation opponent")
     mode = experiment["initial_value"]
     if positive_draw and (
         shaping or (ppo["gamma"], ppo["gae_lambda"]) != (1.0, 0.99)
-        or (mode, experiment.get("value_optimizer")) != ("preserve_parent", "preserve")
+        or (mode, experiment.get("value_optimizer")) not in (
+            ("preserve_parent", "preserve"), ("warmup_parent_first_rollout", "warmup_then_preserve"),
+        )
     ):
         raise ValueError(f"{profile} requires terminal GAE(1, 0.99) and the preserved critic")
     critic_gate = experiment.get("pilot_critic_gate")
@@ -61,7 +102,12 @@ def validate_profile(config):
     ):
         raise ValueError("pilot_critic_gate requires a supported rule and pilot_min_accepted_steps")
     inherited = experiment.get("parent_optimizer") == "preserve"
-    if (mode in ("preserve_parent", "adapt_parent_first_rollout")) != inherited or (
+    if mode == "warmup_parent_first_rollout" and (
+        not positive_draw or not episode_equal or not experiment.get("parent_optimizer_counters")
+        or config["critic"]["epochs"] != 2 or config["critic"]["active_seconds"] <= 0
+    ):
+        raise ValueError("Warmup requires two episode-weighted critic epochs and inherited Adam")
+    if (mode in ("preserve_parent", "adapt_parent_first_rollout", "warmup_parent_first_rollout")) != inherited or (
         not inherited and (mode != "fit_first_rollout" or experiment["parent_optimizer_steps"] != 0)
     ):
         raise ValueError("Initial value handling is incompatible with the parent optimizer")
@@ -80,7 +126,8 @@ def validate_profile(config):
         raise ValueError("Invalid PPO Adam group learning rates")
     if experiment.get("three_opponent_evaluation"):
         if not (variant_spec(config["model"]["variant"]).action_context and config["self_play"]["enabled"]
-                and config["self_play"]["cpv2_share"] > 0 and config["self_play"]["cp_share"] > 0
+                and config["self_play"].get("cpv206_share" if primary == "cpv2.06" else "cpv2_share", 0) > 0
+                and config["self_play"]["cp_share"] > 0
                 and config["ppo"]["evaluation_purpose"] == "development_512"
                 and "evaluation_manifest" in experiment and "evaluation_manifest_sha256" in experiment):
             raise ValueError("Three-opponent PPO requires C2PA, both bots and the frozen Development-512 manifest")
@@ -90,7 +137,7 @@ def validate_profile(config):
     expected_wins = experiment.get("expected_development_baseline_wins")
     if expected_wins is not None and (
         not experiment.get("three_opponent_evaluation") or not isinstance(expected_wins, dict)
-        or expected_wins.keys() != {"cp", "cpv2"}
+        or expected_wins.keys() != ({"cp", "cpv2", "legacy_cpv2"} if primary == "cpv2.06" else {"cp", "cpv2"})
         or any(type(wins) is not int or not 0 <= wins <= 512 for wins in expected_wins.values())
     ):
         raise ValueError("Expected baseline must specify CP and CPv2 win counts on Development-512")
@@ -110,6 +157,8 @@ def compute_time_budget_check(config):
     """
     experiment = config["experiment"]
     spec = experiment.get("time_budget_check")
+    if experiment.get("stage2_pilot_budget"):
+        return read_json(ROOT / experiment["stage2_pilot_budget"]["path"])
     if not spec:
         historical = experiment.get("historical_active_time_estimate")
         if historical:
@@ -256,7 +305,7 @@ def record_collection(state, summary, config):
     state["decisions"] += int(summary["decisions"])
     if "episodes" in state and "episodes" in summary:
         state["episodes"] += int(summary["episodes"])
-    if config.get("ppo", {}).get("reward_profile") == SIDE1_NONLEAD_DRAW_REWARD:
+    if config.get("ppo", {}).get("reward_profile") in SIDE1_DRAW_REWARDS:
         rewarded = summary["positive_reward_episodes"] - summary["W"]
         state["rewarded_draws"] = state.get("rewarded_draws", 0) + rewarded
     state["winless_streak"] = state["winless_streak"] + 1 if summary["W"] == 0 else 0
