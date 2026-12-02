@@ -1,0 +1,49 @@
+{
+  "base_config": "configs/rl-ppo-m5-cpv206-clean-v1.json",
+  "output": "artifacts/rl/ppo-m6-cpv206-continuation",
+  "self_play": {
+    "namespace": "ppo_m6_cpv206_continuation_opponent"
+  },
+  "experiment": {
+    "parent": "artifacts/rl/ppo-m5-cpv206-clean-v1/checkpoints/update-0204.pt",
+    "parent_label": "M6",
+    "parent_sha256": "4725488744851f764fd27eee3da21e631c72c2a72493e715e8cf0ba1996dcf0a",
+    "parent_policy_hash": "56e8faf1d1bee820e00053b09cccd4370d96ad8735cbe146b00a7270a3822970",
+    "parent_run": "artifacts/rl/ppo-m5-cpv206-clean-v1",
+    "parent_run_sha256": "5404a241fe70c5e22f7ea60cdd695eb650773682a13d02d645a21265e4328c85",
+    "parent_final_state": "artifacts/rl/ppo-m5-cpv206-clean-v1/state.json",
+    "parent_final_state_sha256": "38cec170e61f91ea58b1de7dd23871bbb29e9052895706dd477854f7a62f8c5e",
+    "parent_manifest": "artifacts/rl/ppo-m5-cpv206-clean-v1/manifest.json",
+    "parent_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+    "parent_optimizer_steps": 12405,
+    "parent_optimizer_counters": {
+      "shared_actor": 76250,
+      "value": 29757,
+      "attack_preview": 46860,
+      "action_context": 29613,
+      "value_actions": 29757
+    },
+    "parent_optimizer_group_lrs": {
+      "shared_actor": 8e-06,
+      "value": 2e-05,
+      "attack_preview": 8e-06,
+      "action_context": 2e-05,
+      "value_actions": 4e-06
+    },
+    "start_episode": 319815,
+    "active_seconds": 7800,
+    "historical_active_time_estimate": null,
+    "early_gain_rule": "two_below_baseline",
+    "early_gain_min_wins": null,
+    "early_gain_decisions": 8388608,
+    "expected_development_baseline_wins": {
+      "cp": 424,
+      "cpv2": 280,
+      "legacy_cpv2": 342
+    },
+    "training_namespace": "ppo_m6_cpv206_continuation_training",
+    "shuffle_namespace": "ppo_m6_cpv206_continuation_shuffle",
+    "torch_namespace": "ppo_m6_cpv206_continuation_torch",
+    "critic_namespace": "ppo_m6_cpv206_continuation_critic"
+  }
+}

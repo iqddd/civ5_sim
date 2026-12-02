@@ -51,6 +51,93 @@
         "Development-512": {"CP": {"W": 394, "D": 27, "L": 91}, "CPv2": {"W": 273, "D": 46, "L": 193}},
         "Additional-256": {"CP": {"W": 202, "D": 11, "L": 43}, "CPv2": {"W": 136, "D": 23, "L": 97}}
       }
+    },
+    "M5": {
+      "checkpoint": "artifacts/rl/ppo-m4-t075-side1-draw-v1/checkpoints/update-0209.pt",
+      "sha256": "e53e4297a6adb78298de9d831aafcd111675f500ef9f6102a6839e9d62539905",
+      "policy_hash": "1f61a7d55e74cc1cf2b2a42c001cece8ede0cea179e4d9b202a0daa7ae9adcfe",
+      "parent": "M4-c2pa-clean",
+      "run": "artifacts/rl/ppo-m4-t075-side1-draw-v1",
+      "scores": {
+        "Development-512": {
+          "CP": {
+            "W": 401,
+            "D": 48,
+            "L": 63
+          },
+          "CPv2.06": {
+            "W": 224,
+            "D": 47,
+            "L": 241
+          },
+          "CPv2": {
+            "W": 326,
+            "D": 42,
+            "L": 144
+          }
+        },
+        "Additional-256": {
+          "CP": {
+            "W": 204,
+            "D": 17,
+            "L": 35
+          },
+          "CPv2.06": {
+            "W": 122,
+            "D": 22,
+            "L": 112
+          },
+          "CPv2": {
+            "W": 160,
+            "D": 20,
+            "L": 76
+          }
+        }
+      }
+    },
+    "M6": {
+      "checkpoint": "artifacts/rl/ppo-m5-cpv206-clean-v1/checkpoints/update-0204.pt",
+      "sha256": "4725488744851f764fd27eee3da21e631c72c2a72493e715e8cf0ba1996dcf0a",
+      "policy_hash": "56e8faf1d1bee820e00053b09cccd4370d96ad8735cbe146b00a7270a3822970",
+      "parent": "M5",
+      "run": "artifacts/rl/ppo-m5-cpv206-clean-v1",
+      "scores": {
+        "Development-512": {
+          "CP": {
+            "W": 424,
+            "D": 30,
+            "L": 58
+          },
+          "CPv2.06": {
+            "W": 280,
+            "D": 59,
+            "L": 173
+          },
+          "CPv2": {
+            "W": 342,
+            "D": 44,
+            "L": 126
+          }
+        },
+        "Additional-256": {
+          "CP": {
+            "W": 214,
+            "D": 11,
+            "L": 31
+          },
+          "CPv2.06": {
+            "W": 136,
+            "D": 30,
+            "L": 90
+          },
+          "CPv2": {
+            "W": 164,
+            "D": 25,
+            "L": 67
+          }
+        }
+      },
+      "next_episode": 319815
     }
   },
   "candidates": {

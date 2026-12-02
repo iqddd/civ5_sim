@@ -627,6 +627,18 @@
       "single_thread": null,
       "source": "https://download.gigabyte.com/FileList/Manual/server_manual_h242-z1x_e_v1.0.pdf",
       "provenance": "Engineering sample identifier confirmed; no exact PassMark Single Thread score found on 2026-11-29"
+    },
+    {
+      "name": "AMD Ryzen Threadripper PRO 5965WX",
+      "single_thread": 3320,
+      "source": "https://www.cpubenchmark.net/cpu.php?id=4768",
+      "provenance": "PassMark Single Thread checked 2026-12-02"
+    },
+    {
+      "name": "AMD Ryzen Threadripper PRO 5955WX",
+      "single_thread": 3324,
+      "source": "https://www.cpubenchmark.net/singleThread_value.html",
+      "provenance": "PassMark Single Thread checked 2026-12-02"
     }
   ]
 }

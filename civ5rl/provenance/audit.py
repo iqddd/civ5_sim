@@ -805,9 +805,13 @@ def _three_opponent_confirmation_check(directory, state, confirmation, config):
         if (reason == triple.NO_DEVELOPMENT_GAIN) != (state.get("stop_reason") == triple.NO_DEVELOPMENT_GAIN):
             raise ValueError("Saved early gain stop differs from the milestone results")
         if reason == triple.NO_DEVELOPMENT_GAIN:
-            gate = points[str(stop_options["gain_boundary"])]
+            boundary_point = triple.early_gain_stop_milestone(
+                points, experiment["milestones"], gain=stop_options["gain"],
+                gain_boundary=stop_options["gain_boundary"], gain_rule=gain_rule,
+            )
+            gate = points[str(boundary_point)]
             crossed = next((row for row in read_jsonl(directory / "updates.jsonl")
-                            if row["total_decisions"] >= stop_options["gain_boundary"]), None)
+                            if row["total_decisions"] >= boundary_point), None)
             if (crossed is None or gate["decisions"] != crossed["total_decisions"]
                     or gate["decisions"] != state["decisions"]
                     or gate["checkpoint"] != state["latest"]

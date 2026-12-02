@@ -167,7 +167,9 @@ def _preserved_critic(policy, episodes, config, out, device):
 def _compare_critics(policy, episodes, config, out, device, *, mask=slice(None), candidate=None):
     returns_list = episode_returns(episodes, gamma=config["ppo"]["gamma"])
     returns = np.concatenate(returns_list)[mask] if returns_list else np.empty(0)
-    baseline = "M5" if config["experiment"].get("primary_cpv2") == "cpv2.06" else "M4"
+    baseline = config["experiment"].get("parent_label") or (
+        "M5" if config["experiment"].get("primary_cpv2") == "cpv2.06" else "M4"
+    )
     result = {"matches": len(episodes), "positions": len(returns), baseline: {}, "after_R2": {},
               "checkpoint_sha256": file_sha256(candidate or out / "checkpoints/pending.pt"),
               "rollout_sha256": read_json(out / "rollouts/latest.json")["sha256"]}
@@ -367,7 +369,9 @@ def _preserved_critic_pilot_report(out, rows, updates, config):
             or rollout["sha256"] != file_sha256(out / "rollouts/latest.pt")
             or (initial_sha is not None and initial_sha != file_sha256(out / "checkpoints/initial.pt"))):
         raise ValueError("Pre-R3 critic metrics do not match the committed checkpoint and rollout")
-    baseline = "M5" if config["experiment"].get("primary_cpv2") == "cpv2.06" else "M4"
+    baseline = config["experiment"].get("parent_label") or (
+        "M5" if config["experiment"].get("primary_cpv2") == "cpv2.06" else "M4"
+    )
     gate = _mse_ev_gate(r3[baseline], r3["after_R2"], rule=PRESERVED_CRITIC_GATE)
     critic_ok = gate["mse_passed"] and gate["ev_passed"]
     checks = _pilot_update_checks(updates, config["experiment"]["pilot_min_accepted_steps"])

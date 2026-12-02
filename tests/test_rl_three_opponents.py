@@ -201,6 +201,20 @@ class ThreeOpponentTests(unittest.TestCase):
                 points["1"] = entry(1, 301, 390, 0)
                 self.assertIsNone(protocol.stop_reason(points, (1, 2, 3), **options))
 
+    def test_consecutive_regression_ignores_isolated_losses_and_equal_results(self):
+        opts = {"gain": None, "gain_boundary": 8, "gain_rule": protocol.TWO_BELOW_BASELINE,
+                "stop_on_dual_target": False}
+        milestones = range(1, 9)
+        points = {str(i): entry(i, wins, 424, 0)
+                  for i, wins in enumerate((280, 278, 280, 277, 300, 279))}
+        self.assertIsNone(protocol.stop_reason(points, milestones, **opts))
+        points["7"] = entry(7, 275, 424, 0)
+        self.assertIsNone(protocol.stop_reason(points, milestones, **opts))
+        points["6"] = entry(6, 279, 424, 0)
+        self.assertEqual(protocol.early_gain_stop_milestone(points, milestones, gain=None,
+                                                           gain_boundary=8, gain_rule=protocol.TWO_BELOW_BASELINE), 6)
+        self.assertEqual(protocol.stop_reason(points, milestones, **opts), protocol.NO_DEVELOPMENT_GAIN)
+
     def test_round_exchange_pilot_requires_a_verified_epoch_and_36_steps_in_every_rollout(self):
         from civ5rl.experiments.ppo.after_target_bc.diagnostic import pilot_report
         from civ5rl.provenance.common import write_json

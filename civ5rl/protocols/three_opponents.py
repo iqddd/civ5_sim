@@ -7,6 +7,7 @@ EARLY_GOAL = "dual_target_achieved"
 NO_DEVELOPMENT_GAIN = "no_development_gain"
 ADAPTIVE_CPV2_GAIN = "adaptive_cpv2_v1"
 FIXED_CPV2_WINS = "fixed_cpv2_wins"
+TWO_BELOW_BASELINE = "two_below_baseline"
 
 
 def bot_run(series):
@@ -74,6 +75,10 @@ def select(points, *, continuation=None):
 
 
 def required_gain_wins(baseline, gain, *, gain_rule=None):
+    if gain_rule == TWO_BELOW_BASELINE:
+        if gain is not None:
+            raise ValueError("Consecutive regression compares against the initial baseline")
+        return baseline
     if gain_rule is None:
         if type(gain) is not int:
             raise ValueError("Three-opponent early gain requires an integer win delta")
@@ -88,15 +93,32 @@ def required_gain_wins(baseline, gain, *, gain_rule=None):
     return min(DEV_TARGET, max(285, baseline + 20, quarter_gap_target))
 
 
+def early_gain_stop_milestone(points, milestones, *, gain, gain_boundary, gain_rule=None):
+    early = [point for point in milestones if point <= gain_boundary]
+    if gain_rule == TWO_BELOW_BASELINE:
+        if "0" not in points:
+            return None
+        required = required_gain_wins(results(points["0"])[0], gain, gain_rule=gain_rule)
+        for previous, current in zip(early, early[1:]):
+            pair = (str(previous), str(current))
+            if all(key in points and results(points[key])[0] < required for key in pair):
+                return current
+        return None
+    early = [str(point) for point in early]
+    if early and all(point in points for point in early):
+        required = required_gain_wins(results(points["0"])[0], gain, gain_rule=gain_rule)
+        if max(results(points[point])[0] for point in early) < required:
+            return gain_boundary
+    return None
+
+
 def stop_reason(points, milestones, *, gain, gain_boundary, gain_rule=None, continuation=None,
                 stop_on_dual_target=True):
     if continuation:
         return None
-    early = [str(point) for point in milestones if point <= gain_boundary]
-    if early and all(point in points for point in early):
-        required = required_gain_wins(results(points["0"])[0], gain, gain_rule=gain_rule)
-        if max(results(points[point])[0] for point in early) < required:
-            return NO_DEVELOPMENT_GAIN
+    if early_gain_stop_milestone(points, milestones, gain=gain, gain_boundary=gain_boundary,
+                                 gain_rule=gain_rule) is not None:
+        return NO_DEVELOPMENT_GAIN
     if not stop_on_dual_target:
         return None
     for previous, current in zip((0, *milestones), milestones):
