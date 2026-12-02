@@ -126,6 +126,7 @@ def main():
             collected = collection(model, cases)
             monitor.mark("ppo")
             model.enable_amp(True, spatial_batch_size=16)
+            model.train()
             result = timing(model, spans, cfg, directory)
         result.update(collection=collected, parameters=sum(p.numel() for p in model.parameters()))
         write_json(directory / "result.json", result)
@@ -135,3 +136,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
