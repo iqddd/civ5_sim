@@ -73,3 +73,17 @@ def load_parent_model(policy, saved, config):
         inherited_model(policy.state_dict(), saved["model"], extension)
     else:
         policy.load_state_dict(saved["model"], strict=True)
+
+def import_unit_heads(policy, saved):
+    """Import M6, retaining only the initialized parameters of the new heads."""
+    spec = policy.variant_spec
+    if not (spec.action_units or spec.value_units) or saved["variant"] != PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU:
+        raise ValueError("Unit heads require a pre-GELU action-context parent")
+    parent = dict(saved["model"])
+    if spec.value_units:
+        del parent["value_actions.weight"]
+    initialized = policy.state_dict()
+    added = {k: v for k, v in initialized.items() if k.startswith(("action_units.", "value_units."))}
+    if set(parent) & set(added) or any(torch.count_nonzero(v) for k, v in added.items() if k.endswith("output.weight")):
+        raise ValueError("Expected new zero-projected unit heads")
+    policy.load_state_dict({**parent, **added}, strict=True)

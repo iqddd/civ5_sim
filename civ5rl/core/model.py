@@ -392,6 +392,62 @@ class CellUnitAttention(nn.Module):
         return out
 
 
+def _public_keys(batch, cells):
+    indices = batch.get("unit_indices")
+    if indices is None:
+        return cells.float(), unit_cell_mask_from_cells(batch["cells"], batch["cell_mask"])
+    return ActionEmbeddingGather.apply(cells.float(), indices.long()), indices >= 0
+
+
+def _unit_weights(scores, valid):
+    mask = valid[:, None, None, :]
+    scores = scores.masked_fill(~mask, -torch.inf)
+    return torch.where(mask.any(-1, keepdim=True), scores, 0).softmax(-1) * mask
+
+
+class CommandUnitAttention(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.query = nn.Linear(HEX_DIM, HEX_DIM)
+        self.kv = nn.Linear(HEX_DIM, 2 * HEX_DIM)
+        self.output = nn.Linear(HEX_DIM, HEX_DIM, bias=False)
+        self.distance_bias = nn.Parameter(torch.zeros(2, C2_ATTN_HEADS, C2_DISTANCE_BUCKETS))
+        nn.init.zeros_(self.output.weight)
+
+    def forward(self, first, keys, valid, batch, geometry):
+        buckets = hex_distance_buckets_from_neighbors(
+            batch["neighbors"], batch["cell_mask"], key_indices=batch.get("unit_indices"),
+            qr_tables=(geometry._qr_q, geometry._qr_r),
+        )
+        b, actions, _ = first.shape
+        dim = HEX_DIM // C2_ATTN_HEADS
+        q = self.query(first).reshape(b, actions, C2_ATTN_HEADS, dim).transpose(1, 2)
+        k, v = self.kv(keys).reshape(b, -1, 2, C2_ATTN_HEADS, dim).unbind(2)
+        scores = q @ k.permute(0, 2, 3, 1) * dim**-0.5
+        for table, name in zip(self.distance_bias.unbind(), ("sources", "targets")):
+            indices = batch[name].long()
+            selected = buckets.gather(1, indices.clamp_min(0)[:, :, None].expand(-1, -1, buckets.size(2)))
+            bias = BucketBias.apply(table, selected).permute(1, 0, 2, 3)
+            scores = scores + bias * (indices >= 0)[:, None, :, None]
+        context = _unit_weights(scores, valid) @ v.transpose(1, 2)
+        return self.output(context.transpose(1, 2).reshape(b, actions, HEX_DIM))
+
+
+class ValueUnitAttention(nn.Module):
+    def __init__(self):
+        super().__init__()
+        dim = HEX_DIM // 2
+        self.queries = nn.Parameter(torch.randn(4, dim) * dim**-0.5)
+        self.kv = nn.Linear(HEX_DIM, 2 * dim)
+        self.output = nn.Linear(4 * dim, HEX_DIM, bias=False)
+        nn.init.zeros_(self.output.weight)
+
+    def features(self, keys, valid):
+        k, v = self.kv(keys).chunk(2, dim=-1)
+        scores = self.queries @ k.transpose(1, 2) * k.size(-1)**-0.5
+        return (_unit_weights(scores[:, None], valid).squeeze(1) @ v).flatten(1)
+
+
 class _PolicyExecutor:
     """Dispatch spatial batches, fixed blocks and the coalesced training path.
 
@@ -532,7 +588,11 @@ class _PolicyExecutor:
         action_keys = ("sources", "targets", "action_features", "action_mask")
         if policy.variant_spec.attack_preview:
             action_keys += ("attack_preview",)
-        action_batch = {key: batch[key] for key in action_keys}
+        head_keys = action_keys
+        if policy.variant_spec.action_units or (compute_value and policy.variant_spec.value_units):
+            head_keys += ("cell_mask", "neighbors")
+            head_keys += ("unit_indices",) if "unit_indices" in batch else ("cells",)
+        action_batch = {key: batch[key] for key in head_keys}
         num_rows, num_actions = len(x), action_batch["sources"].shape[1]
         if num_rows == 1:
             action_batch = _pad_singleton_rows(action_batch)
@@ -647,8 +707,13 @@ class Policy(nn.Module):
             nn.init.zeros_(self.attack_preview.weight)
         if self.variant_spec.action_context:
             self.action_attention = ActionAttention()
-            self.value_actions = nn.Linear(2 * HEX_DIM, HEX_DIM, bias=False)
-            nn.init.zeros_(self.value_actions.weight)
+            if self.variant_spec.value_units:
+                self.value_units = ValueUnitAttention()
+            else:
+                self.value_actions = nn.Linear(2 * HEX_DIM, HEX_DIM, bias=False)
+                nn.init.zeros_(self.value_actions.weight)
+        if self.variant_spec.action_units:
+            self.action_units = CommandUnitAttention()
 
     @property
     def is_recurrent(self) -> bool:
@@ -919,8 +984,14 @@ class Policy(nn.Module):
             mask = batch["action_mask"]
             if self.variant_spec.attack_preview:
                 first = self.action[0](action_input.float()) + self.attack_preview(batch["attack_preview"].float())
+                if self.variant_spec.action_units or (compute_value and self.variant_spec.value_units):
+                    keys, valid = _public_keys(batch, x)
+                if self.variant_spec.action_units:
+                    residual = self.action_units(first, keys, valid, batch, self.unit_attention)
                 if self.variant_spec.action_context_pre_gelu:
                     first = self.action_attention(first, mask)
+                if self.variant_spec.action_units:
+                    first = first + residual
                 actions = self.action[1](first)
                 if self.variant_spec.action_context and not self.variant_spec.action_context_pre_gelu:
                     actions = self.action_attention(actions, mask)
@@ -930,7 +1001,11 @@ class Policy(nn.Module):
                 scores = self.action[2](actions)
             logits = scores.squeeze(-1).masked_fill(~mask, -torch.inf)
             value = None
-            if compute_value and self.variant_spec.action_context:
+            if compute_value and self.variant_spec.value_units:
+                context = self.value_units.features(keys, valid)
+                value = (torch.cat((h.float(), context), dim=-1) if return_value_features
+                         else self._value_with_context(h.float(), context))
+            elif compute_value and self.variant_spec.action_context:
                 detached = actions.detach()
                 mean = detached.masked_fill(~mask[..., None], 0).sum(1) / mask.sum(1, keepdim=True).clamp_min(1)
                 maximum = detached.masked_fill(~mask[..., None], -torch.inf).amax(1)
@@ -949,7 +1024,7 @@ class Policy(nn.Module):
         return self._value_with_context(hidden, context)
 
     def _value_with_context(self, hidden, context):
-        summary = self.value_actions(context)
+        summary = self.value_units.output(context) if self.variant_spec.value_units else self.value_actions(context)
         return self.value[2](self.value[1](self.value[0](hidden) + summary)).squeeze(-1)
 
     def _check_hidden(self, hidden: torch.Tensor | None, batch_size: int) -> None:

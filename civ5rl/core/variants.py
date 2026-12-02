@@ -5,6 +5,9 @@ from civ5rl.core.schema import C2_HEX_BLOCKS, HEX_BLOCKS
 
 
 class PolicyVariant(StrEnum):
+    ACTION_UNITS = "C2PA-A1"
+    VALUE_UNITS = "C2PA-A2"
+    BOTH_UNITS = "C2PA-A1A2"
     CURRENT_ONLY_MLP = "A"
     CONTACTS_MLP = "B"
     CONTACTS_GRU = "C"
@@ -25,6 +28,8 @@ class VariantSpec:
     attack_preview: bool = False
     action_context: bool = False
     action_context_pre_gelu: bool = False
+    action_units: bool = False
+    value_units: bool = False
 
 
 VARIANT_SPECS: dict[PolicyVariant, VariantSpec] = {
@@ -77,6 +82,14 @@ VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU] = replace(
     variant=PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU,
     action_context_pre_gelu=True,
 )
+for variant, actor, critic in ((PolicyVariant.ACTION_UNITS, True, False),
+                               (PolicyVariant.VALUE_UNITS, False, True),
+                               (PolicyVariant.BOTH_UNITS, True, True)):
+    VARIANT_SPECS[variant] = replace(
+        VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU],
+        variant=variant, action_units=actor, value_units=critic,
+    )
+
 RECURRENT_VARIANTS = tuple(variant for variant in PolicyVariant if VARIANT_SPECS[variant].is_recurrent)
 
 
