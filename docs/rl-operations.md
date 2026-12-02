@@ -752,4 +752,4 @@ python tools/bench_rl.py comparison-collection --run RUN --config CONFIG --out O
 `python -m civ5rl.experiments.benchmarks.unit_heads` измеряет полный обратный
 проход PPO на фиксированных последовательностях и записывает трассы Kineto.
 Повторите с `--collection-only` для замера сбора восьми боёв с вычислением
-критика. Результаты всех фаз лежат в `artifacts/rl/m6-unit-head-probes/`.
+критика и с `--interleaved` для чередующегося замера шага PPO. Результаты всех фаз лежат в `artifacts/rl/m6-unit-head-probes/`.
