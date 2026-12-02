@@ -118,13 +118,14 @@ def main():
         directory = OUT / "benchmark" / variant
         directory.mkdir(parents=True, exist_ok=True)
         model = load_model(variant, cfg)
-        model.enable_amp(True, spatial_batch_size=16)
+        model.enable_amp(True)
         model.configure_execution(inverse_routing=True, action_routing=True, attention_backend="compact_fp32")
         # Ordinary RLAgent creates compact inputs when this backend is enabled.
         with ResourceMonitor(directory / "telemetry", interval=.25) as monitor:
             monitor.mark("collection")
             collected = collection(model, cases)
             monitor.mark("ppo")
+            model.enable_amp(True, spatial_batch_size=16)
             result = timing(model, spans, cfg, directory)
         result.update(collection=collected, parameters=sum(p.numel() for p in model.parameters()))
         write_json(directory / "result.json", result)
