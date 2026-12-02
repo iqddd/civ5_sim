@@ -524,6 +524,7 @@ class Collector:
             encoded,
             self.device,
             non_blocking=non_blocking,
+            compact_units=getattr(policy, "attention_backend", None) == "compact_fp32",
         )
         times["encoding_seconds"] += perf_counter() - start
         if diag:
@@ -592,7 +593,8 @@ class Collector:
                     opp_groups.setdefault(opp_id, []).append(j)
 
         main_batch = (
-            batch_inputs([encoded[j] for j in main_pos], self.device, non_blocking=non_blocking)
+            batch_inputs([encoded[j] for j in main_pos], self.device, non_blocking=non_blocking,
+                         compact_units=getattr(policy, "attention_backend", None) == "compact_fp32")
             if main_pos
             else None
         )

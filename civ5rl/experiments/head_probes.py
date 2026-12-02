@@ -40,15 +40,26 @@ def make_cases(config):
     factory = TargetFactory(config, base)
     worlds = base["worlds"]["training"].copy()
     random.Random(631).shuffle(worlds)
-    for split, pool, count in (("train", worlds[:33], 64), ("validation", worlds[33:45], 16),
-                               ("test", worlds[45:], 32)):
+    for split, pool, count in (
+        ("train", worlds[:33], 64),
+        ("validation", worlds[33:45], 16),
+        ("test", worlds[45:], 32),
+    ):
         for i in range(count):
             size = (12, 16)[i % 2]
             side = (i // 2) % 2
             n = 8 + (i // 8 + i % 2 + i // 2 % 2) % 6
-            spec = factory.case(i, pool[i % len(pool)], size, 1 if n <= 10 else 2,
-                                bool(i // 4 % 2), side, "m6_head_probe_" + split,
-                                crop=i // len(pool), n=n)
+            spec = factory.case(
+                i,
+                pool[i % len(pool)],
+                size,
+                1 if n <= 10 else 2,
+                bool(i // 4 % 2),
+                side,
+                "m6_head_probe_" + split,
+                crop=i // len(pool),
+                n=n,
+            )
             yield split, spec
 
 
@@ -63,15 +74,24 @@ def collect_one(task):
     side = spec["learner_side"]
     agents = [agent, teacher] if side == 0 else [teacher, agent]
     try:
-        match = run_match(MatchConfig(spec["scenario"]["map"], spec["armies"], spec["max_rounds"],
-                                      max_calls_per_turn=spec["max_calls_per_turn"], turn_reset_mode="end_turn"),
-                          agents, scenario=spec["scenario"], agent_seeds=spec["agent_seeds"])
+        match = run_match(
+            MatchConfig(
+                spec["scenario"]["map"],
+                spec["armies"],
+                spec["max_rounds"],
+                max_calls_per_turn=spec["max_calls_per_turn"],
+                turn_reset_mode="end_turn",
+            ),
+            agents,
+            scenario=spec["scenario"],
+            agent_seeds=spec["agent_seeds"],
+        )
         if match.result["status"] != "completed":
             raise ValueError(match.result)
     finally:
         teacher.close()
     obs, actions, chosen = zip(*teacher.rows)
-    episode = dict(spec={**spec, "learner_side": 1-side}, observations=obs, actions=actions, chosen=chosen)
+    episode = dict(spec={**spec, "learner_side": 1 - side}, observations=obs, actions=actions, chosen=chosen)
     path.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(path.with_suffix(".tmp"), "wb", compresslevel=1) as stream:
         pickle.dump(episode, stream, protocol=5)
@@ -87,7 +107,6 @@ def collect(workers):
         for i, _ in enumerate(pool.map(collect_one, tasks), 1):
             if i % 8 == 0:
                 print(f"{i} games", flush=True)
-
 
 
 def load_model(variant, config):
@@ -128,8 +147,11 @@ def episodes(task, config):
     info = read_json(run / "rollouts/first.json")
     path = run / "rollouts/first.pt"
     initial = torch.load(run / "checkpoints/initial.pt", weights_only=False, map_location="cpu")
-    if (info["update"] != 1 or file_sha256(path) != info["sha256"]
-            or policy_hash(initial["model"]) != config["experiment"]["parent_policy_hash"]):
+    if (
+        info["update"] != 1
+        or file_sha256(path) != info["sha256"]
+        or policy_hash(initial["model"]) != config["experiment"]["parent_policy_hash"]
+    ):
         raise ValueError("First rollout provenance differs from M6")
     data = load_rollout(path)
     worlds = sorted({ep["spec"]["parent_world"] for ep in data})
@@ -151,7 +173,7 @@ def cache(task, parent, child, config):
         spec = ep["spec"]
         truth = ep["chosen"] if task == "actor" else episode_returns([ep], config["ppo"]["gamma"])[0]
         for i in range(0, len(encoded), 32):
-            part = encoded[i:i + 32]
+            part = encoded[i : i + 32]
             batch = batch_inputs(part, "cuda", compact_units=True)
             x, context = parent.encode_spatial(batch)
             h, hidden = parent.sequence_memory(context, [len(part)], hidden)
@@ -188,8 +210,9 @@ def predict(policy, inputs, actor):
 
 @torch.no_grad()
 def evaluate(policy, rows, actor):
-    import numpy as np
     from collections import defaultdict
+
+    import numpy as np
 
     totals = defaultdict(list)
     for inputs, target, mask, episode, placement in rows:
@@ -201,7 +224,9 @@ def evaluate(policy, rows, actor):
         else:
             y = target.double()
             error = y - p.double()
-            stats = torch.stack((y.new_tensor(len(y)), y.sum(), y.square().sum(), error.sum(), error.square().sum()))
+            stats = torch.stack(
+                (y.new_tensor(len(y)), y.sum(), y.square().sum(), error.sum(), error.square().sum())
+            )
         totals[episode, placement].append(stats)
     return {k: torch.stack(v).sum(0).cpu().numpy().astype(np.float64) for k, v in totals.items()}
 
@@ -218,8 +243,11 @@ def fit_one(policy, data, actor):
     import numpy as np
     from torch.nn import functional as F
 
-    prefixes = ("action.", "attack_preview.", "action_attention.", "action_units.") if actor else (
-        "value.", "value_actions.", "value_units.")
+    prefixes = (
+        ("action.", "attack_preview.", "action_attention.", "action_units.")
+        if actor
+        else ("value.", "value_actions.", "value_units.")
+    )
     groups = {False: [], True: []}
     trained = {}
     for name, p in policy.named_parameters():
@@ -227,8 +255,9 @@ def fit_one(policy, data, actor):
         if p.requires_grad:
             groups[name.startswith(("action_units.", "value_units."))].append(p)
             trained[name] = p
-    optimizer = torch.optim.Adam([dict(params=g, lr=2e-5 if new else 5e-6) for new, g in groups.items() if g],
-                                 fused=True)
+    optimizer = torch.optim.Adam(
+        [dict(params=g, lr=2e-5 if new else 5e-6) for new, g in groups.items() if g], fused=True
+    )
     best = None
     curve = []
     order = list(range(len(data["train"])))
@@ -256,8 +285,9 @@ def fit_one(policy, data, actor):
 
 def fit(task):
     import numpy as np
-    from civ5rl.provenance.common import write_json
+
     from civ5rl.engine.runtime.telemetry import ResourceMonitor
+    from civ5rl.provenance.common import write_json
 
     torch.set_num_threads(1)
     cfg = load_config(CONFIG)
@@ -268,13 +298,15 @@ def fit(task):
     with ResourceMonitor(OUT / ("telemetry-" + task)) as monitor:
         monitor.mark("cache")
         data = cache(task, parent, child, cfg)
-        report["split"] = {s: {"games": len({r[3] for r in rows}), "decisions": sum(len(r[1]) for r in rows)}
-                           for s, rows in data.items()}
+        report["split"] = {
+            s: {"games": len({r[3] for r in rows}), "decisions": sum(len(r[1]) for r in rows)}
+            for s, rows in data.items()
+        }
         monitor.mark("fit_parent")
         a, report["parent"] = fit_one(parent, data, actor)
         monitor.mark("fit_child")
         b, report["child"] = fit_one(child, data, actor)
-    for segment in (["all"] if actor else ["all", "separated"]):
+    for segment in ["all"] if actor else ["all", "separated"]:
         keys = [k for k in a if segment == "all" or k[1] == segment]
         x, y = (np.stack([v[k] for k in keys]) for v in (a, b))
         rng = np.random.default_rng(419)
@@ -284,9 +316,14 @@ def fit(task):
             if not actor and np.var(x[idx, 1] / x[idx, 0]) == 0:
                 continue
             deltas.append(metric(y[idx], actor) - metric(x[idx], actor))
-        report[segment] = dict(games=len(keys), decisions=int(x[:, 0].sum()), parent=metric(x, actor),
-                               child=metric(y, actor), delta=metric(y, actor)-metric(x, actor),
-                               paired_interval=np.quantile(deltas, [.025, .975]).tolist())
+        report[segment] = dict(
+            games=len(keys),
+            decisions=int(x[:, 0].sum()),
+            parent=metric(x, actor),
+            child=metric(y, actor),
+            delta=metric(y, actor) - metric(x, actor),
+            paired_interval=np.quantile(deltas, [0.025, 0.975]).tolist(),
+        )
     write_json(OUT / (task + ".json"), report)
     print(report, flush=True)
 

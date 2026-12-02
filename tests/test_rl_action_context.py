@@ -70,3 +70,37 @@ class ActionContextTests(unittest.TestCase):
             first, _ = ablate.call_args.args
             self.assertTrue(torch.equal(ablated, _logits_without_attention(policy, first, mask)))
             self.assertFalse(torch.equal(ablated[mask], logits[mask]))
+
+    def test_unit_heads_ignore_unoccupied_cells_and_empty_key_sets(self):
+        from civ5rl.core.preview import import_unit_heads
+        from civ5rl.core.schema import TILE, TILE_DIM
+
+        parent, policy = Policy("C2PA-pre-GELU"), Policy("C2PA-A1A2")
+        import_unit_heads(policy, {"variant": parent.variant, "model": parent.state_dict()})
+        batch = {
+            "cells": torch.zeros(2, 4, TILE_DIM),
+            "cell_mask": torch.ones(2, 4, dtype=torch.bool),
+            "neighbors": torch.full((2, 4, 6), -1),
+            "sources": torch.tensor([[0, -1], [0, -1]]),
+            "targets": torch.tensor([[1, -1], [1, -1]]),
+            "action_features": torch.randn(2, 2, ACTION_DIM),
+            "attack_preview": torch.zeros(2, 2, ATTACK_PREVIEW_DIM),
+            "action_mask": torch.ones(2, 2, dtype=torch.bool),
+        }
+        batch["cells"][0, 0, TILE["own_type"].start] = 1
+        batch["cells"][0, 1, TILE["contact_count"].start] = 1
+        cells = torch.randn(2, 6, HEX_DIM)
+        hidden = torch.randn(2, HIDDEN_SIZE)
+        with torch.no_grad():
+            policy.action_units.output.weight.normal_()
+            policy.value_units.output.weight.normal_()
+            logits, values = policy.heads(batch, cells, hidden)
+            cells[:, 2:] += 1e4
+            compact = {**batch, "unit_indices": torch.tensor([[0, 1], [-1, -1]])}
+            for inputs in (batch, compact):
+                alternate, critic = policy.heads(inputs, cells, hidden)
+                torch.testing.assert_close(alternate, logits)
+                torch.testing.assert_close(critic, values)
+            base_logits, _ = parent.heads(batch, cells, hidden)
+            torch.testing.assert_close(base_logits[1], logits[1])
+            torch.testing.assert_close(policy.value(hidden)[1, 0], values[1])
