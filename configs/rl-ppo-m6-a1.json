@@ -1,0 +1,22 @@
+{
+  "base_config": "configs/rl-ppo-m6-cpv206-continuation.json",
+  "output": "artifacts/rl/ppo-m6-a1",
+  "model": {
+    "variant": "C2PA-A1"
+  },
+  "optimizer": {
+    "group_lrs": {
+      "action_units": 5e-05
+    }
+  },
+  "experiment": {
+    "model_extension": "command_unit_attention_v1",
+    "minimum_dev_cpv2_wins": 296,
+    "training_win_window": {
+      "first": 76,
+      "last": 100,
+      "opponent": "cpv2.06",
+      "minimum_rate": 0.525
+    }
+  }
+}

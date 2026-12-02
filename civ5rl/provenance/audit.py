@@ -736,6 +736,7 @@ def _check_h2h_confirmation(directory, state, confirmation, result, *, dual):
 
 
 SKIPPED_CONFIRMATION = (
+    "not_run_training_window",
     "not_run_parent_selected",
     "not_run_no_development_improvement",
     "not_run_development_512_gate_not_met",
@@ -875,11 +876,21 @@ def _three_opponent_confirmation_check(directory, state, confirmation, config):
         if first.get("attempt") != 1 or not triple.allows_continuation(first["additional"]["candidate"]):
             raise ValueError("First Additional does not allow continuation")
         check_series(first["additional"], first_path, "confirmation")
-    selection = triple.select(points, continuation=continuation)
+    selection = triple.select(points, continuation=continuation,
+                             minimum_dev_wins=experiment.get("minimum_dev_cpv2_wins", 0))
     if _scientific_selection(directory) != selection or state["best"] != selection:
         raise ValueError("Three-opponent selection differs from recomputation")
     if confirmation["attempt"] != (2 if continuation else 1):
         raise ValueError("Wrong confirmation attempt")
+    rule = experiment.get("training_win_window")
+    if rule:
+        window = triple.training_window(read_jsonl(directory / "updates.jsonl"), rule)
+        if read_json(directory / "training-window.json") != window:
+            raise ValueError("Training win window differs from committed rollouts")
+        if not window["passed"]:
+            if confirmation != {"status": "not_run_training_window", "attempt": 1}:
+                raise ValueError("Unexpected confirmation below training threshold")
+            return {"status": confirmation["status"]}
     path = selection["path"]
     if path == "checkpoints/initial.pt":
         if confirmation.get("status") != "not_run_parent_selected":

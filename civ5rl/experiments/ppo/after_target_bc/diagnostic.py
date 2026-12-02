@@ -107,6 +107,38 @@ def _attention_metrics(policy, episodes, out, device):
             "legal_actions": int(actions), "free_positions": int(free), "value_positions": int(contact_count)}
 
 
+@torch.no_grad()
+def command_attention_metrics(policy, episodes, device):
+    totals = torch.zeros(4, device=device, dtype=torch.float64)
+    for episode in episodes:
+        hidden = None
+        encoded = encode_episode(episode, policy.variant)
+        for start in range(0, len(encoded), 32):
+            part = encoded[start:start + 32]
+            if policy.spatial_cuda_graphs:
+                torch.compiler.cudagraph_mark_step_begin()
+            batch = batch_inputs(part, device, compact_units=True)
+            cells, context = policy.encode_spatial(batch)
+            memory, hidden = policy.sequence_memory(context, [len(part)], hidden)
+            logits = policy.heads(batch, cells, memory, compute_value=False)[0]
+            ablated = policy.heads(batch, cells, memory, compute_value=False, ablate_command_units=True)[0]
+            mask = batch["action_mask"]
+            counts = mask.sum(1, keepdim=True)
+            valid = mask & (counts >= 2)
+            delta = (logits - ablated).masked_fill(~valid, 0)
+            centered = (delta - delta.sum(1, keepdim=True) / counts.clamp_min(1)).masked_fill(~valid, 0)
+            totals[0] += centered.square().sum(dtype=torch.float64)
+            totals[1] += valid.sum()
+            totals[2] += ((logits.argmax(1) != ablated.argmax(1)) & (counts[:, 0] >= 2)).sum()
+            totals[3] += (counts >= 2).sum()
+    square, actions, switches, decisions = totals.tolist()
+    if not actions or not decisions:
+        raise ValueError("A1 diagnostic requires decisions with multiple legal commands")
+    return {"attention_rms": (square / actions)**0.5, "centered_square_sum": square,
+            "legal_actions": int(actions), "switches": int(switches), "free_positions": int(decisions),
+            "argmax_switch_rate": switches / decisions}
+
+
 def record_pre_update(policy, episodes, config, out, device, rollout):
     path = out / "diagnostic-rollouts.json"
     rows = read_json(path) if path.exists() else {}
@@ -206,7 +238,8 @@ def record_post_r3(session, monitor=None):
     policy, state, out = session.policy, session.state, session.out
     config = getattr(session, "config", {})
     if (config.get("ppo", {}).get("round_exchange_reward")
-            or config.get("experiment", {}).get("pilot_critic_gate") == PRESERVED_CRITIC_GATE):
+            or (config.get("experiment", {}).get("pilot_critic_gate") == PRESERVED_CRITIC_GATE
+                and not policy.variant_spec.action_units)):
         return
     if not (policy.variant_spec.action_context_pre_gelu and state["rollouts"] == 3 and state["phase"] == "collect"):
         return
@@ -228,7 +261,9 @@ def record_post_r3(session, monitor=None):
     training = policy.training
     try:
         with isolated_rng(session.shuffle):
-            metrics = _attention_metrics(policy.eval(), load_rollout(rollout), out, session.device)
+            episodes = load_rollout(rollout)
+            metrics = (command_attention_metrics(policy.eval(), episodes, session.device) if policy.variant_spec.action_units
+                       else _attention_metrics(policy.eval(), episodes, out, session.device))
     finally:
         policy.train(training)
     rows["3_post"] = {
@@ -380,7 +415,16 @@ def _preserved_critic_pilot_report(out, rows, updates, config):
         preparation = read_json(out / "critic-preparation.json")
         checks["critic_warmup_passed"] = (preparation["epochs_completed"] == 2
                                           and preparation["behavior_parameters_unchanged"])
-    return {"passed": critic_ok and checks["update_completeness_passed"] and checks["behavior_replay_passed"]
+    if config["experiment"].get("model_extension") == "command_unit_attention_v1":
+        post = rows["3_post"]
+        if (post["checkpoint"] != "checkpoints/update-0003.pt"
+                or post["checkpoint_sha256"] != file_sha256(out / post["checkpoint"])
+                or post["rollout_sha256"] != rollout["sha256"]
+                or post["accepted_steps"] != sum(r["ppo"]["optimizer_steps"] for r in updates)):
+            raise ValueError("A1 pilot metrics differ from the committed R3 boundary")
+        checks["command_attention_passed"] = post["attention_rms"] >= 0.015 and post["argmax_switch_rate"] >= 0.002
+        checks["R3_post"] = post
+    return {"passed": critic_ok and checks.get("command_attention_passed", True) and checks["update_completeness_passed"] and checks["behavior_replay_passed"]
                       and checks.get("critic_warmup_passed", True),
             **checks, "critic_passed": critic_ok, "critic_gate": gate, "R3_pre": r3}
 

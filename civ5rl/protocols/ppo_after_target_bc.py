@@ -113,6 +113,8 @@ def validate_profile(config):
         raise ValueError("Initial value handling is incompatible with the parent optimizer")
     extension = model_extension(config)
     value_mode = ("adapt_parent_first_rollout", "reset_then_preserve") if experiment.get("three_opponent_evaluation") else ("preserve_parent", "preserve")
+    if extension and extension.adam_group == "action_units":
+        value_mode = ("preserve_parent", "preserve")
     if extension and extension.adds_action_context and (
         config["model"]["variant"] != extension.child or not inherited
         or not experiment.get("parent_optimizer_counters")
@@ -120,7 +122,7 @@ def validate_profile(config):
     ):
         raise ValueError("C2PA requires the configured value handoff and named parent Adam groups")
     lrs = config["optimizer"].get("group_lrs", {})
-    if set(lrs) - {"shared_actor", "value", "attack_preview", "action_context", "value_actions"} or any(
+    if set(lrs) - {"shared_actor", "value", "attack_preview", "action_context", "value_actions", "action_units"} or any(
         not math.isfinite(lr) or lr <= 0 for lr in lrs.values()
     ):
         raise ValueError("Invalid PPO Adam group learning rates")

@@ -716,7 +716,8 @@ class Policy(nn.Module):
                 self.value_actions = nn.Linear(2 * HEX_DIM, HEX_DIM, bias=False)
                 nn.init.zeros_(self.value_actions.weight)
         if self.variant_spec.action_units:
-            self.action_units = CommandUnitAttention()
+            with torch.random.fork_rng(devices=[]):
+                self.action_units = CommandUnitAttention()
 
     @property
     def is_recurrent(self) -> bool:
@@ -960,7 +961,8 @@ class Policy(nn.Module):
             )
         return x, context_embedding
 
-    def heads(self, batch, x, h, *, compute_value=True, return_value_features=False, return_actions=False):
+    def heads(self, batch, x, h, *, compute_value=True, return_value_features=False, return_actions=False,
+              ablate_command_units=False):
         b, n, _ = x.shape
         offsets = torch.arange(b, device=x.device)[:, None] * n
         flat = x.reshape(b * n, self.hex_dim)
@@ -989,11 +991,11 @@ class Policy(nn.Module):
                 first = self.action[0](action_input.float()) + self.attack_preview(batch["attack_preview"].float())
                 if self.variant_spec.action_units or (compute_value and self.variant_spec.value_units):
                     keys, valid = _public_keys(batch, x)
-                if self.variant_spec.action_units:
+                if self.variant_spec.action_units and not ablate_command_units:
                     residual = self.action_units(first, keys, valid, batch, self.unit_attention)
                 if self.variant_spec.action_context_pre_gelu:
                     first = self.action_attention(first, mask)
-                if self.variant_spec.action_units:
+                if self.variant_spec.action_units and not ablate_command_units:
                     first = first + residual
                 actions = self.action[1](first)
                 if self.variant_spec.action_context and not self.variant_spec.action_context_pre_gelu:

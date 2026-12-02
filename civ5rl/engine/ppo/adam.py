@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import torch
 
-GROUP_ORDER = ("shared_actor", "value", "attack_preview", "action_context", "value_actions")
+GROUP_ORDER = ("shared_actor", "value", "attack_preview", "action_context", "value_actions", "action_units")
 
 
 def adapts_value(config):
@@ -23,6 +23,8 @@ def separates_value_actions(config, variant_spec):
 
 
 def parameter_group(name, *, separate_value_actions=False):
+    if name.startswith("action_units."):
+        return "action_units"
     if separate_value_actions and name.startswith("value_actions."):
         return "value_actions"
     if name.startswith(("action_attention.", "value_actions.")):
@@ -44,6 +46,8 @@ def group_names(variant_spec, *, separate_value_actions=False):
         names.append("action_context")
         if separate_value_actions:
             names.append("value_actions")
+    if variant_spec.action_units:
+        names.append("action_units")
     return names
 
 

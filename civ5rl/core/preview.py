@@ -21,6 +21,12 @@ class ModelExtension:
 
 
 _EXTENSIONS = {
+    "command_unit_attention_v1": ModelExtension(
+        "C2PA-pre-GELU", "C2PA-A1", "action_units",
+        frozenset(f"action_units.{name}" for name in (
+            "query.weight", "query.bias", "kv.weight", "kv.bias", "output.weight", "distance_bias",
+        )), ("action_units.output.weight",),
+    ),
     "attack_preview_v1": ModelExtension(
         "C2", "C2P", "attack_preview", frozenset({"attack_preview.weight"}), ("attack_preview.weight",),
     ),

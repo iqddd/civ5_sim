@@ -8,6 +8,7 @@ from time import perf_counter
 from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_DRAW_REWARDS
 
 from civ5rl.engine.collection.opponents import u0_checkpoint
+from civ5rl.provenance.jsonl import read_jsonl
 from civ5rl.provenance.model_registry import ModelRegistry
 from civ5rl.engine.runtime.control import target_bc_evaluation_due
 from civ5rl.experiments.evaluation.h2h import evaluate_h2h
@@ -133,7 +134,10 @@ def development(config, plan, out, state, shuffle, clock=None):
             for point in experiment["milestones"]:
                 if point <= state["decisions"]:
                     points.setdefault(str(point), entry)
-            state["best"] = triple.select(points, continuation=state.get("dual_target_continuation"))
+            state["best"] = triple.select(
+                points, continuation=state.get("dual_target_continuation"),
+                minimum_dev_wins=experiment.get("minimum_dev_cpv2_wins", 0),
+            )
             reason = triple.stop_reason(points, experiment["milestones"],
                                         gain=experiment.get("early_gain_min_wins"),
                                         gain_boundary=experiment["early_gain_decisions"],
@@ -286,6 +290,13 @@ def finish_three(config, plan, out, state):
     attempt = 2 if continuation else 1
     best = state["best"]
     write_json(out / "selected.json", {**best, "model_name": ModelRegistry().selection_name(config, best)})
+    rule = config["experiment"].get("training_win_window")
+    if rule:
+        window = triple.training_window(read_jsonl(out / "updates.jsonl"), rule)
+        write_json(out / "training-window.json", window)
+        if not window["passed"]:
+            write_json(file, {"status": "not_run_training_window", "attempt": attempt})
+            return
     if path == "checkpoints/initial.pt":
         write_json(file, {"status": "not_run_parent_selected", "attempt": attempt})
         return

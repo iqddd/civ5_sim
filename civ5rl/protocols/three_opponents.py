@@ -41,7 +41,20 @@ def joint_score(cpv2_wins, cp_wins, h2h_balance):
     return 2 * (cpv2_wins - DEV_TARGET) + (cp_wins - DEV_TARGET) + h2h_balance / 2
 
 
-def select(points, *, continuation=None):
+def training_window(rows, rule):
+    first, last = rule["first"], rule["last"]
+    selected = [r for r in rows if first <= r["rollout"] <= last]
+    complete = [r["rollout"] for r in selected] == list(range(first, last + 1))
+    counts = [r["by_opponent"].get(rule["opponent"], {}) for r in selected]
+    wins = sum(r.get("W", 0) for r in counts)
+    games = sum(r.get("episodes", 0) for r in counts)
+    rate = wins / games if games else None
+    return {"first": first, "last": last, "rollouts": len(selected), "complete": complete,
+            "wins": wins, "episodes": games, "win_rate": rate,
+            "passed": complete and rate is not None and rate >= rule["minimum_rate"]}
+
+
+def select(points, *, continuation=None, minimum_dev_wins=0):
     baseline = points["0"]
     baseline_v2, baseline_cp, _ = results(baseline)
     baseline_legacy = baseline_wins(baseline).get("legacy_cpv2")
@@ -51,7 +64,7 @@ def select(points, *, continuation=None):
     candidates = []
     for point, item in points.items():
         cpv2, cp, balance = results(item)
-        if not int(point) or balance < 0:
+        if not int(point) or balance < 0 or cpv2 < minimum_dev_wins:
             continue
         if baseline_legacy is not None and baseline_wins(item)["legacy_cpv2"] < baseline_legacy:
             continue

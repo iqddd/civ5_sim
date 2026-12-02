@@ -1,0 +1,16 @@
+{
+  "base_config": "configs/rl-ppo-m6-a1.json",
+  "output": "artifacts/rl/ppo-m6-a1-pilot",
+  "self_play": {
+    "namespace": "ppo_m6_cpv206_continuation_pilot_opponent"
+  },
+  "experiment": {
+    "pilot_only": true,
+    "pilot_min_accepted_steps": 36,
+    "pilot_critic_gate": "preserved_critic_v1",
+    "training_namespace": "ppo_m6_cpv206_continuation_pilot_training",
+    "shuffle_namespace": "ppo_m6_cpv206_continuation_pilot_shuffle",
+    "torch_namespace": "ppo_m6_cpv206_continuation_pilot_torch",
+    "critic_namespace": "ppo_m6_cpv206_continuation_pilot_critic"
+  }
+}
