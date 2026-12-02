@@ -1,0 +1,10 @@
+{
+  "base_config": "configs/rl-ppo-m6-cpv206-continuation.json",
+  "experiment": {
+    "active_seconds": 8700,
+    "stage2_pilot_budget": {
+      "path": "artifacts/rl/ppo-m6-cpv206-continuation-pilot/stage2-budget.json",
+      "sha256": "a13af39e31b5964f27d42acc0c2b145f233affb87c23d9438ef898c50294b1f9"
+    }
+  }
+}
