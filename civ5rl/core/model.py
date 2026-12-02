@@ -395,7 +395,8 @@ class CellUnitAttention(nn.Module):
 def _public_keys(batch, cells):
     indices = batch.get("unit_indices")
     if indices is None:
-        return cells[:, :batch["cell_mask"].size(1)].float(), unit_cell_mask_from_cells(batch["cells"], batch["cell_mask"])
+        valid = unit_cell_mask_from_cells(batch["cells"], batch["cell_mask"])
+        return cells[:, :valid.size(1)].float(), valid
     return ActionEmbeddingGather.apply(cells.float(), indices.long()), indices >= 0
 
 
@@ -415,8 +416,10 @@ class CommandUnitAttention(nn.Module):
         nn.init.zeros_(self.output.weight)
 
     def forward(self, first, keys, valid, batch, geometry):
+        key_indices = batch.get("unit_indices")
         buckets = hex_distance_buckets_from_neighbors(
-            batch["neighbors"], batch["cell_mask"], key_indices=batch["unit_indices"].long() if "unit_indices" in batch else None,
+            batch["neighbors"], batch["cell_mask"],
+            key_indices=None if key_indices is None else key_indices.long(),
             qr_tables=(geometry._qr_q, geometry._qr_r),
         )
         b, actions, _ = first.shape

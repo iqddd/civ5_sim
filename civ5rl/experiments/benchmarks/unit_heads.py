@@ -45,7 +45,7 @@ def ppo_inputs(config):
     return spans
 
 
-def timing(policy, spans, config, directory):
+def optimizer_step(policy, spans, config):
     groups = {False: [], True: []}
     for name, p in policy.named_parameters():
         groups[name.startswith(("action_units.", "value_units."))].append(p)
@@ -71,6 +71,11 @@ def timing(policy, spans, config, directory):
         torch.nn.utils.clip_grad_norm_(policy.parameters(), 1.0)
         adam.step()
 
+    return step
+
+
+def timing(policy, spans, config, directory):
+    step = optimizer_step(policy, spans, config)
     for _ in range(3):
         step()
     torch.cuda.synchronize()
@@ -145,23 +150,65 @@ def rollout_collection(policy, cases, cfg, directory):
     specs = [dict(spec, opponent="cpv2.06") for spec in cases]
     manifest = case_manifest(specs, source="head_probe", split="train", namespace="fixed")
     runs = []
-    with Collector(cfg, None, "cuda", directory / "errors", cpu_workers=4, num_envs=8,
-                   collection_scheduler="barrier", reply_size=0, record_hidden=False) as collector:
+    with Collector(
+        cfg,
+        None,
+        "cuda",
+        directory / "errors",
+        cpu_workers=4,
+        num_envs=8,
+        collection_scheduler="barrier",
+        reply_size=0,
+        record_hidden=False,
+    ) as collector:
         for i in range(3):
             start = perf_counter()
-            result, _, _ = collector.collect(policy, None, 0, fixed_specs=bound_cases(manifest),
-                                             trusted_manifest=manifest)
+            result, _, _ = collector.collect(
+                policy, None, 0, fixed_specs=bound_cases(manifest), trusted_manifest=manifest
+            )
             seconds = perf_counter() - start
             if i:
-                runs.append(dict(seconds=seconds, decisions=sum(len(e["chosen"]) for e in result),
-                                 trajectory=digest([e["joint_commands"] for e in result])))
+                runs.append(
+                    dict(
+                        seconds=seconds,
+                        decisions=sum(len(e["chosen"]) for e in result),
+                        trajectory=digest([e["joint_commands"] for e in result]),
+                    )
+                )
     write_json(directory / "rollout-collection.json", runs)
+
+
+def interleaved(variants, cfg, spans):
+    steps = []
+    measurements = {v: [] for v in variants}
+    for v in variants:
+        model = load_model(v, cfg)
+        model.enable_amp(True, spatial_batch_size=16)
+        model.configure_execution(inverse_routing=True, action_routing=True, attention_backend="compact_fp32")
+        steps.append(optimizer_step(model, spans, cfg))
+    torch.cuda.synchronize()
+    with ResourceMonitor(OUT / "benchmark/interleaved-telemetry", interval=0.25) as monitor:
+        for i in range(8):
+            order = list(range(len(steps)))
+            order = order[i % len(order) :] + order[: i % len(order)]
+            for j in order:
+                monitor.mark("warmup" if i < 3 else "measure", variant=variants[j])
+                start = perf_counter()
+                steps[j]()
+                torch.cuda.synchronize()
+                if i >= 3:
+                    measurements[variants[j]].append(perf_counter() - start)
+    write_json(OUT / "benchmark/interleaved.json", measurements)
+    print(measurements)
 
 
 def main():
     import argparse
+
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--collection-only", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--collection-only", action="store_true")
+    group.add_argument("--interleaved", action="store_true")
     args = parser.parse_args()
     from itertools import islice
 
@@ -174,6 +221,9 @@ def main():
     if min(a["all"]["delta"], b["all"]["delta"], b["separated"]["delta"]) >= 0.03:
         variants.append("C2PA-A1A2")
     spans = None if args.collection_only else ppo_inputs(cfg)
+    if args.interleaved:
+        interleaved(variants, cfg, spans)
+        return
     cases = [spec for _, spec in islice(make_cases(cfg), 8)]
     for variant in variants:
         directory = OUT / "benchmark" / variant
@@ -199,4 +249,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

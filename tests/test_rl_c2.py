@@ -191,6 +191,10 @@ class C2Tests(unittest.TestCase):
                                 "fortified": False,
                             }
                         )
+                elif decision == 2:
+                    # An empty visible tile clears its contact. Model a loss of sight.
+                    for obs in observations:
+                        obs["visibility"][23] = False
                 actions = [
                     ordered_actions(x.available_actions()) for x in (a, b)
                 ]
@@ -565,6 +569,10 @@ class C2Tests(unittest.TestCase):
             self.assertAlmostEqual(
                 float(arr_c2[1, idx_rem]), (60 - 17) / 120.0, places=6
             )
+
+            del arr_c, arr_c2
+            cache_c.clear()
+            cache_c2.clear()
 
     def test_development_512_and_holdout_126_disjointness(self):
         """Development-512 must be disjoint from dev-128/conf-256; Holdout-126 must use only the 7 holdout worlds."""

@@ -742,3 +742,14 @@ python tools/bench_rl.py comparison-collection --run RUN --config CONFIG --out O
 `prefix_observations_skipped` и `prefix_source_prefills`; полученный runtime
 сохраняет выбранный режим. При сборе его можно задать через runtime-файл или
 `run_comparison.py collect --prefix-states` (`--no-prefix-states` отключает).
+
+## Локальная проверка голов M6
+
+Из корня репозитория выполните `python -m civ5rl.experiments.head_probes collect`
+(по умолчанию шесть CPU-воркеров), затем фазы `actor` и `critic` той же команды.
+Первая фаза сохраняет публичные решения CPv2.06 по завершённым боям.
+Для критика нужен первый роллаут продолжения M6 и его начальный чекпойнт.
+`python -m civ5rl.experiments.benchmarks.unit_heads` измеряет полный обратный
+проход PPO на фиксированных последовательностях и записывает трассы Kineto.
+Повторите с `--collection-only` для замера сбора восьми боёв с вычислением
+критика. Результаты всех фаз лежат в `artifacts/rl/m6-unit-head-probes/`.
