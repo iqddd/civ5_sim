@@ -146,7 +146,7 @@ def rollout_collection(policy, cases, cfg, directory):
     manifest = case_manifest(specs, source="head_probe", split="train", namespace="fixed")
     runs = []
     with Collector(cfg, None, "cuda", directory / "errors", cpu_workers=4, num_envs=8,
-                   collection_scheduler="barrier", record_hidden=False) as collector:
+                   collection_scheduler="barrier", reply_size=0, record_hidden=False) as collector:
         for i in range(3):
             start = perf_counter()
             result, _, _ = collector.collect(policy, None, 0, fixed_specs=bound_cases(manifest),
@@ -199,3 +199,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
