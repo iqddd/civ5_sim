@@ -5,6 +5,7 @@ from civ5rl.core.schema import C2_HEX_BLOCKS, HEX_BLOCKS
 
 
 class PolicyVariant(StrEnum):
+    MAP_POOL = "C2PA-F2"
     ACTION_UNITS = "C2PA-A1"
     VALUE_UNITS = "C2PA-A2"
     BOTH_UNITS = "C2PA-A1A2"
@@ -30,6 +31,7 @@ class VariantSpec:
     action_context_pre_gelu: bool = False
     action_units: bool = False
     value_units: bool = False
+    map_pool: bool = False
 
 
 VARIANT_SPECS: dict[PolicyVariant, VariantSpec] = {
@@ -81,6 +83,10 @@ VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU] = replace(
     VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS],
     variant=PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU,
     action_context_pre_gelu=True,
+)
+VARIANT_SPECS[PolicyVariant.MAP_POOL] = replace(
+    VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU],
+    variant=PolicyVariant.MAP_POOL, map_pool=True,
 )
 for variant, actor, critic in ((PolicyVariant.ACTION_UNITS, True, False),
                                (PolicyVariant.VALUE_UNITS, False, True),

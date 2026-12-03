@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from os.path import relpath
 from time import perf_counter
 
 from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_DRAW_REWARDS
@@ -17,6 +18,7 @@ from civ5rl.experiments.imitation.helpers import isolated_rng
 from civ5rl.protocols.ppo_after_target_bc import check_development_gain
 from civ5rl.protocols import three_opponents as triple
 from civ5rl.provenance.common import (
+    ROOT,
     read_json,
     write_json,
 )
@@ -132,8 +134,12 @@ def development(config, plan, out, state, shuffle, clock=None):
                     cases=plan[purpose] if legacy is not None else None,
                 )
             for point in experiment["milestones"]:
-                if point <= state["decisions"]:
-                    points.setdefault(str(point), entry)
+                if point <= state["decisions"] and str(point) not in points:
+                    if experiment.get("matched_control"):
+                        control = triple.matched_points(experiment)[str(point)]
+                        entry["matched_control"] = triple.compare_wins(control["cpv2"], cpv2, plan[purpose])
+                        entry["matched_parent"] = triple.compare_wins(points["0"]["cpv2"], cpv2, plan[purpose])
+                    points[str(point)] = entry
             state["best"] = triple.select(
                 points, continuation=state.get("dual_target_continuation"),
                 minimum_dev_wins=experiment.get("minimum_dev_cpv2_wins", 0),
@@ -301,6 +307,15 @@ def finish_three(config, plan, out, state):
         write_json(file, {"status": "not_run_parent_selected", "attempt": attempt})
         return
     additional = _confirm_three(config, plan, out, path, "confirmation")
+    ref = config["experiment"].get("matched_control")
+    if ref and str(best["milestone"]) in (controls := triple.matched_points(config["experiment"])):
+        control = controls[str(best["milestone"])]
+        checkpoint = (ROOT / ref["state"]).parent / control["checkpoint"]
+        series = evaluate(config, plan, out, relpath(checkpoint, out), "confirmation", opponent="cpv2.06")
+        if series["policy_hash"] != control["policy_hash"]:
+            raise ValueError("Additional control differs from its Development milestone")
+        additional["matched_control"] = dict(series=series, comparison=triple.compare_wins(
+            series, additional["candidate"]["cpv2"], plan["confirmation"]))
     if continuation:
         reserve = _confirm_three(config, plan, out, path, "reserve_256")
         confirmed = all(triple.meets(series["candidate"], triple.ADDITIONAL_TARGET)

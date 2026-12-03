@@ -93,8 +93,16 @@ def run(
         if phase in ("evaluate", "run", "resume"):
             if diagnostic:
                 return
-            if not read_json(out / "state.json")["stop_reason"]:
+            state = read_json(out / "state.json")
+            if not state["stop_reason"]:
                 raise ValueError("Training has not stopped")
+            if phase != "evaluate" and config["experiment"].get("matched_control"):
+                from civ5rl.protocols.three_opponents import extension_review
+
+                if extension_review(state["three_opponent_points"]):
+                    write_json(out / "status.json", {"status": "paused", "reason": "extension_budget_review"})
+                    report(config, out)
+                    return
             finish(config, plan, out)
             write_json(out / "status.json", {"status": "complete"})
         report(config, out)

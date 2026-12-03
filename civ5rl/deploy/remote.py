@@ -312,6 +312,11 @@ def stage_inputs(
         names.append(historical["source"])
     if experiment.get("stage2_pilot_budget"):
         names.append(experiment["stage2_pilot_budget"]["path"])
+    if experiment.get("matched_control") and not experiment.get("pilot_only"):
+        state_path = PurePosixPath(experiment["matched_control"]["state"])
+        controls = _read(root / state_path)["three_opponent_points"]
+        names.append(str(state_path))
+        names.extend(str(state_path.parent / point["checkpoint"]) for k, point in controls.items() if int(k))
     corpus = experiment.get("corpus")
     if corpus:
         names.append(corpus)

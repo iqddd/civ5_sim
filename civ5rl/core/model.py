@@ -665,6 +665,25 @@ class ActionAttention(nn.Module):
         return actions + update.masked_fill(~mask[..., None], 0)
 
 
+class MapAttentionPool(nn.Module):
+    """F2 residual on the mean/max summary of the public, unpadded map."""
+
+    def __init__(self):
+        super().__init__()
+        self.norm = nn.LayerNorm(HEX_DIM)
+        self.kv = nn.Linear(HEX_DIM, 512)
+        self.queries = nn.Parameter(torch.randn(8, 32) / 32**0.5)
+        self.output = nn.Linear(256, 256, bias=False)
+        nn.init.zeros_(self.output.weight)
+
+    def forward(self, cells, mask):
+        keys, values = self.kv(self.norm(cells)).unflatten(-1, (2, 8, 32)).unbind(2)
+        scores = torch.einsum("bnhd,hd->bhn", keys, self.queries) / 32**0.5
+        weights = scores.float().masked_fill(~mask[:, None], torch.finfo(torch.float32).min).softmax(-1)
+        pooled = torch.einsum("bhn,bnhd->bhd", weights.to(values.dtype), values)
+        return self.output(pooled.flatten(1))
+
+
 class Policy(nn.Module):
     def __init__(self, variant: PolicyVariant | str = PolicyVariant.CONTACTS_GRU):
         super().__init__()
@@ -718,6 +737,9 @@ class Policy(nn.Module):
         if self.variant_spec.action_units:
             with torch.random.fork_rng(devices=[]):
                 self.action_units = CommandUnitAttention()
+        if self.variant_spec.map_pool:
+            with torch.random.fork_rng(devices=[]):
+                self.map_pool = MapAttentionPool()
 
     @property
     def is_recurrent(self) -> bool:
@@ -824,7 +846,7 @@ class Policy(nn.Module):
     def spatial_training_parameters(self):
         return tuple(
             p for name, p in self.named_parameters()
-            if name.startswith(("projection.", "blocks.", "unit_attention.", "context.")) and p.requires_grad
+            if name.startswith(("projection.", "blocks.", "unit_attention.", "map_pool.", "context.")) and p.requires_grad
         )
 
     def enable_spatial_training_graphs(self, max_blocks):
@@ -955,10 +977,13 @@ class Policy(nn.Module):
         mean = x.sum(1) / mask.sum(1, keepdim=True)
         masked = x.masked_fill(~mask.unsqueeze(-1), -torch.inf)
         maximum = MapMaximum.apply(masked) if self.maximum_routing else masked.max(1).values
+        if self.variant_spec.map_pool:
+            summary = torch.cat((mean, maximum), -1) + self.map_pool(x, mask)
+            parts = (summary, batch["globals"], batch["previous"])
+        else:
+            parts = (mean, maximum, batch["globals"], batch["previous"])
         with torch.autocast(x.device.type, enabled=False):
-            context_embedding = self.context(
-                torch.cat((mean, maximum, batch["globals"], batch["previous"]), -1).float()
-            )
+            context_embedding = self.context(torch.cat(parts, -1).float())
         return x, context_embedding
 
     def heads(self, batch, x, h, *, compute_value=True, return_value_features=False, return_actions=False,

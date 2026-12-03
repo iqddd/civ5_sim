@@ -21,6 +21,12 @@ class ModelExtension:
 
 
 _EXTENSIONS = {
+    "map_pool_v1": ModelExtension(
+        "C2PA-pre-GELU", "C2PA-F2", "map_pool",
+        frozenset(f"map_pool.{name}" for name in (
+            "queries", "norm.weight", "norm.bias", "kv.weight", "kv.bias", "output.weight",
+        )), ("map_pool.output.weight",),
+    ),
     "command_unit_attention_v1": ModelExtension(
         "C2PA-pre-GELU", "C2PA-A1", "action_units",
         frozenset(f"action_units.{name}" for name in (

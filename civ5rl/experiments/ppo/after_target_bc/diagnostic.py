@@ -410,6 +410,13 @@ def _preserved_critic_pilot_report(out, rows, updates, config):
     gate = _mse_ev_gate(r3[baseline], r3["after_R2"], rule=PRESERVED_CRITIC_GATE)
     critic_ok = gate["mse_passed"] and gate["ev_passed"]
     checks = _pilot_update_checks(updates, config["experiment"]["pilot_min_accepted_steps"])
+    if config["model"]["variant"] == "C2PA-F2":
+        initial, trained = (torch.load(out / "checkpoints" / name, weights_only=False, map_location="cpu")["model"]
+                            for name in ("initial.pt", "update-0003.pt"))
+        changes = {key: (trained[key] - value).norm().item() for key, value in initial.items()
+                   if key.startswith("map_pool.")}
+        checks["map_pool_parameter_changes"] = changes
+        checks["map_pool_updated"] = all(isfinite(change) and change > 0 for change in changes.values())
     warmup = config["experiment"].get("initial_value") == "warmup_parent_first_rollout"
     if warmup:
         preparation = read_json(out / "critic-preparation.json")
@@ -424,7 +431,7 @@ def _preserved_critic_pilot_report(out, rows, updates, config):
             raise ValueError("A1 pilot metrics differ from the committed R3 boundary")
         checks["command_attention_passed"] = post["attention_rms"] >= 0.015 and post["argmax_switch_rate"] >= 0.002
         checks["R3_post"] = post
-    return {"passed": critic_ok and checks.get("command_attention_passed", True) and checks["update_completeness_passed"] and checks["behavior_replay_passed"]
+    return {"passed": critic_ok and checks.get("map_pool_updated", True) and checks.get("command_attention_passed", True) and checks["update_completeness_passed"] and checks["behavior_replay_passed"]
                       and checks.get("critic_warmup_passed", True),
             **checks, "critic_passed": critic_ok, "critic_gate": gate, "R3_pre": r3}
 

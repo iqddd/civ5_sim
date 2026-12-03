@@ -18,11 +18,12 @@ os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("prepare", "train", "evaluate", "report", "run", "pause", "resume",
-                                          "prepare-carrier", "pilot-report", "pilot-budget"))
+                                          "prepare-carrier", "pilot-report", "pilot-budget", "map-pool-diagnostics"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--max-updates", type=int)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--milestone", type=int, choices=(2097152, 4194304))
     parser.add_argument("--runtime-config", type=Path)
     parser.add_argument("--evaluation-device", choices=("auto", "cpu", "cuda"))
     parser.add_argument("--evaluation-workers", type=int)
@@ -35,6 +36,13 @@ def main(argv=None):
 
     config = load_config(ROOT / args.config)
     kind = config.get("kind")
+    if args.phase == "map-pool-diagnostics":
+        if not config["experiment"].get("matched_control") or args.milestone is None:
+            parser.error("map-pool-diagnostics requires a matched control and --milestone")
+        from civ5rl.experiments.map_pool_diagnostics import measure
+        print(json.dumps(measure(config, args.out or ROOT / config["output"], args.milestone, args.device),
+                         indent=2, allow_nan=False))
+        return
     modules = {
         "rl01.ppo_after_imitation": "after_imitation",
         "rl01.ppo_controlled_updates": "after_imitation",

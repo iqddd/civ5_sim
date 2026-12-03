@@ -8,6 +8,43 @@ NO_DEVELOPMENT_GAIN = "no_development_gain"
 ADAPTIVE_CPV2_GAIN = "adaptive_cpv2_v1"
 FIXED_CPV2_WINS = "fixed_cpv2_wins"
 TWO_BELOW_BASELINE = "two_below_baseline"
+PAIRED_CONTROL_HARM = "paired_control_harm"
+MI = 1 << 20
+
+
+def matched_points(experiment):
+    from civ5rl.provenance.common import ROOT, file_sha256, read_json
+
+    ref = experiment["matched_control"]
+    path = ROOT / ref["state"]
+    if file_sha256(path) != ref["sha256"]:
+        raise ValueError("Matched PPO control state differs from the frozen reference")
+    return read_json(path)["three_opponent_points"]
+
+
+def compare_wins(before, after, cases):
+    from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
+    from civ5rl.protocols.evaluation_outcomes import CaseKey
+
+    def outcomes(series):
+        rows = series["case_outcomes"]
+        if rows.keys() != {c["case_hash"] for c in cases}:
+            raise ValueError("Paired PPO evaluations require identical case hashes")
+        return {CaseKey.from_case(c): int(rows[c["case_hash"]][2] == "W") for c in cases}
+
+    old, new = outcomes(before), outcomes(after)
+    metadata = {CaseKey.from_case(c): c for c in cases}
+    worlds = sorted({key.parent_world for key in old})
+    result = paired_world_bootstrap(old, new, samples=10000, seed=20261103, cases=metadata,
+                                    cases_per_world=len(cases) // len(worlds))
+    result.update(win_difference=sum(new.values()) - sum(old.values()),
+                  by_world={str(w): sum(new[k] - old[k] for k in old if k.parent_world == w) for w in worlds})
+    return result
+
+
+def extension_review(points):
+    return (str(4 * MI) in points and results(points[str(3 * MI)])[0] > 280
+            and results(points[str(4 * MI)])[0] >= 296)
 
 
 def bot_run(series):
@@ -88,6 +125,8 @@ def select(points, *, continuation=None, minimum_dev_wins=0):
 
 
 def required_gain_wins(baseline, gain, *, gain_rule=None):
+    if gain_rule == PAIRED_CONTROL_HARM:
+        return None
     if gain_rule == TWO_BELOW_BASELINE:
         if gain is not None:
             raise ValueError("Consecutive regression compares against the initial baseline")
@@ -107,6 +146,13 @@ def required_gain_wins(baseline, gain, *, gain_rule=None):
 
 
 def early_gain_stop_milestone(points, milestones, *, gain, gain_boundary, gain_rule=None):
+    if gain_rule == PAIRED_CONTROL_HARM:
+        if str(2 * MI) in points:
+            first = points[str(MI)]["matched_control"]
+            second = points[str(2 * MI)]["matched_control"]
+            if first["win_difference"] < 0 and second["win_difference"] <= -16 and second["CI95"][1] < 0:
+                return 2 * MI
+        return None
     early = [point for point in milestones if point <= gain_boundary]
     if gain_rule == TWO_BELOW_BASELINE:
         if "0" not in points:

@@ -1,0 +1,17 @@
+{
+  "base_config": "configs/rl-ppo-m6-cpv206-continuation.json",
+  "output": "artifacts/rl/ppo-m6-f2",
+  "model": {"variant": "C2PA-F2"},
+  "optimizer": {"group_lrs": {"map_pool": 0.00002}},
+  "experiment": {
+    "model_extension": "map_pool_v1",
+    "decisions": 4194304,
+    "milestones": [1048576, 2097152, 3145728, 4194304],
+    "early_gain_rule": "paired_control_harm",
+    "early_gain_decisions": 2097152,
+    "matched_control": {
+      "state": "artifacts/rl/ppo-m6-cpv206-continuation/state.json",
+      "sha256": "88cdb931c5b276870493b7e659f57b1c19dffd2663974c63829f4568d68a72c2"
+    }
+  }
+}

@@ -6,6 +6,7 @@ from civ5rl.config import load_config as resolve_config
 from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_DRAW_REWARDS
 from civ5rl.core.preview import model_extension
 from civ5rl.core.variants import variant_spec
+from civ5rl.engine.ppo.adam import GROUP_ORDER
 from civ5rl.engine.ppo.metrics import ADAPTIVE_KL
 from civ5rl.engine.runtime.control import TrainingCounters
 from civ5rl.protocols import three_opponents
@@ -113,7 +114,7 @@ def validate_profile(config):
         raise ValueError("Initial value handling is incompatible with the parent optimizer")
     extension = model_extension(config)
     value_mode = ("adapt_parent_first_rollout", "reset_then_preserve") if experiment.get("three_opponent_evaluation") else ("preserve_parent", "preserve")
-    if extension and extension.adam_group == "action_units":
+    if extension and extension.adam_group in ("action_units", "map_pool"):
         value_mode = ("preserve_parent", "preserve")
     if extension and extension.adds_action_context and (
         config["model"]["variant"] != extension.child or not inherited
@@ -122,7 +123,7 @@ def validate_profile(config):
     ):
         raise ValueError("C2PA requires the configured value handoff and named parent Adam groups")
     lrs = config["optimizer"].get("group_lrs", {})
-    if set(lrs) - {"shared_actor", "value", "attack_preview", "action_context", "value_actions", "action_units"} or any(
+    if set(lrs) - set(GROUP_ORDER) or any(
         not math.isfinite(lr) or lr <= 0 for lr in lrs.values()
     ):
         raise ValueError("Invalid PPO Adam group learning rates")

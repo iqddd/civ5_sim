@@ -802,6 +802,14 @@ def _three_opponent_confirmation_check(directory, state, confirmation, config):
                         or series["policy_hash"] != point["policy_hash"]
                         or set(series["runs"]["argmax"]) != {opponent}):
                     raise ValueError(f"{opponent} series does not match its development checkpoint")
+        if gain_rule == triple.PAIRED_CONTROL_HARM:
+            controls = triple.matched_points(experiment)
+            for key in state["development_points"]:
+                if int(key):
+                    point = points[key]
+                    for field, ref in (("matched_control", controls[key]), ("matched_parent", points["0"])):
+                        if point[field] != triple.compare_wins(ref["cpv2"], point["cpv2"], manifest["development_512"]):
+                            raise ValueError(f"{field} at {key} differs from paired outcomes")
         reason = triple.stop_reason(points, experiment["milestones"], continuation=continuation, **stop_options)
         if (reason == triple.NO_DEVELOPMENT_GAIN) != (state.get("stop_reason") == triple.NO_DEVELOPMENT_GAIN):
             raise ValueError("Saved early gain stop differs from the milestone results")
@@ -898,6 +906,14 @@ def _three_opponent_confirmation_check(directory, state, confirmation, config):
         return {"status": confirmation["status"]}
     additional = confirmation["additional"]
     check_series(additional, path, "confirmation")
+    if gain_rule == triple.PAIRED_CONTROL_HARM and str(selection["milestone"]) in controls:
+        matched = additional["matched_control"]
+        series = matched["series"]
+        if series["policy_hash"] != controls[str(selection["milestone"])]["policy_hash"]:
+            raise ValueError("Wrong matched Additional control checkpoint")
+        check_cases(series["runs"]["argmax"]["cpv2.06"]["directory"], "confirmation")
+        if matched["comparison"] != triple.compare_wins(series, additional["candidate"]["cpv2"], manifest["confirmation"]):
+            raise ValueError("Matched Additional result differs from paired outcomes")
     if continuation:
         reserve = confirmation["reserve"]
         check_series(reserve, path, "reserve_256")
