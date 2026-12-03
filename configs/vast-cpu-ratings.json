@@ -5,6 +5,12 @@
   "preferred_machine_id": 154209,
   "processors": [
     {
+      "name": "AMD Ryzen 7 7800X3D 8-Core Processor",
+      "single_thread": 3759,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+Ryzen+7+7800X3D&id=5299",
+      "provenance": "PassMark Single Thread, PerformanceTest V11, 2026-12-04"
+    },
+    {
       "name": "12th Gen Core™ i9-12900",
       "single_thread": 4002,
       "source": "https://www.cpubenchmark.net/cpu.php?cpu=Intel+Core+i9-12900&id=4729",
