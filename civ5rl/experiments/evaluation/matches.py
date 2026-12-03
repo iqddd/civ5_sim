@@ -108,10 +108,10 @@ def evaluate_target_scale(config, plan, out, path, purpose, *, opponent="cp", ca
     from civ5rl.engine.evaluation.executor import evaluation_precision
 
     with evaluation_precision():
-        return _evaluate_target_scale(config, plan, out, path, purpose, opponent=opponent)
+        return _evaluate_target_scale(config, plan, out, path, purpose, opponent=opponent, case_task=case_task)
 
 
-def _evaluate_target_scale(config, plan, out, path, purpose, *, opponent="cp"):
+def _evaluate_target_scale(config, plan, out, path, purpose, *, opponent, case_task):
     # Spawned simulator workers can import this module without loading Torch.
     from civ5rl.engine.evaluation import executor as evaluation_executor
     from civ5rl.engine.evaluation.executor import evaluation_key
