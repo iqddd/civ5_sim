@@ -1103,6 +1103,10 @@ def _audit_training(sections, directory, run, config):
 def _audit_stable(directory):
     comparison_plan = read_json(directory / "plan.json", default={})
     comparison_kind = comparison_plan.get("config", {}).get("kind")
+    if comparison_kind == "rl01.position_value":
+        from civ5rl.experiments.comparison.position_value import audit
+
+        return audit(directory, comparison_plan)
     if comparison_kind == "rl01.frozen_critic_probe":
         from civ5rl.experiments.critic_probe import audit
 

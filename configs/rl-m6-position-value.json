@@ -1,0 +1,14 @@
+{
+  "kind": "rl01.position_value",
+  "output": "artifacts/rl/m6-position-value",
+  "recipe": "configs/rl-ppo-m6-cpv206-continuation.json",
+  "parent": "artifacts/rl/ppo-m5-cpv206-clean-v1/checkpoints/update-0204.pt",
+  "target_manifest": "artifacts/rl/ppo-m5-cpv206-clean-v1/manifest.json",
+  "namespace": "m6_position_value_v1",
+  "seed": 61739,
+  "world_counts": [25, 6, 10, 16],
+  "temperature": 0.75,
+  "repetitions": 16,
+  "bootstrap_samples": 10000,
+  "series_seconds": 3600
+}

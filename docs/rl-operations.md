@@ -752,6 +752,17 @@ python tools/bench_rl.py comparison-collection --run RUN --config CONFIG --out O
 
 ## Локальная проверка голов M6
 
+Для оценки ценности позиции по независимым доигрываниям используйте
+`tools/run_comparison.py` с `--config configs/rl-m6-position-value.json`.
+Фаза `prepare` фиксирует миры и квоты. `precheck --out OUT` проверяет воспроизведение
+обеих армий с исходными и повторными seed. `resume` выполняет пилот на всех срезах,
+проверяет прогноз времени и при допуске выполняет серию. Для раздельного исполнения
+используйте `collect` (train и validation), `train` (фиксация моделей), `evaluate`
+(test и условный резерв). Штатный удалённый запуск использует режим `run`.
+В `positions.sqlite` сохраняются границы, публичные признаки, причины пропусков,
+seed и исходы завершённых ветвей. `pilot.json` содержит прогноз на серию,
+`selected.json` фиксирует выбор по validation, `report.md` и `result.json` содержат итог.
+
 Для проверки критика на новых боях используйте `configs/rl-m6-critic-probe.json`
 и `tools/run_comparison.py`. Фаза `precheck --out OUT --config CONFIG` проверяет
 четыре боя на тренировочных мирах, численный паритет и время шагов Adam.

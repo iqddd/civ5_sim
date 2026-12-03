@@ -324,7 +324,7 @@ def stage_inputs(
     ):
         names.append("artifacts/rl/corpus/manifest.json")
         names.extend(_open_maps(_read(root / "artifacts/rl/corpus/manifest.json")))
-    if cfg.get("kind") == "rl01.frozen_critic_probe":
+    if cfg.get("kind") in ("rl01.frozen_critic_probe", "rl01.position_value"):
         names.extend(entry["path"] for entry in _read(root / manifest)["base"]["maps"] if entry["split"] == "train")
     elif cfg.get("kind") != "rl01.temperature_turn_diagnostic":
         names.extend(_open_maps(_read(root / _relative_file(root, manifest))))

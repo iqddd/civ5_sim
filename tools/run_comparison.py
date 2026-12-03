@@ -100,6 +100,12 @@ def main():
     started = perf_counter()
     config = json.loads(args.config.read_text(encoding="utf-8"))
     kind = config.get("kind")
+    if kind == "rl01.position_value":
+        from civ5rl.experiments.comparison.position_value import run
+
+        if args.phase == "precheck":
+            _check_output(parser, args, config)
+        return run(config, args.phase, (args.out or ROOT / config["output"]).resolve(), args.workers)
     if kind == "rl01.frozen_critic_probe":
         from civ5rl.experiments.critic_probe import run
 
