@@ -133,6 +133,8 @@ def execute(cfg, phase, out, slots, db, parent, monitor):
     if phase == "train":
         if sealed.exists():
             return
+        if (out / "test-selection.json").exists():
+            raise ValueError("Restore the frozen selection before resuming held-out evaluation")
         subsets = {}
         for split in ("train", "validation"):
             monitor.mark("extract_" + split)
@@ -273,4 +275,5 @@ def audit(out, cfg):
         and s["plan_sha256"] == file_sha256(out / "plan.json")
         and read_json(out / "test-selection.json")["selected_sha256"] == result["selected_sha256"]
     )
-    return dict(status="passed" if ok else "failed")
+    status = "passed" if ok else "failed"
+    return dict(status=status, sections=dict(cell_memory_capacity=dict(status=status)))
