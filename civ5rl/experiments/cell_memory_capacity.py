@@ -233,15 +233,26 @@ def report(out, r):
         f"Позиции D1/контакт и D2/стёртый след — {r['positions']}. "
         f"Живой враг со стёртым следом присутствует в {r['live_cleared']} позициях D2.",
         "",
-        "| Форма | ΔBCE D2 | ΔBCE с поправкой | ΔRecall@H | ΔRecall стёртых | Допуск |",
+        "| Форма | ΔBCE D2 | ΔBCE с поправкой | ΔRecall@H | ΔRecall стёртых | Перенос подтверждён |",
         "|---|---:|---:|---:|---:|---|",
     ]
     for form, gate in r["gates"].items():
         vals = [fmt(gate["metrics"][k]) for k in ("raw", "clean", "recall", "cleared_recall")]
         lines.append("| " + " | ".join([form, *vals, "да" if gate["passed"] else "нет"]) + " |")
+    contrast = r["F2_over_F0"]
+    f0 = r["gates"]["F0"]
     lines += [
         "",
-        f"Парный выигрыш F2 над F0 по J — {fmt(r['F2_over_F0_J'])}.",
+        "| Парный контраст F2 против F0 на D2 | Оценка и 95% ДИ | Условие выбора F2 при отказе F0 |",
+        "|---|---:|---|",
+        f"| BCE с переносом, F0 минус F2 | {fmt(contrast['metrics']['carry_BCE'])} | Всегда |",
+        f"| ΔBCE с поправкой, F2 минус F0 | {fmt(contrast['metrics']['clean'])} | "
+        + ("Требуется |" if not f0["probability"] else "F0 прошла по вероятности |"),
+    ]
+    for key, label in (("recall", "ΔRecall@H"), ("cleared_recall", "ΔRecall стёртых@H")):
+        condition = "F0 прошла по рангу" if f0["rank"] else "Требуется хотя бы один из двух"
+        lines.append(f"| {label}, F2 минус F0 | {fmt(contrast['metrics'][key])} | {condition} |")
+    lines += [
         "",
         "| Плечо | BCE D1 | BCE D2 | Recall D1 | Recall D2 | Recall стёртых D2 |",
         "|---|---:|---:|---:|---:|---:|",

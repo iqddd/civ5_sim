@@ -42,6 +42,57 @@ def test_prefix_weight_and_unlabelled_frames():
     torch.testing.assert_close(prefix_loss(scores, counts), expected)
 
 
+def test_f2_fallback_repairs_each_failed_transfer_within_world_pairs():
+    from civ5rl.experiments.cell_memory_metrics import choose_form
+
+    # Identical world effects make paired improvements precise even where marginal CIs overlap.
+    world = np.array([0.0, -0.02, 0.02, -0.02, 0.02])
+    vectors = {}
+
+    def arm(form, carry_bce, raw, rank, cleared, *, d1_gain=0.0):
+        carry = {
+            "D1_BCE": 0.1 + world,
+            "D2_BCE": carry_bce + world,
+            "D2_recall": 0.5 + world,
+            "D2_cleared_recall": 0.5 + world,
+        }
+        vectors[form + "_carry"] = carry
+        vectors[form + "_reset"] = {
+            "D1_BCE": carry["D1_BCE"] + d1_gain,
+            "D2_BCE": carry["D2_BCE"] + raw,
+            "D2_recall": carry["D2_recall"] - rank,
+            "D2_cleared_recall": carry["D2_cleared_recall"] - cleared,
+        }
+
+    def selected():
+        return choose_form(vectors)["selected"]
+
+    arm("F4", 0.06, 0.02, 0.1, 0.1)
+    arm("F0", 0.12, 0.05, 0.04, 0)
+    arm("F2", 0.10, 0.06, 0.05, 0.01)
+    assert selected() == "F0"
+    # F0 fails rank only. An improvement on cleared recall suffices despite smaller clean BCE gain.
+    arm("F0", 0.12, 0.07, 0.08, -0.01)
+    assert selected() == "F2"
+    # Better carry alone cannot fix rank when neither paired rank difference is clearly positive.
+    arm("F0", 0.12, 0.07, 0.05 + world, 0.01 + world - 0.02)
+    arm("F2", 0.10, 0.06, 0.05, 0)
+    assert selected() == "F4"
+    # Both F0 components fail. A rank gain alone cannot compensate for tied paired clean gains.
+    arm("F0", 0.12, 0.01 + world, 0, 0)
+    arm("F2", 0.10, 0.01, 0.05, 0.01)
+    assert selected() == "F4"
+    arm("F2", 0.10, 0.05, 0.05, 0.01)
+    assert selected() == "F2"
+    # A weaker reset and better D1 can improve transfer and J even with identical D2 carry.
+    arm("F2", 0.12, 0.05, 0.05, 0.01)
+    vectors["F2_carry"]["D1_BCE"] -= 0.01
+    vectors["F2_reset"]["D1_BCE"] -= 0.01
+    assert selected() == "F4"
+    arm("F4", 0.06, 0, 0, 0)
+    assert selected() == "none"
+
+
 def test_opening_advantage_is_subtracted_within_world_pairs():
     cfg = {"seed": 12, "seeds": [1, 2, 3], "bootstrap_draws": 100}
     slots = [

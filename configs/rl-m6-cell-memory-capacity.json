@@ -25,6 +25,5 @@
   ],
   "seed": 81213,
   "bootstrap_draws": 10000,
-  "objective": "cell_bce",
-  "require_F2_J_contrast": true
+  "objective": "cell_bce"
 }

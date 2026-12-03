@@ -40,6 +40,51 @@ def validation_bce(rows, logits):
     return [float(np.mean(v)) for v in values.values()]
 
 
+def stat(values):
+    result = interval(values[0], values[1:])
+    return {k: result[k] for k in ("point", "ci95")}
+
+
+def choose_form(vectors):
+    """Keep the world resamples paired through the D1 correction and F2 contrasts."""
+    transfers, gates = {}, {}
+    ranks = ("recall", "cleared_recall")
+    for form in FORMS:
+        carry, reset = (vectors[f"{form}_{mode}"] for mode in ("carry", "reset"))
+        raw = reset["D2_BCE"] - carry["D2_BCE"]
+        d1 = reset["D1_BCE"] - carry["D1_BCE"]
+        transfers[form] = dict(
+            D1=d1,
+            raw=raw,
+            clean=raw - np.maximum(0, d1),
+            recall=carry["D2_recall"] - reset["D2_recall"],
+            cleared_recall=carry["D2_cleared_recall"] - reset["D2_cleared_recall"],
+        )
+        stats = {k: stat(v) for k, v in transfers[form].items()}
+        probability = all(stats[k]["ci95"][0] > 0 for k in ("raw", "clean"))
+        rank = any(stats[k]["ci95"][0] > 0 for k in ranks) and all(stats[k]["point"] >= 0 for k in ranks)
+        gates[form] = dict(passed=probability and rank, probability=probability, rank=rank, metrics=stats)
+
+    contrasts = {"carry_BCE": stat(vectors["F0_carry"]["D2_BCE"] - vectors["F2_carry"]["D2_BCE"])}
+    for k in ("clean", *ranks):
+        contrasts[k] = stat(transfers["F2"][k] - transfers["F0"][k])
+    f0 = gates["F0"]
+    advantage = (
+        contrasts["carry_BCE"]["ci95"][0] > 0
+        and (f0["probability"] or contrasts["clean"]["ci95"][0] > 0)
+        and (f0["rank"] or any(contrasts[k]["ci95"][0] > 0 for k in ranks))
+    )
+    if f0["passed"]:
+        selected = "F0"
+    elif gates["F2"]["passed"] and advantage:
+        selected = "F2"
+    elif gates["F4"]["passed"]:
+        selected = "F4"
+    else:
+        selected = "none"
+    return dict(selected=selected, gates=gates, F2_over_F0=dict(passed=advantage, metrics=contrasts))
+
+
 def analyze(data, cfg):
     inv, weights = bootstrap_weights(data["world"], data["reserve"], cfg)
     masks = [data["stage"] == s for s in ("D1", "D2")]
@@ -65,10 +110,6 @@ def analyze(data, cfg):
             D2_cleared_recall=samples(cleared_recall, masks[1] & live),
         )
 
-    def stat(values):
-        result = interval(values[0], values[1:])
-        return {k: result[k] for k in ("point", "ci95")}
-
     def score(key):
         return np.array(
             [
@@ -85,46 +126,11 @@ def analyze(data, cfg):
         vectors[arm] = summarize(np.mean(values, axis=0))
     for key in ("cell_A", "cell_B"):
         vectors[key] = summarize(score(key))
-    gates = {}
-    for form in FORMS:
-        c, r = (vectors[f"{form}_{mode}"] for mode in ("carry", "reset"))
-        raw = r["D2_BCE"] - c["D2_BCE"]
-        d1 = r["D1_BCE"] - c["D1_BCE"]
-        stats = {
-            k: stat(v)
-            for k, v in dict(
-                D1=d1,
-                raw=raw,
-                clean=raw - np.maximum(0, d1),
-                recall=c["D2_recall"] - r["D2_recall"],
-                cleared_recall=c["D2_cleared_recall"] - r["D2_cleared_recall"],
-            ).items()
-        }
-
-        def lower(k):
-            return stats[k]["ci95"][0]
-
-        ranks = ["recall", "cleared_recall"]
-        passed = (
-            min(lower("raw"), lower("clean")) > 0
-            and max(lower(k) for k in ranks) > 0
-            and min(stats[k]["point"] for k in ranks) >= 0
-        )
-        gates[form] = dict(passed=bool(passed), metrics=stats)
-
-    contrast = stat(sum(vectors["F0_carry"][k] - vectors["F2_carry"][k] for k in ("D1_BCE", "D2_BCE")) / 2)
-    choices = [
-        f
-        for f in FORMS
-        if gates[f]["passed"] and (f != "F2" or not cfg["require_F2_J_contrast"] or contrast["ci95"][0] > 0)
-    ]
     return dict(
-        selected=next(iter(choices), "none"),
+        **choose_form(vectors),
         positions=[int(m.sum()) for m in masks],
         live_cleared=int((masks[1] & live).sum()),
         worlds=weights.shape[1],
-        gates=gates,
-        F2_over_F0_J=contrast,
         per_seed=per_seed,
         absolute={k: {m: stat(v) for m, v in row.items()} for k, row in vectors.items()},
     )
