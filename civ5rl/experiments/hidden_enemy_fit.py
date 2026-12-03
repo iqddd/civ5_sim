@@ -53,12 +53,21 @@ class SectorProbe:
         return loss.item(), self.project(grad), p
 
     def preconditioner(self, p, lam):
-        # The block diagonal of the Hessian accounts for correlation between cell features
-        # and rare-sector intercepts. L-BFGS supplies the off-diagonal curvature.
-        weighted = (p * (1 - p)).T.sqrt().unsqueeze(2) * self.x
+        # Softmax curvature is block diagonal minus one rank-one term per training
+        # position. Woodbury avoids factoring a 4626 x 4626 GRU-parameter matrix.
+        prob = p.T.unsqueeze(2)
+        weighted = prob.sqrt() * self.x
         gram = weighted.transpose(1, 2) @ weighted
         gram.diagonal(dim1=1, dim2=2)[:, :-1] += lam
-        return torch.cholesky_inverse(torch.linalg.cholesky(gram))
+        # Pin the arbitrary intercept shift while solving; project back to sum(b)=0.
+        gram[-1, -1, -1] += 1
+        inv = torch.cholesky_inverse(torch.linalg.cholesky(gram))
+        u = prob * self.x
+        n = len(p)
+        q = (u @ inv).transpose(0, 1).reshape(n, -1)
+        schur = torch.eye(n, dtype=p.dtype) - q @ u.transpose(0, 1).reshape(n, -1).T
+        chol = torch.linalg.cholesky((schur + schur.T) * 0.5)
+        return inv, q, chol
 
     def solve(self, lam, initial, tol, deadline):
         w = initial.clone()
@@ -71,8 +80,8 @@ class SectorProbe:
                 return w, dict(iterations=iteration, gradient_norm=norm, seconds=perf_counter() - start)
             if perf_counter() >= deadline:
                 raise TimeoutError("Local diagnostic compute budget exhausted during L-BFGS")
-            if iteration % 80 == 0:
-                inv = self.preconditioner(p, lam)
+            if iteration % 20 == 0:
+                inv, q, chol = self.preconditioner(p, lam)
                 memory.clear()
             v = grad.clone()
             alphas = []
@@ -80,7 +89,8 @@ class SectorProbe:
                 a = rho * torch.sum(s * v)
                 alphas.append(a)
                 v -= a * y
-            v = self.project((inv @ v.unsqueeze(2)).squeeze(2))
+            correction = torch.cholesky_solve((q @ v.reshape(-1, 1)), chol)
+            v = self.project((inv @ v.unsqueeze(2)).squeeze(2) + (q.T @ correction).reshape_as(v))
             for (s, y, rho), a in zip(memory, reversed(alphas), strict=True):
                 v += s * (a - rho * torch.sum(y * v))
             direction = self.project(-v)
