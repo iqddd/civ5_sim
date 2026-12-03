@@ -752,6 +752,14 @@ python tools/bench_rl.py comparison-collection --run RUN --config CONFIG --out O
 
 ## Локальная проверка голов M6
 
+Для поклеточного сравнения F0/F2/F4 используйте `precheck` с
+`configs/rl-m6-cell-memory-capacity-pilot.json`, затем `train` и `evaluate` с
+`configs/rl-m6-cell-memory-capacity.json` в `tools/run_comparison.py`.
+`validation-checks.json` содержит сверку живых целей и двух публичных ориентиров.
+После выбора 18 наборов весов на validation фаза `evaluate` фиксирует выбор для теста.
+При возобновлении завершённые группы тестовых позиций читаются из сохранённых прогнозов.
+`report.md` показывает абсолютные метрики, парные интервалы и значения по каждому seed.
+
 Для проверки переноса публичной истории запускайте
 `python tools/run_comparison.py precheck --config configs/rl-m6-memory-capacity-pilot.json`.
 Пилот измеряет шесть плеч на префиксах исходных боёв и сохраняет прогноз

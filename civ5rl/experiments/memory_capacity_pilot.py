@@ -49,9 +49,9 @@ def representative(slots, db, size):
     return picks, longest, len(groups)
 
 
-def verify(parent, longest):
+def verify(parent, longest, density=None):
     batch = collate([longest])
-    probe = model(parent, "F2", 1).eval()
+    probe = model(parent, "F2", 1, density).eval()
     x, p = batch["x"][:, :4], batch["public"][:, :4]
     with torch.no_grad():
         summary = torch.cat((x.sum(-2) / x.size(-2), x.amax(-2)), -1)
@@ -60,7 +60,7 @@ def verify(parent, longest):
         c = parent.context(torch.cat((summary, p), -1)).transpose(0, 1).contiguous()
         if not torch.equal(parent.memory(c)[0], probe.memory(c)[0]):
             raise ValueError("F2 initial recurrent output differs from M6")
-    cell = model(parent, "F4", 1)
+    cell = model(parent, "F4", 1, density)
     neighbors = batch["neighbors"]
     h = x.new_zeros(1, x.size(2), 32)
     if cell.message(h, neighbors).count_nonzero().item():
@@ -70,8 +70,9 @@ def verify(parent, longest):
         **batch,
         "x": batch["x"][:, :18].detach().requires_grad_(),
         "public": batch["public"][:, :18],
-        "sector": batch["sector"][:, :18],
     }
+    if "sector" in batch:
+        seq["sector"] = batch["sector"][:, :18]
     scores = cell(seq, False)
     (grad,) = torch.autograd.grad(scores[:, -1].square().sum(), seq["x"])
     early = grad[:, 0].norm().item()
@@ -102,17 +103,24 @@ def benchmark(cfg, parent, slots, db_path, out, monitor):
     picks = {r["slot"]["id"]: r["slot"] for g in groups for r in g}
     picks[longest["slot"]["id"]] = longest["slot"]
     monitor.mark("extract_pilot")
-    rows, extraction = extract(db_path, list(picks.values()), parent, cfg["workers"])
+    cellwise = cfg.get("objective") == "cell_bce"
+    rows, extraction = extract(db_path, list(picks.values()), parent, cfg["workers"], cellwise=cellwise)
+    density = None
+    if cellwise:
+        from civ5rl.experiments.cell_memory_capacity import cache_embeddings, train_density
+
+        density = train_density(rows)
+        cache_embeddings(rows)
     lookup = {r["slot"]["id"]: r for r in rows}
     groups = [[lookup[r["slot"]["id"]] for r in g] for g in groups]
     long_row = lookup[longest["slot"]["id"]]
-    checks = verify(parent, long_row)
+    checks = verify(parent, long_row, density)
     checks.update(hidden_relocation=True, longest_frames=len(long_row["x"]))
     result = {}
     for form, mode in ARMS:
         monitor.mark("pilot_" + form + "_" + mode)
         reset = mode == "reset"
-        probe = model(parent, form, 1)
+        probe = model(parent, form, 1, density)
         opt = torch.optim.Adam(probe.parameters(), lr=3e-4)
         torch.cuda.reset_peak_memory_stats()
         for g in groups[:3]:
@@ -140,7 +148,8 @@ def benchmark(cfg, parent, slots, db_path, out, monitor):
             checks["longest_loss"] = long_loss
             # One representative spatial block keeps the kernel trace bounded.
             example = {**long_row}
-            for k in ("x", "counts", "public", "sector"):
+            fields = ("y", "eligible") if cellwise else ("counts", "sector")
+            for k in ("x", "public", *fields):
                 example[k] = long_row[k][:16]
             path = out / "spatial-step.kineto.json.gz"
             with torch.profiler.profile(

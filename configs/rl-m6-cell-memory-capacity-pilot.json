@@ -1,0 +1,6 @@
+{
+  "base_config": "configs/rl-m6-cell-memory-capacity.json",
+  "kind": "rl01.memory_capacity",
+  "output": "artifacts/rl/m6-cell-memory-capacity-pilot",
+  "pilot": true
+}

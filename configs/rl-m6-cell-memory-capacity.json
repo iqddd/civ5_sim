@@ -1,0 +1,30 @@
+{
+  "kind": "rl01.memory_capacity",
+  "output": "artifacts/rl/m6-cell-memory-capacity",
+  "source": "artifacts/rl/m6-position-value",
+  "reference": "artifacts/rl/m6-hidden-enemy-probe",
+  "parent": "artifacts/rl/ppo-m5-cpv206-clean-v1/checkpoints/update-0204.pt",
+  "source_sha256": "ab86cd41675627a18bf72f39e47acb297988477955190c85adb7471c15fb5c3c",
+  "plan_sha256": "4e8f3d4ae527250445efe7a1eab9daf0c7b665c72435aa638ec0d84298375f2c",
+  "checkpoint_sha256": "4725488744851f764fd27eee3da21e631c72c2a72493e715e8cf0ba1996dcf0a",
+  "reference_hashes": {
+    "weights.npz": "5a323cf7f787c3f52b267fa2f70a7bb290918973a05dac085d8c73a4041e246d"
+  },
+  "workers": 3,
+  "batch_size": 16,
+  "epochs": 30,
+  "rates": [
+    0.0003,
+    0.001,
+    0.003
+  ],
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "seed": 81213,
+  "bootstrap_draws": 10000,
+  "objective": "cell_bce",
+  "require_F2_J_contrast": true
+}

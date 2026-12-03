@@ -169,6 +169,12 @@ def run(cfg, phase, out):
             result["plan_sha256"] = file_sha256(out / "plan.json")
             result["trace_sha256"] = file_sha256(out / "spatial-step.kineto.json.gz")
             write_json(done, result)
+        elif cfg.get("objective") == "cell_bce":
+            from civ5rl.experiments.cell_memory_capacity import execute
+
+            execute(cfg, phase, out, slots, db, parent, monitor)
+            if phase == "train":
+                return
         else:
 
             def data(name, splits):
@@ -244,6 +250,10 @@ def audit(out, plan):
             and len(r["measurements"]) == 6
             and r["estimated_seconds"] > 0
         )
+    elif plan["config"].get("objective") == "cell_bce":
+        from civ5rl.experiments.cell_memory_capacity import audit as audit_cells
+
+        return audit_cells(out, plan["config"])
     elif not read_json(out / "selected.json")["accepted"]:
         result = validation_stop(out, plan["config"], read_json(out / "selected.json"))
         # A stopped worker may have published the selection before its terminal report.

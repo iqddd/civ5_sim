@@ -8,7 +8,7 @@ import torch
 
 from civ5rl.experiments.memory_capacity_data import batches, collate
 from civ5rl.experiments.memory_capacity_metrics import ARMS
-from civ5rl.experiments.memory_capacity_models import model, prefix_loss
+from civ5rl.experiments.memory_capacity_models import cell_prefix_loss, model, prefix_loss
 from civ5rl.provenance.common import atomic_output, file_sha256, read_json, write_json
 
 
@@ -25,7 +25,8 @@ def predict(probe, rows, reset, batch_size):
         logits = probe(batch, reset)
         anchors = logits[range(len(group)), np.array(batch["lengths"]) - 1].cpu().numpy()
         scores.update((row["slot"]["id"], z) for row, z in zip(group, anchors, strict=True))
-    return np.stack([scores[row["slot"]["id"]] for row in rows])
+    ordered = [scores[row["slot"]["id"]] for row in rows]
+    return ordered if "xy" in rows[0] else np.stack(ordered)
 
 
 def anchor_loss(rows, scores):
@@ -46,7 +47,9 @@ def save_weights(path, probe):
         torch.save(probe.state_dict(), tmp)
 
 
-def fit_trial(parent, form, mode, seed, lr, decay, train, val, cfg, out):
+def fit_trial(
+    parent, form, mode, seed, lr, decay, train, val, cfg, out, *, density=None, validate=anchor_loss
+):
     label = f"{form}_{mode}_{seed}_{lr}_{int(decay)}"
     path = Path("fits") / (label + ".pt")
     record = (out / path).with_suffix(".json")
@@ -56,7 +59,7 @@ def fit_trial(parent, form, mode, seed, lr, decay, train, val, cfg, out):
             raise ValueError("Changed probe weights")
         return trial
     start = perf_counter()
-    probe = model(parent, form, seed)
+    probe = model(parent, form, seed, density)
     reset = mode == "reset"
     opt = torch.optim.Adam(probe.parameters(), lr=lr)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(opt, cfg["epochs"]) if decay else None
@@ -77,7 +80,7 @@ def fit_trial(parent, form, mode, seed, lr, decay, train, val, cfg, out):
             error += step(probe, opt, pending, reset)
         if schedule:
             schedule.step()
-        v = anchor_loss(val, predict(probe, val, reset, cfg["batch_size"]))
+        v = validate(val, predict(probe, val, reset, cfg["batch_size"]))
         j = sum(v) / 2
         if not np.isfinite(j):
             raise FloatingPointError("Nonfinite validation loss")
@@ -113,7 +116,12 @@ def step(probe, optimizer, group, reset):
     summed = torch.zeros((), device="cuda")
     for rows in geometries.values():
         batch = collate(rows)
-        loss = prefix_loss(probe(batch, reset), batch["counts"])
+        logits = probe(batch, reset)
+        loss = (
+            cell_prefix_loss(logits, batch["y"], batch["eligible"])
+            if "xy" in batch
+            else prefix_loss(logits, batch["counts"])
+        )
         (loss * (len(rows) / len(group))).backward()
         summed += loss.detach() * len(rows)
     optimizer.step()
