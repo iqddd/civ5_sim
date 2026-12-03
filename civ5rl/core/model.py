@@ -618,7 +618,7 @@ class _PolicyExecutor:
         # Keep both GRU arithmetic and stored army memory explicitly in FP32.
         with torch.autocast(context_embedding.device.type, enabled=False):
             memory = self.memory_runner or policy.memory
-            hidden = None if hidden is None else hidden.float()
+            hidden = None if hidden is None else hidden.float().contiguous()
             context = context_embedding.float()
             length = lengths[0]
             if all(other == length for other in lengths):
