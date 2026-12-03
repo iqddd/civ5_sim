@@ -17,14 +17,16 @@ from civ5rl.experiments.ppo.after_target_bc.optimizer import load_initial_optimi
 from civ5rl.provenance.common import ROOT, configure, file_sha256, write_json
 
 
-def _arm(config, parent, episodes, spans, output, label, args):
+def _arm(config, checkpoint, episodes, spans, output, label, args):
     configure(args.seed, "cuda")
     # Both arms use the same 16 GiB debug profile and the full 2048-token step.
     config["performance"]["ppo_spatial_training_graphs"] = False
     config["ppo"]["sequences_per_microbatch"] = 2
     seed_policy = make_policy(config, "cpu")
+    # Adam can update a CPU step counter in place after load_state_dict.
+    parent = torch.load(checkpoint, map_location="cpu", weights_only=False)
     initial = load_initial_optimizer(seed_policy, parent, config).state_dict()
-    del seed_policy
+    del seed_policy, parent
     torch.manual_seed(args.seed)
     policy = make_policy(config, "cuda").train()
     optimizer = grouped_optimizer(policy, config, "cuda")
@@ -77,7 +79,6 @@ def benchmark(args, config, inputs):
     if any((out / name).exists() for name in ("summary.json", "m6.kineto.json.gz", "f4.kineto.json.gz")):
         raise ValueError("Choose a fresh benchmark output")
     before = [file_sha256(path) for path in inputs]
-    parent = torch.load(inputs[1], map_location="cpu", weights_only=False)
     if before[1] != config["experiment"]["parent_sha256"] or before[2] != config["experiment"]["cell_memory_probe"]["rollout_sha256"]:
         raise ValueError("Fixed F4 inputs differ from the pilot")
     archive = load_rollout(inputs[2])
@@ -100,7 +101,7 @@ def benchmark(args, config, inputs):
     control = load_config(ROOT / "configs/rl-ppo-m6-cpv206-continuation.json")
     results = {}
     for label, cfg in (("m6", control), ("f4", config)):
-        results[label] = _arm(cfg, parent, episodes, spans, out, label, args)
+        results[label] = _arm(cfg, inputs[1], episodes, spans, out, label, args)
         write_json(out / f"{label}.json", results[label])
         torch._dynamo.reset()
         gc.collect()
