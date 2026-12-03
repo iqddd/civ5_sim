@@ -7,7 +7,7 @@ from civ5rl.protocols.position_value import estimates, moments
 
 def interval(point, samples):
     finite = samples[np.isfinite(samples)]
-    quantiles = np.percentile(finite, [1.25, 2.5, 97.5, 98.75]) if len(finite) else [None] * 4
+    quantiles = np.percentile(finite, [1.25, 2.5, 97.5, 98.75]).tolist() if len(finite) else [None] * 4
     return dict(
         point=float(point) if np.isfinite(point) else None,
         ci95=list(quantiles[1:3]),
