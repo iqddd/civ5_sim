@@ -58,8 +58,6 @@ def rent(argv):
                         default=Path.home() / ".codex/skills/vastai-instance-manager/scripts/vastai_instance.py")
     args, stock_args = parser.parse_known_args(argv)
     sort_by = args.sort_by or ("single-thread" if args.cpu_score_min is not None else "price")
-    if sort_by != "price" and args.cpu_score_min is None:
-        parser.error(f"--sort-by {sort_by} requires --cpu-score-min")
     if args.cpu_score_min is not None and (not math.isfinite(args.cpu_score_min) or args.cpu_score_min <= 0):
         parser.error("--cpu-score-min must be finite and positive")
     if args.min_vram_gib is not None and (not math.isfinite(args.min_vram_gib) or args.min_vram_gib <= 0):
@@ -68,9 +66,10 @@ def rent(argv):
     manager = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = manager
     spec.loader.exec_module(manager)
-    if args.cpu_score_min is not None or args.min_vram_gib is not None:
+    use_ratings = args.cpu_score_min is not None or sort_by != "price"
+    if use_ratings or args.min_vram_gib is not None:
         document = Path(__file__).resolve().parents[2] / "configs/vast-cpu-ratings.json"
-        data = json.loads(document.read_text(encoding="utf-8")) if args.cpu_score_min is not None else {}
+        data = json.loads(document.read_text(encoding="utf-8")) if use_ratings else {}
         preferred = data.get("preferred_machine_id")
         if sort_by == "single-thread" and preferred is not None:
             stock_args = ["--preferred-machine-id", str(preferred), *stock_args]
@@ -81,11 +80,11 @@ def rent(argv):
             affordable = [o for o in select(offers, banned) if manager.price_allowed(o.get("dph_total"), config)]
             if args.min_vram_gib is not None:
                 affordable = [o for o in affordable if float(o.get("gpu_ram") or 0) >= args.min_vram_gib * 1024]
-            if args.cpu_score_min is None:
+            if not use_ratings:
                 return affordable
             try:
                 ratings = cpu_ratings(data["processors"])
-                admitted = admit_offers(affordable, ratings, args.cpu_score_min)
+                admitted = admit_offers(affordable, ratings, args.cpu_score_min or 0)
                 if sort_by != "price":
                     rating = offer_single_thread if sort_by == "single-thread" else offer_cpu_score
                     admitted.sort(key=lambda o: (-rating(o, ratings), float(o["dph_total"]), int(o["machine_id"])))
