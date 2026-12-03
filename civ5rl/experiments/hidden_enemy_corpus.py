@@ -184,6 +184,9 @@ def verify_hidden_move(blob, cfg):
         return False
     before = occupancy(snap, side, eligible)
     enemy["tile"] = int(free[0])
+    # Moving an opponent creates a sight source for that opponent. Its private
+    # visibility history can change arbitrarily in this public-invariance check.
+    snap["state"]["visibility"][1 - side] = [True] * len(eligible)
     with Battle(snap) as battle:
         changed = public_inputs(pickle.loads(zlib.decompress(blob)), battle, cfg)
     if np.array_equal(before, occupancy(snap, side, eligible)):
