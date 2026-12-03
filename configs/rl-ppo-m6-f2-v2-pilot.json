@@ -1,0 +1,14 @@
+{
+  "base_config": "configs/rl-ppo-m6-f2-eps-pilot.json",
+  "output": "artifacts/rl/ppo-m6-f2-v2-pilot",
+  "model": {"variant": "C2PA-F2-v2"},
+  "optimizer": {"group_eps": {"map_pool": 1e-8}},
+  "experiment": {
+    "model_extension": "map_pool_v2",
+    "map_pool_probe": {
+      "preparation": "artifacts/preparations/m6-f2-v2-pilot",
+      "min_adam_fraction": 0.5,
+      "min_paired_win_difference": -12
+    }
+  }
+}

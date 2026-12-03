@@ -45,6 +45,8 @@ def require_stage2_budget(config):
         raise ValueError("Use pilot-budget with the passed RTX 5090 pilot before M5 stage 2")
     path = ROOT / budget["path"]
     record = read_json(path)
+    if experiment.get("model_extension") == "map_pool_v2" and not record.get("eligible_for_full"):
+        raise ValueError("F2 v2 requires a passed functional pilot and paired training battles")
     if (file_sha256(path) != budget["sha256"]
             or "RTX 5090" not in record["gpu"]
             or record["timing_profile"] != stage2_timing_profile(config)

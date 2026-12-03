@@ -410,7 +410,7 @@ def _preserved_critic_pilot_report(out, rows, updates, config):
     gate = _mse_ev_gate(r3[baseline], r3["after_R2"], rule=PRESERVED_CRITIC_GATE)
     critic_ok = gate["mse_passed"] and gate["ev_passed"]
     checks = _pilot_update_checks(updates, config["experiment"]["pilot_min_accepted_steps"])
-    if config["model"]["variant"] == "C2PA-F2":
+    if variant_spec(config["model"]["variant"]).map_pool:
         initial, trained = (torch.load(out / "checkpoints" / name, weights_only=False, map_location="cpu")["model"]
                             for name in ("initial.pt", "update-0003.pt"))
         changes = {key: (trained[key] - value).norm().item() for key, value in initial.items()
@@ -489,10 +489,19 @@ def stage2_budget(out, config_path, config):
         "steady_collection_seconds": steady_collection, "steady_ppo_seconds": steady_ppo,
         "steady_kl_seconds": sum(row["ppo"]["kl_seconds"] for row in steady),
     }
+    if experiment.get("model_extension") == "map_pool_v2":
+        report_path = out / "derived/map-pool-pilot.json"
+        report = read_json(report_path)
+        if report["checkpoint_sha256"] != file_sha256(out / "checkpoints/update-0003.pt"):
+            raise ValueError("Functional pilot report belongs to a different R3 checkpoint")
+        record.update(functional_pilot_sha256=file_sha256(report_path),
+                      eligible_for_full=report["eligible_for_full"])
     path = (out / "stage2-budget.json").resolve()
     relative = path.relative_to(ROOT).as_posix()
     base = Path(config_path).resolve().relative_to(ROOT).as_posix()
     write_json(path, record)
+    if record.get("eligible_for_full") is False:
+        return {"eligible_for_full": False, "forecast_seconds": forecast, "timing_report": relative}
     return {"base_config": base, "experiment": {"active_seconds": active_seconds,
             "stage2_pilot_budget": {"path": relative, "sha256": file_sha256(path)}}}
 

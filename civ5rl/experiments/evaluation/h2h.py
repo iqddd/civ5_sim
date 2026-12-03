@@ -348,11 +348,11 @@ class DualPolicyExecutor:
 def h2h_evaluation_key(config, plan, out, candidate_path, reference_path, purpose, runtime_identity):
     import torch
 
-    from civ5rl.engine.evaluation.executor import evaluation_policy_hash
+    from civ5rl.engine.evaluation.session import evaluation_policy_identity
     from civ5rl.engine.evaluation.runtime import EVALUATOR_VERSION
 
-    cand_hash = evaluation_policy_hash(out / candidate_path)
-    ref_hash = evaluation_policy_hash(out / reference_path)
+    cand_hash, candidate_semantics = evaluation_policy_identity(out / candidate_path)
+    ref_hash, reference_semantics = evaluation_policy_identity(out / reference_path)
     evaluator = digest(
         {
             "version": EVALUATOR_VERSION,
@@ -369,6 +369,8 @@ def h2h_evaluation_key(config, plan, out, candidate_path, reference_path, purpos
             "purpose": purpose,
             "candidate": cand_hash,
             "reference": ref_hash,
+            **({"candidate_semantics": candidate_semantics} if candidate_semantics else {}),
+            **({"reference_semantics": reference_semantics} if reference_semantics else {}),
             "mode": "argmax",
             "cases": [c["case_hash"] for c in plan[purpose]],
             "evaluator": evaluator,

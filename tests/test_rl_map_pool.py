@@ -8,6 +8,17 @@ from civ5rl.protocols import three_opponents as gates
 
 
 class MapPoolTests(unittest.TestCase):
+    def test_scaled_pool_uses_same_weights_and_only_scales_projection_input(self):
+        torch.manual_seed(322)
+        original = Policy("C2PA-F2").map_pool
+        scaled = Policy("C2PA-F2-v2").map_pool
+        with torch.no_grad():
+            original.output.weight.normal_(std=0.1)
+            scaled.load_state_dict(original.state_dict())
+            cells = torch.randn(2, 8, 128)
+            valid = torch.arange(8)[None] < torch.tensor([[5], [8]])
+            torch.testing.assert_close(scaled(cells, valid), 8 * original(cells, valid), rtol=0, atol=0)
+
     def test_masked_residual_matches_f2_and_receives_spatial_gradients(self):
         torch.manual_seed(322)
         learner = Policy("C2PA-F2")

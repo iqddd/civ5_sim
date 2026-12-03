@@ -15,6 +15,7 @@ from civ5sim.agents import CPV2_VARIANTS
 
 from civ5rl.core.agent import RLAgent
 from civ5rl.core.model import Policy
+from civ5rl.core.variants import PolicyVariant
 from civ5rl.engine.evaluation.runtime import EVALUATOR_VERSION
 from civ5rl.engine.runtime.shared import pool
 from civ5rl.provenance.common import ROOT, file_sha256
@@ -89,23 +90,31 @@ def _checkpoint_identity(checkpoint):
     return path, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def evaluation_policy_hash(checkpoint):
+def evaluation_policy_identity(checkpoint):
     session = _session.get()
     key = _checkpoint_identity(checkpoint) if session is not None else None
     if session is not None and key in session.checkpoint_hashes:
         return session.checkpoint_hashes[key]
-    fingerprint = policy_hash(torch.load(checkpoint, map_location="cpu", weights_only=False)["model"])
+    saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    fingerprint = policy_hash(saved["model"])
+    # F2 v1 and v2 have identical tensor layouts but different forward scales.
+    semantics = {"variant": saved["variant"]} if saved["variant"] == PolicyVariant.MAP_POOL_V2 else {}
+    identity = fingerprint, semantics
     if session is not None:
-        session.checkpoint_hashes[key] = fingerprint
-    return fingerprint
+        session.checkpoint_hashes[key] = identity
+    return identity
+
+
+def evaluation_policy_hash(checkpoint):
+    return evaluation_policy_identity(checkpoint)[0]
 
 
 def evaluation_key(config, plan, out, path, purpose, runtime_identity, *, opponent="cp"):
     """Return the canonical cache key without running matches."""
-    fingerprint = (
-        "cp_mirror_" + digest(config["teacher_search"])[:32]
+    fingerprint, semantics = (
+        ("cp_mirror_" + digest(config["teacher_search"])[:32], {})
         if path == "cp"
-        else evaluation_policy_hash(out / path)
+        else evaluation_policy_identity(out / path)
     )
 
     # Version behavior explicitly; source formatting and module names are metadata.
@@ -124,6 +133,7 @@ def evaluation_key(config, plan, out, path, purpose, runtime_identity, *, oppone
         {
             "purpose": purpose,
             "policy": fingerprint,
+            **semantics,
             "mode": "argmax",
             "temperature": config.get("policy_temperature", 1.0),
             "cases": [c["case_hash"] for c in plan[purpose]],

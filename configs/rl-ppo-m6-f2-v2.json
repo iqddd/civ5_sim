@@ -1,0 +1,7 @@
+{
+  "base_config": "configs/rl-ppo-m6-f2.json",
+  "output": "artifacts/rl/ppo-m6-f2-v2",
+  "model": {"variant": "C2PA-F2-v2"},
+  "optimizer": {"group_eps": {"map_pool": 1e-8}},
+  "experiment": {"model_extension": "map_pool_v2"}
+}

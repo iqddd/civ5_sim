@@ -47,6 +47,9 @@ def measure_attention(policy, episodes, device):
     uniform = deepcopy(policy.map_pool)
     uniform.queries.zero_()
     totals = {mode: defaultdict(lambda: np.zeros(3)) for mode in ("uniform", "off")}
+    # Sum on free decisions only, using the same denominator for both streams.
+    energy = torch.zeros(2, dtype=torch.float64, device=device)
+    entropy = torch.zeros(len(policy.map_pool.queries), dtype=torch.float64, device=device)
     forced = 0
     for episode in episodes:
         if episode["policy_temperature"] != 0.75:
@@ -60,6 +63,15 @@ def measure_attention(policy, episodes, device):
             cells, learned = policy.encode_spatial(batch)
             mask = batch["action_mask"]
             free = mask.sum(-1) > 1
+            valid = batch["cell_mask"]
+            pooled, weights = policy.map_pool.attention(cells, valid)
+            residual = policy.map_pool.project(pooled)
+            base = torch.cat((cells.sum(1) / valid.sum(-1, keepdim=True),
+                              cells.masked_fill(~valid[..., None], -torch.inf).amax(1)), -1)
+            for i, vector in enumerate((base, residual)):
+                energy[i] += (vector.square().sum(-1) * free).sum(dtype=torch.float64)
+            bits = -(weights * weights.clamp_min(1e-30).log()).sum(-1)
+            entropy += ((bits / valid.sum(-1, keepdim=True).clamp_min(2).log()) * free[:, None]).sum(0, dtype=torch.float64)
             probs = {}
             for mode, ctx in (("learned", learned), ("uniform", policy.map_context(cells, batch, uniform)),
                               ("off", policy.map_context(cells, batch, None))):
@@ -83,7 +95,10 @@ def measure_attention(policy, episodes, device):
     free = int(sum(r[0] for r in worlds.values()))
     if (len(episodes), len(worlds), free, forced) != (140, 57, 21413, 3553):
         raise ValueError("Public reference prefix population changed")
+    base_rms, residual_rms = (energy / (free * base.shape[-1])).sqrt().tolist()
     return dict(episodes=len(episodes), worlds=len(worlds), free=free, forced=forced,
+                base_summary_rms=base_rms, residual_rms=residual_rms, residual_ratio=residual_rms/base_rms,
+                normalized_attention_entropy_by_head=(entropy / free).tolist(),
                 **{mode: _summarize(dict(sorted(values.items()))) for mode, values in totals.items()})
 
 
@@ -165,7 +180,8 @@ def finish(config, out, device, workers):
     settings = config["experiment"]["map_pool_probe"]
     prep = ROOT / settings["preparation"]
     reference = read_json(prep / "reference.json")
-    if reference["settings"] != settings or read_json(out / "run.json")["config"]["optimizer"] != config["optimizer"]:
+    run = read_json(out / "run.json")["config"]
+    if reference["settings"] != settings or any(run[key] != config[key] for key in ("optimizer", "model")):
         raise ValueError("Preflight or optimizer configuration differs")
     from civ5sim.engine import digest
     cases = read_json(_verified(prep / "cases.json", reference["manifest_sha256"]))
@@ -192,11 +208,21 @@ def finish(config, out, device, workers):
                  tv=uniform["mean_tv"] >= settings["min_tv"],
                  tv_lower=uniform["ci95_tv"][0] > settings["min_tv_lower_exclusive"],
                  switches=uniform["switches"] >= ceil(settings["min_switch_rate"] * measured["free"]))
+    adam = adam_changes(initial, trained)
+    if "min_adam_fraction" in settings:
+        for name in ("queries", "key.weight"):
+            gates[name] = adam[f"map_pool.{name}"]["median_step_fraction"] >= settings["min_adam_fraction"]
     result = dict(initial_policy_hash=initial_hash, r3_policy_hash=trained_hash, reference=reference,
                   checkpoint_sha256=file_sha256(ckpt), metrics=measured, technical=technical, kl=kl, gates=gates,
-                  adam=adam_changes(initial, trained), eligible=all(gates.values()))
+                  adam=adam, eligible=all(gates.values()), eligible_for_full=False)
     write_json(out / "derived/map-pool-pilot.json", result)
     if result["eligible"]:
         result["paired_battles"] = fight(config, out, ckpt, cases, device, workers)
+        if "min_paired_win_difference" in settings:
+            battles = result["paired_battles"]
+            paired = battles["comparison"]
+            result["eligible_for_full"] = (battles["pairs"] == 512 and battles["divergent_pairs"] > 0
+                                           and paired["CI95"][1] >= 0
+                                           and paired["win_difference"] >= settings["min_paired_win_difference"])
         write_json(out / "derived/map-pool-pilot.json", result)
     return result

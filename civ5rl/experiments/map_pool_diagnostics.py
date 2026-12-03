@@ -6,6 +6,7 @@ import sqlite3
 import zlib
 from collections import defaultdict
 from contextlib import closing
+from copy import deepcopy
 from itertools import chain
 
 import numpy as np
@@ -150,12 +151,12 @@ def readout(train, validation, test, key, arm):
     return (held @ w + b).log_softmax(-1).numpy(), dict(l2=lam, validation_ce=score)
 
 
-def retention(rows):
+def retention(rows, arms):
     train = [r for r in rows if r["split"] == "train"]
     valid = [r for r in rows if r["split"] == "validation" and r["counts"][0].any()]
     held = [r for r in rows if r["split"] in ("reserve", "test")]
     predictions, selected = {}, {}
-    for arm, key in (("public", "frame"), *((a, k) for a in ("control", "candidate") for k in ("full", "single"))):
+    for arm, key in (("public", "frame"), *((a, k) for a in arms for k in ("full", "single"))):
         name = f"{arm}_{key}"
         predictions[name], selected[name] = readout(train, valid, held, key, arm)
     result = {}
@@ -169,11 +170,13 @@ def retention(rows):
         worlds = [r["world"] for yes, r in zip(take, held) if yes]
         ce = {k: -(lp[take] * y).sum(1) for k, lp in predictions.items()}
         deltas = {}
-        for arm in ("control", "candidate"):
+        for arm in arms:
             deltas[f"{arm}_over_frame"] = ce["public_frame"] - ce[f"{arm}_full"]
             deltas[f"{arm}_history"] = ce[f"{arm}_single"] - ce[f"{arm}_full"]
         for field in ("over_frame", "history"):
             deltas[f"paired_{field}"] = deltas[f"candidate_{field}"] - deltas[f"control_{field}"]
+            for mode in ("uniform", "off"):
+                deltas[f"learned_vs_{mode}_{field}"] = deltas[f"candidate_{field}"] - deltas[f"{mode}_{field}"]
         result[label] = dict(targets=int(counts[take].sum()), ce={k: float(v.mean()) for k, v in ce.items()},
                              **{k: paired_estimate(v, worlds) for k, v in deltas.items()})
     return dict(slices=result, regularization=selected, train_frames=len(train), validation_positions=len(valid))
@@ -196,6 +199,15 @@ def measure(config, out, milestone, device):
         models[arm], hashes[arm] = load_policy(directory / entry["checkpoint"], device)
         if hashes[arm] != entry["policy_hash"]:
             raise ValueError("Diagnostic checkpoint differs from Development")
+    for arm in ("uniform", "off"):
+        model = deepcopy(models["candidate"])
+        with torch.no_grad():
+            if arm == "uniform":
+                model.map_pool.queries.zero_()
+            else:
+                model.map_pool.output.weight.zero_()
+        models[arm] = model
+        hashes[arm] = policy_hash(model.state_dict())
     geometry_rows, history_rows = defaultdict(list), []
     with closing(sqlite3.connect((source / "positions.sqlite").resolve().as_uri() + "?mode=ro", uri=True)) as db:
         for slot in plan["slots"]:
@@ -224,12 +236,17 @@ def measure(config, out, milestone, device):
                                              public=public, **{a: dict(full=f[t], single=s[t]) for a, (f, s) in states.items()}))
     geometric = {}
     for stage, rows in geometry_rows.items():
-        worlds, control, candidate = np.asarray(rows).T
-        geometric[stage] = dict(control_mse=control.mean(), candidate_mse=candidate.mean(),
-                                gain=paired_estimate(control - candidate, worlds))
+        worlds, *errors = np.asarray(rows).T
+        mse = dict(zip(models, errors, strict=True))
+        geometric[stage] = {
+            **{f"{arm}_mse": values.mean() for arm, values in mse.items()},
+            "gain": paired_estimate(mse["control"] - mse["candidate"], worlds),
+            **{f"learned_vs_{arm}": paired_estimate(mse[arm] - mse["candidate"], worlds)
+               for arm in ("uniform", "off")},
+        }
     result = dict(milestone=milestone, policy_hashes=hashes, source_plan_sha256=corpus["plan_sha256"],
                   source_sha256=corpus["source_sha256"],
-                  geometry=geometric, retention=retention(history_rows))
+                  geometry=geometric, retention=retention(history_rows, tuple(models)))
     write_json(out / "derived" / f"map-pool-{milestone}.json", result)
     return result
 

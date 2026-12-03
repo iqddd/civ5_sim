@@ -46,6 +46,7 @@ _EXTENSIONS = {
         ("action_attention.out_proj.weight", "action_attention.out_proj.bias", "value_actions.weight"),
     ),
 }
+_EXTENSIONS["map_pool_v2"] = replace(_EXTENSIONS["map_pool_v1"], child=PolicyVariant.MAP_POOL_V2)
 _EXTENSIONS["action_context_pre_gelu_v1"] = replace(
     _EXTENSIONS["action_context_v1"], child=PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU,
 )

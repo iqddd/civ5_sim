@@ -668,20 +668,28 @@ class ActionAttention(nn.Module):
 class MapAttentionPool(nn.Module):
     """F2 residual on the mean/max summary of the public, unpadded map."""
 
-    def __init__(self):
+    def __init__(self, scale=1.0):
         super().__init__()
+        self.scale = scale
         self.norm = nn.LayerNorm(HEX_DIM)
         self.kv = nn.Linear(HEX_DIM, 512)
         self.queries = nn.Parameter(torch.randn(8, 32) / 32**0.5)
         self.output = nn.Linear(256, 256, bias=False)
         nn.init.zeros_(self.output.weight)
 
-    def forward(self, cells, mask):
+    def attention(self, cells, mask):
         keys, values = self.kv(self.norm(cells)).unflatten(-1, (2, 8, 32)).unbind(2)
         scores = torch.einsum("bnhd,hd->bhn", keys, self.queries) / 32**0.5
         weights = scores.float().masked_fill(~mask[:, None], torch.finfo(torch.float32).min).softmax(-1)
         pooled = torch.einsum("bhn,bnhd->bhd", weights.to(values.dtype), values)
-        return self.output(pooled.flatten(1))
+        return pooled.flatten(1), weights
+
+    def project(self, pooled):
+        return self.output(pooled if self.scale == 1 else self.scale * pooled)
+
+    def forward(self, cells, mask):
+        pooled, _ = self.attention(cells, mask)
+        return self.project(pooled)
 
 
 class Policy(nn.Module):
@@ -739,7 +747,7 @@ class Policy(nn.Module):
                 self.action_units = CommandUnitAttention()
         if self.variant_spec.map_pool:
             with torch.random.fork_rng(devices=[]):
-                self.map_pool = MapAttentionPool()
+                self.map_pool = MapAttentionPool(self.variant_spec.map_pool_scale)
 
     @property
     def is_recurrent(self) -> bool:
