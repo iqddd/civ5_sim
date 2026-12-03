@@ -63,7 +63,7 @@ class StreamingSlot(CollectionSlot):
             spec,
             policy.variant,
             reuse_encoded,
-            policy.hidden_size if policy.is_recurrent else 0,
+            policy.state_size if policy.is_recurrent else 0,
             temperature,
             record_hidden=record_hidden,
         )
@@ -287,7 +287,7 @@ class _StreamingCollection:
             self.diag = Diagnostics(8192, collection=wave_id)
         self.slots = [StreamingSlot(slot_index=i, idle_since=self.started) for i in range(self.capacity)]
         hidden = (
-            torch.zeros((1, 2 * self.capacity, policy.hidden_size), device=collector.device)
+            torch.zeros((1, 2 * self.capacity, policy.state_size), device=collector.device)
             if policy.is_recurrent
             else None
         )
@@ -304,7 +304,7 @@ class _StreamingCollection:
                         "worker_owned": collector.episode_channel is not None and self.worker_encoding,
                         "temperature": collector.temperature,
                         "record_hidden": collector.record_hidden,
-                        "hidden_size": policy.hidden_size if policy.is_recurrent else 0,
+                        "hidden_size": policy.state_size if policy.is_recurrent else 0,
                         "capacity": collector.worker_capacities[worker],
                         "reply_size": collector.reply_size,
                         "collection_diagnostics": collector.collection_diagnostics,

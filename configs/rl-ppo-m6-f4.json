@@ -1,0 +1,20 @@
+{
+  "base_config": "configs/rl-ppo-m6-cpv206-continuation.json",
+  "output": "artifacts/rl/ppo-m6-f4",
+  "model": {"variant": "C2PA-F4"},
+  "optimizer": {
+    "group_lrs": {"cell_memory": 0.0002, "memory_output": 0.00002},
+    "group_eps": {"cell_memory": 1e-8, "memory_output": 1e-8}
+  },
+  "experiment": {
+    "model_extension": "cell_memory_v1",
+    "decisions": 4194304,
+    "milestones": [1048576, 2097152, 3145728, 4194304],
+    "early_gain_rule": "paired_control_harm",
+    "early_gain_decisions": 2097152,
+    "matched_control": {
+      "state": "artifacts/rl/ppo-m6-cpv206-continuation/state.json",
+      "sha256": "88cdb931c5b276870493b7e659f57b1c19dffd2663974c63829f4568d68a72c2"
+    }
+  }
+}

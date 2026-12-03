@@ -19,7 +19,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("prepare", "train", "evaluate", "report", "run", "pause", "resume",
                                           "prepare-carrier", "pilot-report", "pilot-budget", "map-pool-diagnostics",
-                                          "map-pool-precheck", "map-pool-pilot"))
+                                          "map-pool-precheck", "map-pool-pilot", "cell-memory-precheck", "cell-memory-pilot"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--max-updates", type=int)
@@ -37,6 +37,14 @@ def main(argv=None):
 
     config = load_config(ROOT / args.config)
     kind = config.get("kind")
+    if args.phase in ("cell-memory-precheck", "cell-memory-pilot"):
+        from civ5rl.experiments.cell_memory_pilot import prepare, finish
+        if args.phase == "cell-memory-precheck":
+            result = prepare(config)
+        else:
+            result = finish(config, args.out or ROOT / config["output"], args.device, args.evaluation_workers)["gates"]
+        print(json.dumps(result, indent=2, allow_nan=False))
+        return
     if args.phase in ("map-pool-precheck", "map-pool-pilot"):
         if not config["experiment"].get("map_pool_probe"):
             parser.error("A fixed map_pool pilot probe is required")

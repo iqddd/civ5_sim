@@ -6,6 +6,7 @@ import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional as F
+from civ5rl.core.cell_memory import CellMemoryCore
 
 from civ5rl.core.schema import (
     ACTION_DIM,
@@ -699,6 +700,7 @@ class Policy(nn.Module):
         self.variant = self.variant_spec.variant.value
         self.hex_dim = HEX_DIM
         self.hidden_size = HIDDEN_SIZE
+        self.state_size = HIDDEN_SIZE + (32 * MAX_MAP_CELLS if self.variant_spec.cell_memory else 0)
         self.projection = nn.Linear(TILE_DIM, HEX_DIM)
         self.blocks = nn.ModuleList([HexBlock() for _ in range(self.variant_spec.hex_blocks)])
         self.unit_attention = CellUnitAttention() if self.variant_spec.uses_unit_attention else None
@@ -748,6 +750,12 @@ class Policy(nn.Module):
         if self.variant_spec.map_pool:
             with torch.random.fork_rng(devices=[]):
                 self.map_pool = MapAttentionPool(self.variant_spec.map_pool_scale)
+        if self.variant_spec.cell_memory:
+            with torch.random.fork_rng(devices=[]):
+                self.cell_memory = CellMemoryCore()
+                self.memory_output = nn.Linear(32, HEX_DIM, bias=False)
+                nn.init.zeros_(self.memory_output.weight)
+            self.cell_step = self.cell_memory.step
 
     @property
     def is_recurrent(self) -> bool:
@@ -852,9 +860,12 @@ class Policy(nn.Module):
         self.configure_execution(coalesced_spatial=True)
 
     def spatial_training_parameters(self):
+        names = ("projection.", "blocks.", "unit_attention.", "map_pool.")
+        if not self.variant_spec.cell_memory:
+            names += ("context.",)
         return tuple(
             p for name, p in self.named_parameters()
-            if name.startswith(("projection.", "blocks.", "unit_attention.", "map_pool.", "context.")) and p.requires_grad
+            if name.startswith(names) and p.requires_grad
         )
 
     def enable_spatial_training_graphs(self, max_blocks):
@@ -884,6 +895,8 @@ class Policy(nn.Module):
             recompile_limit=recompile_limit,
             spatial_mode=spatial_mode,
         )
+        if self.variant_spec.cell_memory:
+            self.cell_step = torch.compile(self.cell_memory.step, dynamic=True, fullgraph=True)
 
     def spatial_replay_runner(self):
         return self._executor.spatial_replay_runner(self)
@@ -925,6 +938,12 @@ class Policy(nn.Module):
         self, batch, lengths, hidden=None, *, memory_only=False, compute_value=True,
         spatial_runner=None,
     ):
+        if self.variant_spec.cell_memory:
+            x, h, last = self.cell_memory_features(batch, lengths, hidden, spatial_runner=spatial_runner)
+            if memory_only:
+                return last
+            logits, value = self.score_heads(batch, x, h, compute_value=compute_value)
+            return logits, value, last
         self._check_sequences(len(batch["cells"]), lengths, hidden)
         x, context_embedding = self.encode_spatial(
             batch, return_cells=not memory_only, spatial_runner=spatial_runner
@@ -934,6 +953,29 @@ class Policy(nn.Module):
             return last
         logits, value = self.score_heads(batch, x, h, compute_value=compute_value)
         return logits, value, last
+
+    def cell_memory_features(self, batch, lengths, hidden, *, spatial_runner=None, mode=None, cells=None,
+                             return_residual=False):
+        if hidden is not None and hidden.shape != (1, len(lengths), self.state_size):
+            raise ValueError("Invalid packed F4 recurrent state")
+        x = self.encode_spatial(batch, spatial_runner=spatial_runner)[0] if cells is None else cells
+        army, previous = (None, None) if hidden is None else hidden.split((self.hidden_size, self.state_size-self.hidden_size), -1)
+        mode = mode or self.variant_spec.cell_memory
+        if mode not in ("carry", "half_turn_reset", "every_step_reset"):
+            raise ValueError(f"Unknown cell memory mode: {mode}")
+        with torch.autocast(x.device.type, enabled=False):
+            message, last = self.cell_memory.scan(x, batch, lengths, previous, mode, self.cell_step)
+            residual = self.memory_output(message)
+            mask = batch["cell_mask"]
+            extra = x.shape[1] - mask.shape[1]
+            if extra:
+                residual = F.pad(residual, (0, 0, 0, extra))
+                batch = {**batch, "cell_mask": F.pad(mask, (0, extra))}
+            mapped = x + residual
+            context = self.map_context(mapped, batch, None)
+            h, army = self.sequence_memory(context, lengths, army)
+        result = mapped, h, torch.cat((army, last), -1)
+        return (*result, residual) if return_residual else result
 
     def _initialize(self):
         for module in self.modules():
@@ -982,6 +1024,9 @@ class Policy(nn.Module):
                 )
             else:
                 x = self.unit_attention(x, batch["cells"], batch["neighbors"], mask, keys)
+        if self.variant_spec.cell_memory:
+            # The recurrent read precedes pooling. Keep the two-output spatial graph ABI.
+            return x, x[:, 0, :1].clone()
         map_pool = self.map_pool if self.variant_spec.map_pool else None
         return x, self.map_context(x, batch, map_pool)
 
@@ -1088,6 +1133,11 @@ class Policy(nn.Module):
         return logits, hidden, x, actions
 
     def _forward(self, batch, hidden=None, *, sequence=False, compute_value=True, return_actions=False):
+        if self.variant_spec.cell_memory:
+            count = len(batch["cells"])
+            x, h, last = self.cell_memory_features(batch, [count] if sequence else [1]*count, hidden)
+            logits, value, *features = self.score_heads(batch, x, h, compute_value=compute_value, return_actions=return_actions)
+            return (logits, value, last, x, features[0]) if return_actions else (logits, value, last)
         if not self.is_recurrent:
             if return_actions:
                 raise ValueError("Action representations require a recurrent policy")

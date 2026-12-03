@@ -313,7 +313,7 @@ def _initial_training_state(config: dict[str, Any], *, inherited: bool, extensio
         "best": {"path": "checkpoints/initial.pt", "wins": -1, "update": 0},
     }
     if extension:
-        state["origin_Adam_counters"][extension.adam_group] = 0
+        state["origin_Adam_counters"].update(dict.fromkeys(extension.adam_groups, 0))
     if "value_optimizer" in experiment:
         state["value_optimizer"] = experiment["value_optimizer"]
     if (adapts_value(config) and state.get("value_optimizer") != "warmup_then_preserve"

@@ -98,7 +98,8 @@ def evaluation_policy_identity(checkpoint):
     saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
     fingerprint = policy_hash(saved["model"])
     # F2 v1 and v2 have identical tensor layouts but different forward scales.
-    semantics = {"variant": saved["variant"]} if saved["variant"] == PolicyVariant.MAP_POOL_V2 else {}
+    versioned = (PolicyVariant.MAP_POOL_V2, PolicyVariant.CELL_MEMORY, PolicyVariant.CELL_MEMORY_HALF_TURN)
+    semantics = {"variant": saved["variant"]} if saved["variant"] in versioned else {}
     identity = fingerprint, semantics
     if session is not None:
         session.checkpoint_hashes[key] = identity

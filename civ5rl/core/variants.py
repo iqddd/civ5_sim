@@ -5,6 +5,8 @@ from civ5rl.core.schema import C2_HEX_BLOCKS, HEX_BLOCKS
 
 
 class PolicyVariant(StrEnum):
+    CELL_MEMORY = "C2PA-F4"
+    CELL_MEMORY_HALF_TURN = "C2PA-F4-half-turn-reset"
     MAP_POOL = "C2PA-F2"
     MAP_POOL_V2 = "C2PA-F2-v2"
     ACTION_UNITS = "C2PA-A1"
@@ -34,6 +36,7 @@ class VariantSpec:
     value_units: bool = False
     map_pool: bool = False
     map_pool_scale: float = 1.0
+    cell_memory: str | None = None
 
 
 VARIANT_SPECS: dict[PolicyVariant, VariantSpec] = {
@@ -100,6 +103,10 @@ for variant, actor, critic in ((PolicyVariant.ACTION_UNITS, True, False),
         VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU],
         variant=variant, action_units=actor, value_units=critic,
     )
+
+for variant, mode in ((PolicyVariant.CELL_MEMORY, "carry"), (PolicyVariant.CELL_MEMORY_HALF_TURN, "half_turn_reset")):
+    VARIANT_SPECS[variant] = replace(VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU],
+                                     variant=variant, cell_memory=mode)
 
 RECURRENT_VARIANTS = tuple(variant for variant in PolicyVariant if VARIANT_SPECS[variant].is_recurrent)
 

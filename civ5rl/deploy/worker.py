@@ -123,6 +123,12 @@ def main(argv=None, *, root=ROOT):
     if args.mode == "profile":
         if kind != "rl01.ppo_after_target_bc" or not args.tuning_dir or not args.tuning_rollout:
             raise ValueError("Self-play profiling requires the PPO config, output directory and case carrier")
+        if cfg["experiment"].get("cell_memory_probe"):
+            return subprocess.run([
+                sys.executable, "-u", "tools/bench_rl.py", "cell-memory", "--config", args.config,
+                "--checkpoint", cfg["experiment"]["parent"], "--rollout", args.tuning_rollout,
+                "--out", args.tuning_dir, "--warmup", "3", "--steps", "5", "--trace-steps", "1",
+            ], cwd=root, check=False).returncode
         command = [
             sys.executable, "tools/bench_rl.py", "selfplay-profile", "--config", args.config,
             "--checkpoint", cfg["experiment"]["parent"], "--rollout", args.tuning_rollout,

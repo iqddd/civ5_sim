@@ -250,6 +250,19 @@ MSE должна строго снизиться, а EV должна быть н
 и потеря максимум 12 побед. `pilot-budget` для [полного профиля](../configs/rl-ppo-m6-f2-v2.json)
 сохраняет прогноз по R2–R3 и выдаёт профиль для запуска при прохождении обоих этапов.
 
+Для [пилота F4](../configs/rl-ppo-m6-f4-pilot.json) выполните
+`tools/run_ppo.py cell-memory-precheck --config PILOT_CONFIG`. Затем на
+отладочном профиле Vast используйте `package --extra-input artifacts/rl/ppo-m6-f2-pilot/rollouts/latest.pt`,
+`launch --mode profile` и `pull --keep-instance`. На одном минибатче измеряются
+три шага прогрева и пять шагов Adam для каждой модели, включая восстановление
+префиксов, затем отдельно пишутся трассы Kineto. Медианы, число решений
+и отношение времени F4/M6 находятся в `profiles/profile-N/summary.json`.
+После замера подготовьте отдельный deployment на RTX 5090 и выполните
+`launch --mode run --diagnostic-cpv2`. После выгрузки
+`tools/run_ppo.py cell-memory-pilot --config PILOT_CONFIG --out PILOT_RUN`
+записывает парные метрики и условия допуска в `derived/cell-memory-pilot.json`.
+При прохождении условий команда проводит 512 закреплённых пар на тренировочных мирах.
+
 Для [F2](../configs/rl-ppo-m6-f2.json) используйте трёхроллаутный
 [пилот](../configs/rl-ppo-m6-f2-pilot.json) с `--diagnostic-cpv2`, затем
 `pilot-report` и `pilot-budget` для полного профиля на 4 Mi. На каждой вехе

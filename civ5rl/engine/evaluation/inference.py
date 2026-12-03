@@ -47,14 +47,14 @@ class BatchedInference:
             bank = self.hidden_banks.get(member)
             if bank is None:
                 bank = self.hidden_banks[member] = RecurrentStates(
-                    policy.hidden_size, self.device, self.hidden_capacity
+                    policy.state_size, self.device, self.hidden_capacity
                 )
             return bank.gather(agents)
         return torch.cat(
             [
                 a.hidden
                 if a.hidden is not None
-                else torch.zeros(1, 1, policy.hidden_size, device=self.device)
+                else torch.zeros(1, 1, policy.state_size, device=self.device)
                 for a in agents
             ],
             dim=1,

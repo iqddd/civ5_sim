@@ -539,11 +539,13 @@ def verify_checkpoint_chain(directory, *, adam_offset=0, parent_checkpoint=None)
                             raise ValueError("Initial shared/actor Adam differs from parent")
             elif extension:
                 groups = initial["optimizer"]["param_groups"]
-                original = {**initial["optimizer"], "param_groups": groups[:-1]}
+                extras_count = len(extension.adam_groups)
+                original = {**initial["optimizer"], "param_groups": groups[:-extras_count]}
                 if not _equal(original, parent["optimizer"]):
                     raise ValueError("Initial inherited Adam differs from parent")
-                extra = groups[-1]
-                if extra.get("name") != extension.adam_group or any(i in original["state"] for i in extra["params"]):
+                extras = groups[-extras_count:]
+                if (tuple(g["name"] for g in extras) != extension.adam_groups
+                        or any(i in original["state"] for g in extras for i in g["params"])):
                     raise ValueError("Initial extension Adam group must be empty")
             else:
                 expected = parent["optimizer"]

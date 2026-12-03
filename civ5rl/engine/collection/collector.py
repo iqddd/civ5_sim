@@ -617,7 +617,7 @@ class Collector:
         start = perf_counter()
         log_probs_out: list[np.ndarray | None] = [None] * len(live)
         cpu_critic_values = np.zeros(len(live), dtype=np.float32)
-        old_hidden = np.zeros((len(live), policy.hidden_size), dtype=np.float32) if record_hidden else None
+        old_hidden = np.zeros((len(live), policy.state_size), dtype=np.float32) if record_hidden else None
         with torch.no_grad():
             clock, cuda_events = self._begin_forward(diag) if diag else (None, None)
             main_action_width = 0
@@ -651,10 +651,11 @@ class Collector:
                 slot_stop = slot_start + len(pos_list)
                 o_slots = slot_indices[slot_start:slot_stop] if hidden is not None else None
                 slot_start = slot_stop
-                h_opp = hidden.index_select(1, o_slots) if hidden is not None else None
+                opponent_bank = hidden[..., :opp_model.state_size] if hidden is not None else None
+                h_opp = opponent_bank.index_select(1, o_slots) if opponent_bank is not None else None
                 logits, _, next_hidden = opp_model(opp_batches[opp_id], h_opp, compute_value=False)
                 if next_hidden is not None:
-                    hidden.index_copy_(1, o_slots, next_hidden)
+                    opponent_bank.index_copy_(1, o_slots, next_hidden)
                 opp_lp = self._log_probs(logits, temperature=self.opponent_temperature)
                 outputs.append((pos_list, opp_lp))
             # Enqueue all policy forward passes before one host-synchronizing D2H copy.
@@ -820,7 +821,7 @@ class Collector:
 
         slots = [self._prepare_slot(spec, policy, reuse_encoded, worker_encoding) for spec in specs]
         hidden = (
-            torch.zeros((1, 2 * len(specs), policy.hidden_size), device=self.device)
+            torch.zeros((1, 2 * len(specs), policy.state_size), device=self.device)
             if policy.is_recurrent
             else None
         )
@@ -855,7 +856,7 @@ class Collector:
                 spec,
                 policy.variant,
                 reuse_encoded,
-                policy.hidden_size if policy.is_recurrent else 0,
+                policy.state_size if policy.is_recurrent else 0,
                 self.temperature,
                 record_hidden=self.record_hidden,
             ),

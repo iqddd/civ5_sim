@@ -360,7 +360,7 @@ def measure_replay(
     distance = getattr(cache, "_categorical_distance_runner", None) or categorical_distance
     for group_size, parts in _replay_groups(cache, sequences_per_batch):
         hidden = (
-            torch.zeros((1, group_size, policy.hidden_size), device=device) if policy.is_recurrent else None
+            torch.zeros((1, group_size, policy.state_size), device=device) if policy.is_recurrent else None
         )
         for batch, labels, lengths, slots, part_free in parts:
             if policy.spatial_cuda_graphs:

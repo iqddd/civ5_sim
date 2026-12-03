@@ -199,6 +199,7 @@ def package(
         "revision": fingerprint,
         "python": "3.13",
         "repositories": [{"repo": repo_spec, "commit": commit}],
+        "uv_shared_cache": True,
         "requirements": [f"{repo_name}/requirements-rl.txt"],
         "sync": input_sync,
     }
@@ -869,11 +870,12 @@ def pull(directory, *, delete_instance=False, transport=None):
         if mode == "profile":
             destination = directory / "profiles" / f"profile-{deployment['job']['operation']}"
             summary = _read(destination / "summary.json") if (destination / "summary.json").exists() else {}
+            traces = ("collection.kineto.json.gz", "ppo-epoch.kineto.json.gz", "ppo-step.kineto.json.gz")
+            if summary.get("kind") == "cell_memory_step":
+                traces = ("m6.kineto.json.gz", "f4.kineto.json.gz")
             profile_verified = (
                 exit_code == 0 and summary.get("protected_inputs_unchanged") is True
-                and all((destination / name).is_file() for name in (
-                    "collection.kineto.json.gz", "ppo-epoch.kineto.json.gz", "ppo-step.kineto.json.gz",
-                ))
+                and all((destination / name).is_file() for name in traces)
             )
             audit = None
         else:

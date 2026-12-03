@@ -14,7 +14,7 @@ from civ5rl.engine.ppo.core import encode_episode, episode_returns
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.experiments.imitation.helpers import isolated_rng
 from civ5rl.experiments.ppo.critic import batched_recurrent_features, cpv2_contact_mask, critic_statistics
-from civ5rl.protocols.ppo_after_target_bc import MSE_WITH_EV_FLOOR, PRESERVED_CRITIC_GATE, stage2_timing_profile
+from civ5rl.protocols.ppo_after_target_bc import MSE_WITH_EV_FLOOR, PRESERVED_CRITIC_GATE, RELATIVE_CRITIC_GATE, PRESERVED_CRITIC_RULES, stage2_timing_profile
 from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
 from civ5rl.provenance.identity import policy_hash
 from civ5rl.provenance.jsonl import read_jsonl
@@ -145,7 +145,7 @@ def record_pre_update(policy, episodes, config, out, device, rollout):
     key = str(rollout)
     if key in rows:
         return
-    if config.get("experiment", {}).get("pilot_critic_gate") == PRESERVED_CRITIC_GATE:
+    if config.get("experiment", {}).get("pilot_critic_gate") in PRESERVED_CRITIC_RULES:
         if rollout == 3:
             rows[key] = _preserved_critic(policy, episodes, config, out, device)
             write_json(path, rows)
@@ -238,7 +238,7 @@ def record_post_r3(session, monitor=None):
     policy, state, out = session.policy, session.state, session.out
     config = getattr(session, "config", {})
     if (config.get("ppo", {}).get("round_exchange_reward")
-            or (config.get("experiment", {}).get("pilot_critic_gate") == PRESERVED_CRITIC_GATE
+            or (config.get("experiment", {}).get("pilot_critic_gate") in PRESERVED_CRITIC_RULES
                 and not policy.variant_spec.action_units)):
         return
     if not (policy.variant_spec.action_context_pre_gelu and state["rollouts"] == 3 and state["phase"] == "collect"):
@@ -278,7 +278,7 @@ def pilot_report(out):
     rows = read_json(out / "diagnostic-rollouts.json")
     updates = read_jsonl(out / "updates.jsonl")
     config = read_json(out / "run.json")["config"]
-    if config.get("experiment", {}).get("pilot_critic_gate") == PRESERVED_CRITIC_GATE:
+    if config.get("experiment", {}).get("pilot_critic_gate") in PRESERVED_CRITIC_RULES:
         return _preserved_critic_pilot_report(out, rows, updates, config)
     first = read_json(out / "critic-preparation.json")
     if config.get("ppo", {}).get("round_exchange_reward"):
@@ -361,15 +361,19 @@ def _mse_ev_gate(before, after, *, rule=MSE_WITH_EV_FLOOR):
     def finite(value):
         return type(value) in (int, float) and isfinite(value)
 
-    if rule == PRESERVED_CRITIC_GATE:
+    if rule in PRESERVED_CRITIC_RULES:
         required = max(ev_before - 0.03, 0.35) if finite(ev_before) else None
+        relative = rule == RELATIVE_CRITIC_GATE
+        if relative and finite(ev_before):
+            required = ev_before - 0.03
         max_mse = mse_before + 0.005 if finite(mse_before) else None
         ev_ok = required is not None and finite(ev_after) and (
             ev_after >= required or isclose(ev_after, required, rel_tol=0, abs_tol=1e-15)
         )
         return {"rule": rule, "required_ev": required, "maximum_mse": max_mse,
                 "mse_passed": max_mse is not None and finite(mse_after) and mse_after <= max_mse,
-                "ev_passed": ev_ok}
+                "ev_passed": ev_ok or (relative and before.get("constant_return_mean_mse") == 0
+                                       and after.get("constant_return_mean_mse") == 0)}
     required = max(ev_before - 0.02, 0.48) if finite(ev_before) else None
     return {
         "rule": rule,
@@ -407,7 +411,7 @@ def _preserved_critic_pilot_report(out, rows, updates, config):
     baseline = config["experiment"].get("parent_label") or (
         "M5" if config["experiment"].get("primary_cpv2") == "cpv2.06" else "M4"
     )
-    gate = _mse_ev_gate(r3[baseline], r3["after_R2"], rule=PRESERVED_CRITIC_GATE)
+    gate = _mse_ev_gate(r3[baseline], r3["after_R2"], rule=config["experiment"]["pilot_critic_gate"])
     critic_ok = gate["mse_passed"] and gate["ev_passed"]
     checks = _pilot_update_checks(updates, config["experiment"]["pilot_min_accepted_steps"])
     if variant_spec(config["model"]["variant"]).map_pool:
@@ -447,9 +451,10 @@ def stage2_budget(out, config_path, config):
             or any(experiment[key] != pilot["experiment"][key] for key in keys)
             or stage2_timing_profile(pilot) != stage2_timing_profile(config)):
         raise ValueError("Pilot settings differ from the M5 stage 2 profile")
-    scaled_pool = experiment.get("model_extension") == "map_pool_v2"
+    cell_memory = experiment.get("model_extension") == "cell_memory_v1"
+    functional_pilot = cell_memory or experiment.get("model_extension") == "map_pool_v2"
     technical_pass = pilot_report(out)["passed"]
-    if "RTX 5090" not in run["GPU"] or (not technical_pass and not scaled_pool):
+    if "RTX 5090" not in run["GPU"] or (not technical_pass and not functional_pilot):
         raise ValueError("M5 stage 2 requires a passed RTX 5090 pilot for its active budget")
     rows = read_jsonl(out / "updates.jsonl")
     first, second, third = rows
@@ -491,8 +496,8 @@ def stage2_budget(out, config_path, config):
         "steady_collection_seconds": steady_collection, "steady_ppo_seconds": steady_ppo,
         "steady_kl_seconds": sum(row["ppo"]["kl_seconds"] for row in steady),
     }
-    if scaled_pool:
-        report_path = out / "derived/map-pool-pilot.json"
+    if functional_pilot:
+        report_path = out / "derived" / ("cell-memory-pilot.json" if cell_memory else "map-pool-pilot.json")
         report = read_json(report_path)
         if report["checkpoint_sha256"] != file_sha256(out / "checkpoints/update-0003.pt"):
             raise ValueError("Functional pilot report belongs to a different R3 checkpoint")

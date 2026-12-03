@@ -399,7 +399,7 @@ def prefixes(policy, cache: SequenceCache, spans, block_size=DEFAULT_PREFIX_BLOC
     if not policy.is_recurrent:
         return None
     forward = forward or policy.forward_sequences
-    hidden = torch.zeros((1, len(spans), policy.hidden_size), device=cache.device)
+    hidden = torch.zeros((1, len(spans), policy.state_size), device=cache.device)
     is_cuda = str(cache.device).startswith("cuda")
     for offset in range(0, max((start for _, start, _ in spans), default=0), block_size):
         active = [(slot, episode, start) for slot, (episode, start, _) in enumerate(spans) if start > offset]

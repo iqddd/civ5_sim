@@ -14,6 +14,11 @@ class ModelExtension:
     adam_group: str
     new_parameters: frozenset[str]
     zero_parameters: tuple[str, ...]
+    additional_adam_groups: tuple[str, ...] = ()
+
+    @property
+    def adam_groups(self):
+        return (self.adam_group, *self.additional_adam_groups)
 
     @property
     def adds_action_context(self):
@@ -21,6 +26,13 @@ class ModelExtension:
 
 
 _EXTENSIONS = {
+    "cell_memory_v1": ModelExtension(
+        "C2PA-pre-GELU", "C2PA-F4", "cell_memory",
+        frozenset(f"cell_memory.{name}" for name in (
+            "public.weight", "public.bias", "norm.weight", "direction",
+            "cell.weight_ih", "cell.bias_ih", "cell.weight_hh", "cell.bias_hh",
+        )) | {"memory_output.weight"}, ("memory_output.weight",), ("memory_output",),
+    ),
     "map_pool_v1": ModelExtension(
         "C2PA-pre-GELU", "C2PA-F2", "map_pool",
         frozenset(f"map_pool.{name}" for name in (

@@ -221,8 +221,11 @@ def recurrent_features(policy, episodes, device):
                 torch.compiler.cudagraph_mark_step_begin()
             part = encoded[start : start + 128]
             batch = batch_inputs(part, device, non_blocking=True, spatial_only=True)
-            _, context = policy.encode_spatial(batch, return_cells=False)
-            features, hidden = policy.sequence_memory(context, [len(part)], hidden)
+            if policy.variant_spec.cell_memory:
+                _, features, hidden = policy.cell_memory_features(batch, [len(part)], hidden)
+            else:
+                _, context = policy.encode_spatial(batch, return_cells=False)
+                features, hidden = policy.sequence_memory(context, [len(part)], hidden)
             # Own the host data: compiled/CUDA runners may reuse their buffers.
             yield episode_index, start, features.detach().cpu().clone()
 
@@ -236,7 +239,7 @@ def batched_recurrent_features(policy, episodes, device):
     for first in range(0, len(episodes), group_size):
         encoded = [encode_episode(ep, policy.variant) for ep in episodes[first : first + group_size]]
         hidden = (
-            torch.zeros((1, len(encoded), policy.hidden_size), device=device) if policy.is_recurrent else None
+            torch.zeros((1, len(encoded), policy.state_size), device=device) if policy.is_recurrent else None
         )
         for start in range(0, max(map(len, encoded)), block):
             parts = [(i, rows[start : start + block]) for i, rows in enumerate(encoded) if start < len(rows)]
@@ -252,12 +255,12 @@ def batched_recurrent_features(policy, episodes, device):
                 non_blocking=True,
                 spatial_only=not action_context,
             )
-            cells, context = policy.encode_spatial(batch, return_cells=action_context)
-            features, last = policy.sequence_memory(
-                context,
-                lengths,
-                hidden if slots is None else hidden.index_select(1, slots),
-            )
+            previous = hidden if slots is None else hidden.index_select(1, slots)
+            if policy.variant_spec.cell_memory:
+                cells, features, last = policy.cell_memory_features(batch, lengths, previous)
+            else:
+                cells, context = policy.encode_spatial(batch, return_cells=action_context)
+                features, last = policy.sequence_memory(context, lengths, previous)
             if slots is None:
                 hidden = last
             else:

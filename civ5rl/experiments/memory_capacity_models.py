@@ -8,7 +8,7 @@ from torch import nn
 from torch.nn import functional as F
 from torch.utils.checkpoint import checkpoint
 
-from civ5rl.core.model import HexNeighborGather
+from civ5rl.core.cell_memory import CellMemoryCore
 
 
 class CoordinateHead(nn.Module):
@@ -76,23 +76,14 @@ class ArmyMemory(nn.Module):
         return self.head(states)
 
 
-class CellMemory(nn.Module):
+class CellMemory(CellMemoryCore):
     def __init__(self, density=None):
         super().__init__()
-        self.public = nn.Linear(53, 32)
-        self.norm = nn.LayerNorm(32, bias=False)
-        self.direction = nn.Parameter(torch.empty(7, 32, 32))
-        nn.init.xavier_uniform_(self.direction.flatten(0, 1))
-        self.cell = nn.GRUCell(192, 32)
         self.head = CoordinateHead(32, density) if density is not None else None
         if self.head is None:
             self.head_weight = nn.Parameter(torch.empty(18, 32))
             nn.init.xavier_uniform_(self.head_weight)
             self.head_bias = nn.Parameter(torch.zeros(18))
-
-    def message(self, state, neighbors):
-        projected = F.linear(self.norm(state), self.direction.flatten(0, 1)).unflatten(-1, (7, 32))
-        return projected[:, :, 0] + HexNeighborGather.apply(projected, neighbors).sum(2)
 
     def block(self, state, x, public, geometry, neighbors, reset):
         b, t, n, _ = x.shape

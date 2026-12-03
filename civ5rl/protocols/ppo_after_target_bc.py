@@ -17,6 +17,8 @@ from civ5sim.engine import digest
 KIND = "rl01.ppo_after_target_bc"
 MSE_WITH_EV_FLOOR = "mse_with_ev_floor_v1"
 PRESERVED_CRITIC_GATE = "preserved_critic_v1"
+RELATIVE_CRITIC_GATE = "preserved_critic_relative_v1"
+PRESERVED_CRITIC_RULES = (PRESERVED_CRITIC_GATE, RELATIVE_CRITIC_GATE)
 
 
 def configure_pilot_namespaces(config):
@@ -45,8 +47,8 @@ def require_stage2_budget(config):
         raise ValueError("Use pilot-budget with the passed RTX 5090 pilot before M5 stage 2")
     path = ROOT / budget["path"]
     record = read_json(path)
-    if experiment.get("model_extension") == "map_pool_v2" and not record.get("eligible_for_full"):
-        raise ValueError("F2 v2 requires a passed functional pilot and paired training battles")
+    if experiment.get("model_extension") in ("map_pool_v2", "cell_memory_v1") and not record.get("eligible_for_full"):
+        raise ValueError("This extension requires a passed functional pilot and paired training battles")
     if (file_sha256(path) != budget["sha256"]
             or "RTX 5090" not in record["gpu"]
             or record["timing_profile"] != stage2_timing_profile(config)
@@ -102,7 +104,7 @@ def validate_profile(config):
     ):
         raise ValueError(f"{profile} requires terminal GAE(1, 0.99) and the preserved critic")
     critic_gate = experiment.get("pilot_critic_gate")
-    preserved_pilot = critic_gate == PRESERVED_CRITIC_GATE and positive_draw
+    preserved_pilot = critic_gate in PRESERVED_CRITIC_RULES and positive_draw
     pilot_steps = experiment.get("pilot_min_accepted_steps")
     if pilot_steps is not None and (
         not experiment.get("pilot_only") or not (shaping or preserved_pilot)
@@ -125,7 +127,7 @@ def validate_profile(config):
         raise ValueError("Initial value handling is incompatible with the parent optimizer")
     extension = model_extension(config)
     value_mode = ("adapt_parent_first_rollout", "reset_then_preserve") if experiment.get("three_opponent_evaluation") else ("preserve_parent", "preserve")
-    if extension and extension.adam_group in ("action_units", "map_pool"):
+    if extension and extension.adam_group in ("action_units", "map_pool", "cell_memory"):
         value_mode = ("preserve_parent", "preserve")
     if extension and extension.adds_action_context and (
         config["model"]["variant"] != extension.child or not inherited
@@ -137,7 +139,7 @@ def validate_profile(config):
     eps = config["optimizer"].get("group_eps", {})
     available = set(experiment.get("parent_optimizer_counters") or {})
     if extension:
-        available.add(extension.adam_group)
+        available.update(extension.adam_groups)
     if eps.keys() - available or any(not math.isfinite(v) or v <= 0 for v in eps.values()):
         raise ValueError("Invalid PPO Adam group epsilon")
     if set(lrs) - set(GROUP_ORDER) or any(
