@@ -24,7 +24,82 @@ def checked(path, expected):
     return path
 
 
+def validation_stop(out, cfg, selected):
+    """Reconstruct the terminal stability decision directly from both grids."""
+    from civ5rl.experiments.memory_capacity_metrics import ARMS
+
+    if selected["accepted"] or selected["plan_sha256"] != file_sha256(out / "plan.json"):
+        raise ValueError("Validation stop requires the frozen plan and a failed stability gate")
+    if any((out / name).exists() for name in ("test-timing.json", "test-predictions.npz")):
+        raise ValueError("Test evidence exists for a validation-only decision")
+    grids, errors = {}, {}
+    for decay, rates in ((False, cfg["rates"]), (True, cfg["fallback_rates"])):
+        schedule = "fallback" if decay else "base"
+        scores = {}
+        errors[schedule] = {}
+        for form, mode in ARMS:
+            values = []
+            slice_ce = []
+            for seed in cfg["seeds"]:
+                key = f"{form}_{mode}_{seed}"
+                trials = []
+                for lr in rates:
+                    trial = read_json(out / "fits" / f"{key}_{lr}_{int(decay)}.json")
+                    curve = trial["curve"]
+                    if len(curve) != cfg["epochs"] or min(row["J"] for row in curve) != trial["J"]:
+                        raise ValueError("Incomplete validation grid")
+                    trials.append(trial)
+                best = min(trials, key=lambda x: (x["J"], x["lr"], x["epoch"]))
+                if decay:
+                    if selected["models"][key] != {k: v for k, v in best.items() if k != "curve"}:
+                        raise ValueError("Validation selection differs from the saved curves")
+                    checked(out / best["weights"], best["sha256"])
+                values.append(best["J"])
+                slice_ce.append(best["curve"][best["epoch"] - 1]["validation_ce"])
+            scores[f"{form}_{mode}"] = max(values) - min(values)
+            errors[schedule][f"{form}_{mode}"] = np.mean(slice_ce, axis=0).tolist()
+        if max(scores.values()) <= 0.05:
+            raise ValueError("A stable grid cannot yield a validation stop")
+        grids[schedule] = scores
+    if selected["spreads"] != grids["fallback"]:
+        raise ValueError("Incorrect saved validation spreads")
+    return dict(
+        selected="unstable_validation",
+        spreads=grids,
+        validation_ce=errors,
+        selected_sha256=file_sha256(out / "selected.json"),
+    )
+
+
 def report(result, out):
+    if result["selected"] == "unstable_validation":
+        lines = [
+            "# Разброс результатов по seed",
+            "",
+            "На повторной сетке превышен допуск 0,05 ната по validation J. Тестовые миры закрыты.",
+            "",
+            "| Плечо | Исходная сетка | Повторная сетка |",
+            "|---|---:|---:|",
+        ]
+        for arm, value in result["spreads"]["base"].items():
+            lines.append(f"| {arm} | {value:.4f} | {result['spreads']['fallback'][arm]:.4f} |")
+        lines += [
+            "",
+            "Кросс-энтропия на шести валидационных мирах, усреднённая по трём seed "
+            "после выбора эпохи и LR. Меньшее значение соответствует более точной локализации.",
+            "",
+            "| Плечо | D1/контакт, исходная | D2/стёртый след, исходная | D1, повторная | D2, повторная |",
+            "|---|---:|---:|---:|---:|",
+        ]
+        ce = result["validation_ce"]
+        for arm, initial in ce["base"].items():
+            lines.append(
+                "| " + " | ".join([arm, *[f"{v:.4f}" for v in (*initial, *ce["fallback"][arm])]]) + " |"
+            )
+        with atomic_output(out / "report.md") as tmp:
+            tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return
+
     def fmt(m):
         bounds = [m["point"], *m["ci975"]]
         return "—" if None in bounds else "{:.3f} [{:.3f}, {:.3f}]".format(*bounds)
@@ -105,21 +180,18 @@ def run(cfg, phase, out):
                 write_json(out / (name + "-timing.json"), timings)
                 return rows
 
-            if phase == "train":
-                if not (out / "selected.json").exists():
-                    fit(
-                        parent,
-                        data("train", ["train"]),
-                        data("validation", ["validation"]),
-                        cfg,
-                        out,
-                        monitor,
-                    )
-                if not read_json(out / "selected.json")["accepted"]:
-                    raise ValueError("Seed stability gate failed; test remains sealed")
-                return
+            if phase == "train" and not (out / "selected.json").exists():
+                fit(parent, data("train", ["train"]), data("validation", ["validation"]), cfg, out, monitor)
             selected = read_json(out / "selected.json")
-            if not selected["accepted"] or selected["plan_sha256"] != file_sha256(out / "plan.json"):
+            if not selected["accepted"]:
+                result = validation_stop(out, cfg, selected)
+                report(result, out)
+                write_json(done, result)
+                write_json(out / "status.json", dict(status="complete", outcome=result["selected"]))
+                return
+            if phase == "train":
+                return
+            if selected["plan_sha256"] != file_sha256(out / "plan.json"):
                 raise ValueError("Test requires a stable validation selection from the same plan")
             rows = data("test", ["test", "reserve"])
             scores = {}
@@ -172,6 +244,10 @@ def audit(out, plan):
             and len(r["measurements"]) == 6
             and r["estimated_seconds"] > 0
         )
+    elif not read_json(out / "selected.json")["accepted"]:
+        result = validation_stop(out, plan["config"], read_json(out / "selected.json"))
+        # A stopped worker may have published the selection before its terminal report.
+        ok = not (out / "result.json").exists() or read_json(out / "result.json") == result
     else:
         s, r = read_json(out / "selected.json"), read_json(out / "result.json")
         ok = (

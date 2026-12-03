@@ -759,7 +759,9 @@ python tools/bench_rl.py comparison-collection --run RUN --config CONFIG --out O
 `evaluate` с `configs/rl-m6-memory-capacity.json`. Обе команды используют
 исходный архив M6 и зафиксированные ориентиры предыдущей проверки. Выбор
 весов и разброс трёх seed находятся в `selected.json`, парные контрасты
-по мирам — в `report.md`. Удалённый режим `run` выбирает фазы по конфигу.
+по мирам — в `report.md`. При превышении допуска по разбросу на повторной
+сетке отчёт содержит результаты валидации, а тестовые миры остаются закрытыми.
+Удалённый режим `run` выбирает фазы по конфигу.
 
 Для проверки знания скрытых позиций на сохранённых границах M6 используйте
 `python tools/run_comparison.py resume --config configs/rl-m6-hidden-enemy-probe.json`.

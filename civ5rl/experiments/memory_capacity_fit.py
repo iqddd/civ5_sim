@@ -145,5 +145,3 @@ def fit(parent, train, val, cfg, out, monitor):
             accepted=accepted, spreads=spreads, models=selection, plan_sha256=file_sha256(out / "plan.json")
         ),
     )
-    if not accepted:
-        raise ValueError("Validation seed spread exceeds 0.05 nats after the fallback schedule")
