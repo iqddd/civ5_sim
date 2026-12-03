@@ -104,7 +104,7 @@ def _compute_evaluation_slices(
     return slices
 
 
-def evaluate_target_scale(config, plan, out, path, purpose, *, opponent="cp"):
+def evaluate_target_scale(config, plan, out, path, purpose, *, opponent="cp", case_task=target_scale_evaluation_task):
     from civ5rl.engine.evaluation.executor import evaluation_precision
 
     with evaluation_precision():
@@ -146,7 +146,7 @@ def _evaluate_target_scale(config, plan, out, path, purpose, *, opponent="cp"):
     inference_statistics = None
     if runtime.device == "cuda" and tasks:
         executor = evaluation_executor.EvaluationExecutor(checkpoint_arg, runtime)
-        for count, _ in enumerate(executor.run(target_scale_evaluation_task, tasks), 1):
+        for count, _ in enumerate(executor.run(case_task, tasks), 1):
             if count % workers == 0 or count == len(tasks):
                 print(
                     f"Evaluation {purpose}: {count}/{len(tasks)} new matches",
@@ -157,7 +157,7 @@ def _evaluate_target_scale(config, plan, out, path, purpose, *, opponent="cp"):
         with evaluation_executor.evaluation_worker_pool(workers) as executor:
             run_chunked_pool(
                 executor,
-                target_scale_evaluation_task,
+                case_task,
                 tasks,
                 workers,
                 lambda count: print(

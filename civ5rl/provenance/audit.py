@@ -357,6 +357,9 @@ def verify_checkpoint_chain(directory, *, adam_offset=0, parent_checkpoint=None)
             if not name.startswith("value.")
         ]
         groups = value["optimizer"]["param_groups"]
+        if value.get("config", {}).get("optimizer", {}).get("group_eps"):
+            from civ5rl.engine.ppo.adam import check_group_eps
+            check_group_eps(value["config"], groups)
         ids = [index for group in groups for index in group["params"]]
         from civ5rl.engine.ppo.adam import uses_grouped_adam
         adapting = uses_grouped_adam(value.get("config", {}))

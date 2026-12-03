@@ -72,6 +72,20 @@ def group_lr(config, name):
     return settings.get("group_lrs", {}).get(name, settings["lr"])
 
 
+def group_eps(config, name):
+    settings = config["optimizer"]
+    return settings.get("group_eps", {}).get(name, settings["eps"])
+
+
+def check_group_eps(config, groups):
+    overrides = config["optimizer"].get("group_eps", {})
+    if overrides.keys() - {g.get("name") for g in groups}:
+        raise ValueError("Adam epsilon override names an absent group")
+    for group in groups:
+        if group["eps"] != group_eps(config, group.get("name")):
+            raise ValueError(f"Adam epsilon differs for {group.get('name')}")
+
+
 def grouped_optimizer(policy, config, device):
     settings = config["optimizer"]
     named = list(policy.named_parameters())
@@ -85,6 +99,7 @@ def grouped_optimizer(policy, config, device):
                 "name": name,
                 "parameter_names": [n for n, _ in members],
                 "lr": group_lr(config, name),
+                "eps": group_eps(config, name),
             }
         )
     return torch.optim.Adam(

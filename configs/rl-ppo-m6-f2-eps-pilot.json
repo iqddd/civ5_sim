@@ -1,0 +1,20 @@
+{
+  "base_config": "configs/rl-ppo-m6-f2-pilot.json",
+  "output": "artifacts/rl/ppo-m6-f2-eps-pilot",
+  "optimizer": {"group_eps": {"map_pool": 0.000001}},
+  "experiment": {
+    "map_pool_case_set_hash": "87e86dd558b3bc3727eb7c5cce4646ef08e197247b494693147433f5ba9f35df",
+    "map_pool_probe": {
+      "reference": "artifacts/rl/ppo-m6-f2-pilot",
+      "rollout_sha256": "f4e457269197e1d3f84aac3bf085d935801820e927914624f358c37faf1f8186",
+      "r3_sha256": "61e978315faecbdee097cb5714edb8b638a623b17bde44c8f01a8109c1ec40e6",
+      "initial_sha256": "b9b16514519edb6a9f1a99ce07c5147dd413687c96e816c4eff4eb250ba333da",
+      "initial_policy_hash": "f6ba6f5f9afbfff73ebd41f2dc8174d1070d0587a38bbc26585bbe64e7aa3d1c",
+      "preparation": "artifacts/preparations/m6-f2-eps-pilot",
+      "namespace": "m6_f2_eps_paired_training_v1",
+      "min_tv": 0.0025,
+      "min_tv_lower_exclusive": 0.001,
+      "min_switch_rate": 0.002
+    }
+  }
+}

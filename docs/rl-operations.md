@@ -231,6 +231,15 @@ MSE должна строго снизиться, а EV должна быть н
 
 ### Восстановление и завершение
 
+Для [пилота ε группы map_pool](../configs/rl-ppo-m6-f2-eps-pilot.json)
+сначала выполните `python tools/run_ppo.py map-pool-precheck --config CONFIG` на машине
+с архивом прежнего пилота F2. Команда фиксирует 512 пар на учебных мирах и
+проверяет абляцию на прежнем R3. Проведите три роллаута через обычный
+`launch --mode run --diagnostic-cpv2`. После выгрузки выполните
+`python tools/run_ppo.py map-pool-pilot --config CONFIG` на той же машине, что и precheck.
+Команда публикует `derived/map-pool-pilot.json`. Если пройдены все пороги,
+она разыгрывает зафиксированные пары и дополняет результат.
+
 Для [F2](../configs/rl-ppo-m6-f2.json) используйте трёхроллаутный
 [пилот](../configs/rl-ppo-m6-f2-pilot.json) с `--diagnostic-cpv2`, затем
 `pilot-report` и `pilot-budget` для полного профиля на 4 Mi. На каждой вехе

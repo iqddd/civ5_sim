@@ -19,6 +19,15 @@ MSE_WITH_EV_FLOOR = "mse_with_ev_floor_v1"
 PRESERVED_CRITIC_GATE = "preserved_critic_v1"
 
 
+def configure_pilot_namespaces(config):
+    exp = config["experiment"]
+    exp["diagnostic_training_only"] = True
+    for key in exp:
+        if key.endswith("_namespace"):
+            exp[key] += "_diagnostic"
+    config["self_play"]["namespace"] += "_diagnostic"
+
+
 def stage2_timing_profile(config):
     keys = ("ppo", "optimizer", "critic", "policy_temperature", "collection",
             "performance", "model", "environment", "teacher_search")
@@ -123,6 +132,12 @@ def validate_profile(config):
     ):
         raise ValueError("C2PA requires the configured value handoff and named parent Adam groups")
     lrs = config["optimizer"].get("group_lrs", {})
+    eps = config["optimizer"].get("group_eps", {})
+    available = set(experiment.get("parent_optimizer_counters") or {})
+    if extension:
+        available.add(extension.adam_group)
+    if eps.keys() - available or any(not math.isfinite(v) or v <= 0 for v in eps.values()):
+        raise ValueError("Invalid PPO Adam group epsilon")
     if set(lrs) - set(GROUP_ORDER) or any(
         not math.isfinite(lr) or lr <= 0 for lr in lrs.values()
     ):

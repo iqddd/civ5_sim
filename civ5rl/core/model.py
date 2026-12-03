@@ -974,17 +974,23 @@ class Policy(nn.Module):
                 )
             else:
                 x = self.unit_attention(x, batch["cells"], batch["neighbors"], mask, keys)
+        map_pool = self.map_pool if self.variant_spec.map_pool else None
+        return x, self.map_context(x, batch, map_pool)
+
+    def map_context(self, x, batch, map_pool):
+        """Assemble the recurrent input from post-trunk cells and public context."""
+        mask = batch["cell_mask"]
         mean = x.sum(1) / mask.sum(1, keepdim=True)
         masked = x.masked_fill(~mask.unsqueeze(-1), -torch.inf)
         maximum = MapMaximum.apply(masked) if self.maximum_routing else masked.max(1).values
-        if self.variant_spec.map_pool:
-            summary = torch.cat((mean, maximum), -1) + self.map_pool(x, mask)
+        if map_pool is not None:
+            summary = torch.cat((mean, maximum), -1) + map_pool(x, mask)
             parts = (summary, batch["globals"], batch["previous"])
         else:
             parts = (mean, maximum, batch["globals"], batch["previous"])
         with torch.autocast(x.device.type, enabled=False):
             context_embedding = self.context(torch.cat(parts, -1).float())
-        return x, context_embedding
+        return context_embedding
 
     def heads(self, batch, x, h, *, compute_value=True, return_value_features=False, return_actions=False,
               ablate_command_units=False):

@@ -11,6 +11,7 @@ from civ5rl.core.model import Policy
 from civ5rl.core.preview import ModelExtension, model_extension
 from civ5rl.engine.ppo.adam import (
     adapts_value,
+    check_group_eps,
     group_lr,
     grouped_optimizer,
     optimizer_for,
@@ -136,6 +137,7 @@ def load_initial_optimizer(policy: Policy, saved: dict[str, Any], config: dict[s
                 extra["fused"] = config["performance"].get("fused_adam", False)
         source["param_groups"].extend(extras)
     optimizer.load_state_dict(source)
+    check_group_eps(config, optimizer.param_groups)
     assert_equal(optimizer.state_dict(), source)
     expected = int(experiment["parent_optimizer_steps"])
     if not origins and saved["state"]["optimizer_steps"] != expected:
@@ -150,9 +152,8 @@ def load_initial_optimizer(policy: Policy, saved: dict[str, Any], config: dict[s
         name = group.get("name", "shared_actor")
         if not is_new and group["lr"] != (parent_lr if parent_group_lrs is None else parent_group_lrs[name]):
             raise ValueError(f"Parent Adam lr differs from experiment for {name}")
-        for option in ("eps", "weight_decay"):
-            if group[option] != config["optimizer"][option]:
-                raise ValueError(f"Parent Adam {option} differs from experiment")
+        if group["weight_decay"] != config["optimizer"]["weight_decay"]:
+            raise ValueError("Parent Adam weight_decay differs from experiment")
         if tuple(group["betas"]) != tuple(config["optimizer"]["betas"]):
             raise ValueError("Parent Adam betas differ from experiment")
         group["lr"] = group_lr(config, name)

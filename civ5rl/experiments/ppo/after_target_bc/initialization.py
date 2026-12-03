@@ -154,6 +154,9 @@ def initialize(config: dict[str, Any], out: Path) -> dict[str, Any]:
     torch_seed = seed_for(seed, 0, "torch", namespace=experiment["torch_namespace"]) if inherited else seed
     configure(torch_seed, "cpu")
     policy = make_policy(config, "cpu")
+    probe = experiment.get("map_pool_probe")
+    if probe and policy_hash(policy.state_dict()) != probe["initial_policy_hash"]:
+        raise ValueError("Initial F2 weights differ from the paired pilot checkpoint")
     saved = torch.load(parent, map_location="cpu", weights_only=False)
     if inherited and saved["identity"].get("run_id") != parent_record["run_id"]:
         raise ValueError("Parent checkpoint and final run lineage differ")

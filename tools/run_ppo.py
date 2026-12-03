@@ -18,7 +18,8 @@ os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("prepare", "train", "evaluate", "report", "run", "pause", "resume",
-                                          "prepare-carrier", "pilot-report", "pilot-budget", "map-pool-diagnostics"))
+                                          "prepare-carrier", "pilot-report", "pilot-budget", "map-pool-diagnostics",
+                                          "map-pool-precheck", "map-pool-pilot"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--max-updates", type=int)
@@ -36,6 +37,17 @@ def main(argv=None):
 
     config = load_config(ROOT / args.config)
     kind = config.get("kind")
+    if args.phase in ("map-pool-precheck", "map-pool-pilot"):
+        if not config["experiment"].get("map_pool_probe"):
+            parser.error("A fixed map_pool pilot probe is required")
+        from civ5rl.experiments.map_pool_pilot import prepare, finish
+        if args.phase == "map-pool-precheck":
+            result = prepare(config, args.device)
+            print(json.dumps(result["reference"]["uniform"], indent=2))
+        else:
+            result = finish(config, args.out or ROOT / config["output"], args.device, args.evaluation_workers)
+            print(json.dumps(result["gates"], indent=2))
+        return
     if args.phase == "map-pool-diagnostics":
         if not config["experiment"].get("matched_control") or args.milestone is None:
             parser.error("map-pool-diagnostics requires a matched control and --milestone")
@@ -96,11 +108,7 @@ def main(argv=None):
             args.out is None or args.out.resolve() == (ROOT / config["output"]).resolve()
         ):
             parser.error("Use the separate pilot configuration or an explicit isolated --out")
-        config["experiment"]["diagnostic_training_only"] = True
-        for key, value in config["experiment"].items():
-            if key.endswith("_namespace"):
-                config["experiment"][key] = value + "_diagnostic"
-        config["self_play"]["namespace"] += "_diagnostic"
+        protocol.configure_pilot_namespaces(config)
     elif config.get("experiment", {}).get("pilot_only") and args.phase in ("run", "train", "resume", "evaluate"):
         parser.error("The pilot configuration requires --diagnostic-cpv2 for execution")
     if args.continue_after_dual_target and (args.phase != "resume" or args.diagnostic_cpv2):

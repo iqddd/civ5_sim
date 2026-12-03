@@ -136,5 +136,8 @@ def restore(path, policy, optimizer, shuffle_rng, config, identity):
         raise ValueError("Resume config/run/data identity mismatch")
     policy.load_state_dict(value["model"])
     optimizer.load_state_dict(value["optimizer"])
+    if config.get("optimizer", {}).get("group_eps"):
+        from civ5rl.engine.ppo.adam import check_group_eps
+        check_group_eps(config, optimizer.param_groups)
     restore_rng(value, shuffle_rng)
     return value["state"]
