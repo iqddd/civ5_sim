@@ -1,0 +1,149 @@
+"""Rebuild public M6 decision sequences and independent organizer sector labels."""
+
+import pickle
+import sqlite3
+import zlib
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from itertools import chain
+from time import perf_counter
+
+import numpy as np
+import torch
+
+from civ5rl.core.context import context_from_spec
+from civ5rl.core.model import batch_inputs
+from civ5rl.core.observation import ObservationEncoder, public_decision_actions
+from civ5rl.experiments.hidden_enemy_corpus import geometry, sector_ids
+from civ5sim.engine import Battle, action_value
+
+
+def replay(blob):
+    saved = pickle.loads(zlib.decompress(blob))
+    case = saved["case"]
+    encoder = ObservationEncoder(context_from_spec(case), saved["encoder"].variant)
+    side = encoder.side
+    m = encoder.map
+    q, r, _ = geometry(m["width"], m["height"], m["row_parity"])
+    encoded, sectors, counts = [], [], []
+    with Battle(case["scenario"]) as battle:
+        acting = case["scenario"].get("active_side", 0)
+        for command in chain(saved["env"]["history"], (None,)):
+            if acting == side:
+                obs = battle.observe(side)
+                actions = public_decision_actions(battle, obs, attack_preview=True)
+                encoded.append(encoder.encode(obs, actions))
+                own = [u["tile"] for u in obs["units"] if u["side"] == side]
+                sector = sector_ids(q, r, own, [3, 6])
+                sectors.append(sector.astype(np.uint8))
+                hidden = [
+                    u.tile
+                    for u in battle._units()
+                    if u.side != side and u.hp > 0 and not obs["visibility"][u.tile]
+                ]
+                counts.append(np.bincount(sector[hidden], minlength=18))
+                if command is not None:
+                    encoder.remember_action(action_value(command), obs)
+            if command is None:
+                if acting != side or battle.state_digest() != saved["boundary"]:
+                    raise ValueError("Archived commands did not reach the learner's boundary")
+                visible = {u["id"] for u in obs["units"] if u["side"] != side}
+                cleared = bool(encoder.seen_enemies.keys() - visible - encoder.contacts.keys())
+                saved_encoded = saved["encoder"].encode(obs, actions)
+                if any(
+                    not np.array_equal(v, getattr(saved_encoded, k)) for k, v in vars(encoded[-1]).items()
+                ):
+                    raise ValueError("Replayed public encoder differs from the archived boundary")
+                break
+            if not battle.step(command).ok:
+                raise ValueError("Invalid archived command")
+            if command["kind"] == "end_turn":
+                acting = 1 - acting
+    return encoded, dict(
+        sector=np.stack(sectors),
+        counts=np.asarray(counts, np.uint8),
+        neighbors=encoder.neighbors,
+        cleared=cleared,
+    )
+
+
+@torch.no_grad()
+def extract(db_path, slots, policy, workers):
+    """Process bounded groups; keep the FP32 trunk cache in host RAM for this phase."""
+    start = perf_counter()
+    times = defaultdict(float)
+    rows = []
+    with (
+        closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db,
+        ThreadPoolExecutor(workers) as pool,
+    ):
+        for i in range(0, len(slots), 12):
+            group = slots[i : i + 12]
+            t = perf_counter()
+            blobs = [
+                db.execute("select snapshot from positions where slot=?", (s["id"],)).fetchone()[0]
+                for s in group
+            ]
+            sequences = list(pool.map(replay, blobs))
+            times["public_replay"] += perf_counter() - t
+            t = perf_counter()
+            frames = [e for seq, _ in sequences for e in seq]
+            # Batch across short prefixes while preserving native map sizes in the cache.
+            embeddings = []
+            for j in range(0, len(frames), 64):
+                items = frames[j : j + 64]
+                batch = batch_inputs(items, "cuda", spatial_only=True, compact_units=True)
+                x, _ = policy.encode_spatial(batch)
+                embeddings.extend(a[: len(e.cells)].clone() for a, e in zip(x.cpu(), items, strict=True))
+            times["trunk"] += perf_counter() - t
+            offset = 0
+            for slot, (seq, row) in zip(group, sequences, strict=True):
+                length = len(seq)
+                row.update(
+                    slot=slot,
+                    x=torch.stack(embeddings[offset : offset + length]),
+                    public=np.stack([np.concatenate((e.globals, e.previous)) for e in seq]),
+                )
+                for k in ("public", "counts", "neighbors", "sector"):
+                    row[k] = torch.from_numpy(row[k])
+                rows.append(row)
+                offset += length
+    return rows, dict(
+        times, total=perf_counter() - start, prefixes=len(rows), frames=sum(len(row["x"]) for row in rows)
+    )
+
+
+def verify_anchors(rows, reference):
+    with np.load(reference) as old:
+        slots, counts, cleared = old["slot"], old["counts"], old["cleared"]
+    at = {int(k): i for i, k in enumerate(slots)}
+    for row in rows:
+        i = at[row["slot"]["id"]]
+        if bool(cleared[i]) != row["cleared"] or not np.array_equal(counts[i], row["counts"][-1].numpy()):
+            raise ValueError("Anchor labels or cleared mask differ from the frozen probe")
+
+
+def batches(rows, seed, batch_size):
+    """Group similar lengths on one map size, then shuffle the prefix minibatches."""
+    rng = np.random.default_rng(seed)
+    buckets = defaultdict(list)
+    for row in rows:
+        length, cells = row["x"].shape[:2]
+        buckets[cells, (length - 1).bit_length()].append(row)
+    result = []
+    for group in buckets.values():
+        group = [group[i] for i in rng.permutation(len(group))]
+        result.extend(group[j : j + batch_size] for j in range(0, len(group), batch_size))
+    return [result[i] for i in rng.permutation(len(result))]
+
+
+def collate(rows, device="cuda"):
+    # There is no spatial padding within a batch. All padded time steps are tails.
+    pad = torch.nn.utils.rnn.pad_sequence
+    result = {
+        k: pad([r[k] for r in rows], batch_first=True).to(device) for k in ("x", "public", "sector", "counts")
+    }
+    result["neighbors"] = torch.stack([r["neighbors"] for r in rows]).to(device)
+    result["lengths"] = [len(r["x"]) for r in rows]
+    return result

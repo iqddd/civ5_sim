@@ -250,6 +250,12 @@ def stage_inputs(
         parent = cfg["parents"][0]
         manifest = str(PurePosixPath(cfg["source_run"]) / "manifest.json")
     parent = parent or cfg.get("parent") or experiment.get("parent")
+    memory_probe = cfg.get("kind") == "rl01.memory_capacity"
+    if memory_probe:
+        manifest = str(PurePosixPath(cfg["source"]) / "plan.json")
+        extra_inputs = [*extra_inputs, str(PurePosixPath(cfg["source"]) / "positions.sqlite")]
+        if not cfg.get("pilot"):
+            extra_inputs.extend(str(PurePosixPath(cfg["reference"]) / f) for f in cfg["reference_hashes"])
     manifest = (
         manifest or cfg.get("target_manifest") or experiment.get("parent_manifest")
     )
@@ -326,7 +332,7 @@ def stage_inputs(
         names.extend(_open_maps(_read(root / "artifacts/rl/corpus/manifest.json")))
     if cfg.get("kind") in ("rl01.frozen_critic_probe", "rl01.position_value"):
         names.extend(entry["path"] for entry in _read(root / manifest)["base"]["maps"] if entry["split"] == "train")
-    elif cfg.get("kind") != "rl01.temperature_turn_diagnostic":
+    elif not memory_probe and cfg.get("kind") != "rl01.temperature_turn_diagnostic":
         names.extend(_open_maps(_read(root / _relative_file(root, manifest))))
 
     resolved_inputs = sorted({_relative_file(root, name) for name in names})

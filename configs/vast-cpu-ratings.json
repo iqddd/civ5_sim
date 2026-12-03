@@ -5,6 +5,12 @@
   "preferred_machine_id": 154209,
   "processors": [
     {
+      "name": "12th Gen Core™ i9-12900",
+      "single_thread": 4002,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpu=Intel+Core+i9-12900&id=4729",
+      "provenance": "PassMark Single Thread, 2026-12-03"
+    },
+    {
       "name": "AMD EPYC 9B14 96-Core Processor",
       "single_thread": 2886,
       "source": "https://www.cpubenchmark.net/single-thread/server",

@@ -108,10 +108,12 @@ def main(argv=None, *, root=ROOT):
         revision = record_host_resume(output, args.host_resume_id, args.host_resume_reason)
         print(json.dumps({"host_resume": revision}), flush=True)
 
-    if kind in {"rl01.frozen_critic_probe", "rl01.position_value"}:
+    if kind in {"rl01.frozen_critic_probe", "rl01.position_value", "rl01.memory_capacity"}:
         if not (output / "machine.json").exists():
             _write(output / "machine.json", {"hardware": hardware()})
         phases = ("resume",) if kind == "rl01.position_value" else ("train", "evaluate")
+        if kind == "rl01.memory_capacity" and cfg.get("pilot"):
+            phases = ("precheck",)
         for phase in phases:
             code = subprocess.run([sys.executable, "-u", "tools/run_comparison.py", phase, "--config",
                                    args.config], cwd=root, check=False).returncode

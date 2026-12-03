@@ -100,6 +100,18 @@ def main():
     started = perf_counter()
     config = json.loads(args.config.read_text(encoding="utf-8"))
     kind = config.get("kind")
+    if kind == "rl01.memory_capacity":
+        from civ5rl.deploy.remote import _resolve_config
+        from civ5rl.experiments.memory_capacity import run
+
+        config, _ = _resolve_config(ROOT, args.config.resolve().relative_to(ROOT).as_posix())
+        if args.phase not in ("precheck", "train", "evaluate"):
+            parser.error("memory capacity supports precheck, train and evaluate")
+        if config.get("pilot") and args.phase != "precheck":
+            parser.error("the pilot config only supports precheck")
+        if args.phase == "precheck" and not config.get("pilot"):
+            _check_output(parser, args, config)
+        return run(config, args.phase, (args.out or ROOT / config["output"]).resolve())
     if kind == "rl01.hidden_enemy_probe":
         from civ5rl.experiments.hidden_enemy_probe import run
 

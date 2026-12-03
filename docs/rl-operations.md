@@ -752,6 +752,15 @@ python tools/bench_rl.py comparison-collection --run RUN --config CONFIG --out O
 
 ## Локальная проверка голов M6
 
+Для проверки переноса публичной истории запускайте
+`python tools/run_comparison.py precheck --config configs/rl-m6-memory-capacity-pilot.json`.
+Пилот измеряет шесть плеч на префиксах исходных боёв и сохраняет прогноз
+времени в `pilot.json`. Для полного опыта используйте `train` и затем
+`evaluate` с `configs/rl-m6-memory-capacity.json`. Обе команды используют
+исходный архив M6 и зафиксированные ориентиры предыдущей проверки. Выбор
+весов и разброс трёх seed находятся в `selected.json`, парные контрасты
+по мирам — в `report.md`. Удалённый режим `run` выбирает фазы по конфигу.
+
 Для проверки знания скрытых позиций на сохранённых границах M6 используйте
 `python tools/run_comparison.py resume --config configs/rl-m6-hidden-enemy-probe.json`.
 Локальная GPU извлекает публичные представления. Линейные зонды подбираются в FP64

@@ -25,6 +25,7 @@ from civ5rl.deploy.remote import (
 from civ5rl.engine.runtime.control import RunLock
 
 CAPABILITIES = {
+    "rl01.memory_capacity": {"run", "resume"},
     "rl01.position_value": {"run", "resume"},
     "rl01.frozen_critic_probe": {"run", "resume"},
     "rl01.rollout_comparison_collection": {"run", "tune", "resume"},
@@ -40,7 +41,7 @@ CAPABILITIES = {
     "rl01.cp_imitation_target_scale": {"run"},
 }
 
-COMPARISON_AUDIT_KINDS = {"rl01.contact_ranker", "rl01.temperature_turn_diagnostic", "rl01.frozen_critic_probe", "rl01.position_value"}
+COMPARISON_AUDIT_KINDS = {"rl01.contact_ranker", "rl01.temperature_turn_diagnostic", "rl01.frozen_critic_probe", "rl01.position_value", "rl01.memory_capacity"}
 
 SYNC_MAX_ENTRIES = 100000
 SYNC_MAX_MIB = 16384
