@@ -752,6 +752,14 @@ python tools/bench_rl.py comparison-collection --run RUN --config CONFIG --out O
 
 ## Локальная проверка голов M6
 
+Для проверки знания скрытых позиций на сохранённых границах M6 используйте
+`python tools/run_comparison.py resume --config configs/rl-m6-hidden-enemy-probe.json`.
+Локальная GPU извлекает публичные представления. Линейные зонды подбираются в FP64
+на train и validation. До открытия тестовых миров фиксируются параметры в
+`weights.npz` и `selected.json`. Прогноз времени полной сетки находится в
+`pilot.json`, парные оценки по мирам и выводы для первого контакта и стёртых следов —
+в `result.json` и `report.md`.
+
 Для оценки ценности позиции по независимым доигрываниям используйте
 `tools/run_comparison.py` с `--config configs/rl-m6-position-value.json`.
 Фаза `prepare` фиксирует миры и квоты. `precheck --out OUT` проверяет воспроизведение

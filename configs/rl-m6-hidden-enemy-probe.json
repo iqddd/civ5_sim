@@ -1,0 +1,23 @@
+{
+  "kind": "rl01.hidden_enemy_probe",
+  "output": "artifacts/rl/m6-hidden-enemy-probe",
+  "source": "artifacts/rl/m6-position-value",
+  "source_sha256": "ab86cd41675627a18bf72f39e47acb297988477955190c85adb7471c15fb5c3c",
+  "plan_sha256": "4e8f3d4ae527250445efe7a1eab9daf0c7b665c72435aa638ec0d84298375f2c",
+  "checkpoint_sha256": "4725488744851f764fd27eee3da21e631c72c2a72493e715e8cf0ba1996dcf0a",
+  "seed": 81213,
+  "ring_edges": [3, 6],
+  "distance_scales": [1, 2, 4],
+  "age_half_lives": [2, 6],
+  "late_hp": 50,
+  "lambda_exponents": [-3, 4],
+  "lambda_step": 0.5,
+  "edge_extension": 2,
+  "gradient_tolerance": 1e-9,
+  "cell_lambda": 1,
+  "bootstrap_draws": 10000,
+  "seconds": 600,
+  "decision": {"recall_gain": 0.10, "G_present": [0.8, 0.6], "G_low": [0.5, 0.8], "R_retained": [0.6, 0.3], "R_low": [0.3, 0.6]},
+  "validation_gates": ["D1/contact", "D2/cleared"],
+  "test_splits": ["test", "reserve"]
+}

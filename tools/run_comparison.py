@@ -100,6 +100,12 @@ def main():
     started = perf_counter()
     config = json.loads(args.config.read_text(encoding="utf-8"))
     kind = config.get("kind")
+    if kind == "rl01.hidden_enemy_probe":
+        from civ5rl.experiments.hidden_enemy_probe import run
+
+        if args.phase != "resume":
+            parser.error("hidden enemy probe uses resume for the local workflow")
+        return run(config, (args.out or ROOT / config["output"]).resolve())
     if kind == "rl01.position_value":
         from civ5rl.experiments.comparison.position_value import run
 
