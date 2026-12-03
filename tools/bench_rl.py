@@ -314,6 +314,8 @@ def main():
         help="BC only: number of steps for parity verification",
     )
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--configured-runtime", action="store_true",
+                        help="Cell memory: profile the configured PPO microbatch and graphs with CPU and CUDA activities")
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument(
         "--cases", type=int, help="Evaluation and rollout-comparison saved case count"

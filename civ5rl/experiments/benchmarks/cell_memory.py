@@ -19,9 +19,10 @@ from civ5rl.provenance.common import ROOT, configure, file_sha256, write_json
 
 def _arm(config, checkpoint, episodes, spans, output, label, args):
     configure(args.seed, "cuda")
-    # Both arms use the same 16 GiB debug profile and the full 2048-token step.
-    config["performance"]["ppo_spatial_training_graphs"] = False
-    config["ppo"]["sequences_per_microbatch"] = 2
+    if not args.configured_runtime:
+        # Fit the full 2048-token step into the 16 GiB debugging card.
+        config["performance"]["ppo_spatial_training_graphs"] = False
+        config["ppo"]["sequences_per_microbatch"] = 2
     seed_policy = make_policy(config, "cpu")
     # Adam can update a CPU step counter in place after load_state_dict.
     parent = torch.load(checkpoint, map_location="cpu", weights_only=False)
@@ -57,7 +58,10 @@ def _arm(config, checkpoint, episodes, spans, output, label, args):
             seconds.append(perf_counter()-start)
         peak = torch.cuda.max_memory_allocated()
         monitor.mark("kineto")
-        with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CUDA]) as trace:
+        activities = [torch.profiler.ProfilerActivity.CUDA]
+        if args.configured_runtime:
+            activities.append(torch.profiler.ProfilerActivity.CPU)
+        with torch.profiler.profile(activities=activities) as trace:
             for _ in range(args.trace_steps):
                 step()
                 trace.step()
@@ -110,7 +114,8 @@ def benchmark(args, config, inputs):
                   step_ratio=results["f4"]["median_seconds"]/results["m6"]["median_seconds"],
                   warmup=args.warmup, steps=args.steps, trace_steps=args.trace_steps, spans=selected,
                   tokens=sum(span.length for span in spans), prefix_tokens=sum(span.start for span in spans),
-                  sequences_per_microbatch=2, spatial_training_graphs=False, sha256=before,
+                  sequences_per_microbatch=config["ppo"]["sequences_per_microbatch"],
+                  spatial_training_graphs=config["performance"]["ppo_spatial_training_graphs"], sha256=before,
                   protected_inputs_unchanged=before == [file_sha256(path) for path in inputs])
     write_json(out / "summary.json", result)
     if not result["protected_inputs_unchanged"]:

@@ -258,6 +258,9 @@ MSE должна строго снизиться, а EV должна быть н
 три шага прогрева и пять шагов Adam для каждой модели, включая восстановление
 префиксов, затем отдельно пишутся трассы Kineto. Медианы, число решений
 и отношение времени F4/M6 находятся в `profiles/profile-N/summary.json`.
+Для замера на тренировочной карте передайте `--configured-runtime` в
+`tools/bench_rl.py cell-memory`. Трассы включат события CPU и CUDA,
+размер микробатча и режим обучающих графов берутся из конфига PPO.
 После замера подготовьте отдельный deployment на RTX 5090 и выполните
 `launch --mode run --diagnostic-cpv2`. После выгрузки
 `tools/run_ppo.py cell-memory-pilot --config PILOT_CONFIG --out PILOT_RUN`
