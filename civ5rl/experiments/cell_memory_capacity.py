@@ -273,6 +273,19 @@ def report(out, r):
         f.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def same_report(actual, saved):
+    """Allow FP64 reduction roundoff across platforms, keeping decisions and hashes exact."""
+    if type(actual) is not type(saved):
+        return False
+    if isinstance(actual, dict):
+        return actual.keys() == saved.keys() and all(same_report(v, saved[k]) for k, v in actual.items())
+    if isinstance(actual, list):
+        return len(actual) == len(saved) and all(same_report(a, b) for a, b in zip(actual, saved))
+    if isinstance(actual, float):
+        return np.sign(actual) == np.sign(saved) and abs(actual - saved) <= np.finfo(np.float64).eps
+    return actual == saved
+
+
 def audit(out, cfg):
     s = read_json(out / "selected.json")
     p = checked(out / "test-predictions.npz", read_json(out / "result.json")["predictions_sha256"])
@@ -280,7 +293,7 @@ def audit(out, cfg):
         result = analyze(dict(data), cfg)
     result.update(selected_sha256=file_sha256(out / "selected.json"), predictions_sha256=file_sha256(p))
     ok = (
-        result == read_json(out / "result.json")
+        same_report(result, read_json(out / "result.json"))
         and result["positions"] == [237, 230]
         and s["models"] == selection(cfg, out)
         and s["plan_sha256"] == file_sha256(out / "plan.json")
