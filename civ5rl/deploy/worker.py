@@ -108,6 +108,15 @@ def main(argv=None, *, root=ROOT):
         revision = record_host_resume(output, args.host_resume_id, args.host_resume_reason)
         print(json.dumps({"host_resume": revision}), flush=True)
 
+    if kind == "rl01.frozen_critic_probe":
+        if not (output / "machine.json").exists():
+            _write(output / "machine.json", {"hardware": hardware()})
+        for phase in ("train", "evaluate"):
+            code = subprocess.run([sys.executable, "-u", "tools/run_comparison.py", phase, "--config",
+                                   args.config], cwd=root, check=False).returncode
+            if code:
+                return code
+        return 0
     if args.mode == "profile":
         if kind != "rl01.ppo_after_target_bc" or not args.tuning_dir or not args.tuning_rollout:
             raise ValueError("Self-play profiling requires the PPO config, output directory and case carrier")

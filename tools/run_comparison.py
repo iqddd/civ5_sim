@@ -100,6 +100,14 @@ def main():
     started = perf_counter()
     config = json.loads(args.config.read_text(encoding="utf-8"))
     kind = config.get("kind")
+    if kind == "rl01.frozen_critic_probe":
+        from civ5rl.experiments.critic_probe import run
+
+        if args.phase == "precheck":
+            _check_output(parser, args, config)
+        if args.phase not in ("precheck", "train", "evaluate"):
+            parser.error("critic probe supports precheck, train and evaluate")
+        return run(config, args.phase, (args.out or ROOT / config["output"]).resolve(), args.workers)
     runtime_options = {
         name: getattr(args, name)
         for name in RUNTIME_FLAGS

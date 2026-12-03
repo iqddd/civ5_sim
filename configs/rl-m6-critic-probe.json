@@ -1,0 +1,18 @@
+{
+  "kind": "rl01.frozen_critic_probe",
+  "output": "artifacts/rl/m6-critic-probe",
+  "recipe": "configs/rl-ppo-m6-cpv206-continuation.json",
+  "parent": "artifacts/rl/ppo-m5-cpv206-clean-v1/checkpoints/update-0204.pt",
+  "target_manifest": "artifacts/rl/ppo-m5-cpv206-clean-v1/manifest.json",
+  "namespace": "m6_frozen_critic_probe_v1",
+  "seed": 24119,
+  "world_counts": [34, 9, 14],
+  "opponents": ["cpv2.06", "cp", "cpv2", "policy"],
+  "game_counts": [[585, 90, 45, 180], [146, 23, 11, 45], [244, 37, 19, 75]],
+  "epochs": 30,
+  "batch_size": 2048,
+  "lr_scales": [1, 5],
+  "bootstrap_samples": 10000,
+  "ev_gain": 0.03,
+  "ev_regression_floor": -0.01
+}

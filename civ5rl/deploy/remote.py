@@ -324,7 +324,9 @@ def stage_inputs(
     ):
         names.append("artifacts/rl/corpus/manifest.json")
         names.extend(_open_maps(_read(root / "artifacts/rl/corpus/manifest.json")))
-    if cfg.get("kind") != "rl01.temperature_turn_diagnostic":
+    if cfg.get("kind") == "rl01.frozen_critic_probe":
+        names.extend(entry["path"] for entry in _read(root / manifest)["base"]["maps"] if entry["split"] == "train")
+    elif cfg.get("kind") != "rl01.temperature_turn_diagnostic":
         names.extend(_open_maps(_read(root / _relative_file(root, manifest))))
 
     resolved_inputs = sorted({_relative_file(root, name) for name in names})

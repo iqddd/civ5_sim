@@ -752,6 +752,16 @@ python tools/bench_rl.py comparison-collection --run RUN --config CONFIG --out O
 
 ## Локальная проверка голов M6
 
+Для проверки критика на новых боях используйте `configs/rl-m6-critic-probe.json`
+и `tools/run_comparison.py`. Фаза `precheck --out OUT --config CONFIG` проверяет
+четыре боя на тренировочных мирах, численный паритет и время шагов Adam.
+Фаза `train --config CONFIG` собирает train и validation, кеширует публичные признаки
+и фиксирует выбор головы, LR и эпохи в `selected.json`. Отдельная команда
+`evaluate --config CONFIG` открывает тестовые миры и сохраняет парные сравнения.
+Повторная команда использует опубликованный результат. На отладочном профиле Vast
+штатный `remote_rl.py launch --mode run` выполняет обе фазы последовательно.
+В каталоге запуска доступны корпус, кривые шести обучений, замеры GPU и отчёт.
+
 Из корня репозитория выполните `python -m civ5rl.experiments.head_probes collect`
 (по умолчанию шесть CPU-воркеров), затем фазы `actor` и `critic` той же команды.
 Первая фаза сохраняет публичные решения CPv2.06 по завершённым боям.
