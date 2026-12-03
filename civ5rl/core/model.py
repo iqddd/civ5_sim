@@ -896,7 +896,9 @@ class Policy(nn.Module):
             spatial_mode=spatial_mode,
         )
         if self.variant_spec.cell_memory:
-            self.cell_step = torch.compile(self.cell_memory.step, dynamic=True, fullgraph=True)
+            self.cell_step = torch.compile(
+                self.cell_memory.step, dynamic=dynamic, fullgraph=True, recompile_limit=recompile_limit
+            )
 
     def spatial_replay_runner(self):
         return self._executor.spatial_replay_runner(self)

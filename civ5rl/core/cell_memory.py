@@ -47,7 +47,8 @@ class CellMemoryCore(nn.Module):
         elif mode == "every_step_reset":
             reset = torch.ones_like(reset)
         b = len(lengths)
-        state = x.new_zeros(b, n, 32) if packed is None else packed.reshape(b, MAX_MAP_CELLS, 32)[:, :n]
+        state = (x.new_zeros(b, n, 32) if packed is None
+                 else packed.reshape(b, MAX_MAP_CELLS, 32)[:, :n].contiguous())
         if max(lengths) == 1:
             last, messages = step(state, inputs, reset, batch["neighbors"], batch["cell_mask"])
         else:
