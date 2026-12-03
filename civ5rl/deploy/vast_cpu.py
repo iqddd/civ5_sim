@@ -53,11 +53,11 @@ def rent(argv):
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--cpu-score-min", type=float)
     parser.add_argument("--min-vram-gib", type=float)
-    parser.add_argument("--sort-by", choices=("price", "cpu-score", "single-thread"))
+    parser.add_argument("--sort-by", choices=("price", "cpu-score", "single-thread"), default="single-thread")
     parser.add_argument("--manager-script", type=Path,
                         default=Path.home() / ".codex/skills/vastai-instance-manager/scripts/vastai_instance.py")
     args, stock_args = parser.parse_known_args(argv)
-    sort_by = args.sort_by or ("single-thread" if args.cpu_score_min is not None else "price")
+    sort_by = args.sort_by
     if args.cpu_score_min is not None and (not math.isfinite(args.cpu_score_min) or args.cpu_score_min <= 0):
         parser.error("--cpu-score-min must be finite and positive")
     if args.min_vram_gib is not None and (not math.isfinite(args.min_vram_gib) or args.min_vram_gib <= 0):
