@@ -1,12 +1,12 @@
 """Paired checkpoint diagnostics on fixed public M6 decision prefixes."""
 
+import json
 import pickle
 import sqlite3
 import zlib
 from collections import defaultdict
 from contextlib import closing
 from itertools import chain
-from pathlib import Path
 
 import numpy as np
 import torch
@@ -180,7 +180,11 @@ def retention(rows):
 
 
 def measure(config, out, milestone, device):
-    source = ROOT / "artifacts/rl/m6-position-value"
+    corpus = read_json(ROOT / "configs/rl-m6-hidden-enemy-probe.json")
+    source = ROOT / corpus["source"]
+    for path, digest in (("positions.sqlite", "source_sha256"), ("plan.json", "plan_sha256")):
+        if file_sha256(source / path) != corpus[digest]:
+            raise ValueError(f"Fixed M6 diagnostic corpus differs: {path}")
     plan = read_json(source / "plan.json")
     configure(20261103, device)
     controls = triple.matched_points(config["experiment"])
@@ -223,12 +227,12 @@ def measure(config, out, milestone, device):
         worlds, control, candidate = np.asarray(rows).T
         geometric[stage] = dict(control_mse=control.mean(), candidate_mse=candidate.mean(),
                                 gain=paired_estimate(control - candidate, worlds))
-    result = dict(milestone=milestone, policy_hashes=hashes, source_plan_sha256=file_sha256(source / "plan.json"),
+    result = dict(milestone=milestone, policy_hashes=hashes, source_plan_sha256=corpus["plan_sha256"],
+                  source_sha256=corpus["source_sha256"],
                   geometry=geometric, retention=retention(history_rows))
     write_json(out / "derived" / f"map-pool-{milestone}.json", result)
     return result
 
 
 def _branch_results(db, slot):
-    import json
     return [json.loads(row[0]) for row in db.execute("SELECT result FROM branches WHERE slot=? ORDER BY rep", (slot,))]

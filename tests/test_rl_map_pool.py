@@ -2,7 +2,7 @@ import unittest
 
 import torch
 
-from civ5rl.core.model import MapAttentionPool, Policy
+from civ5rl.core.model import Policy
 from civ5rl.experiments.memory_capacity_models import ArmyMemory
 from civ5rl.protocols import three_opponents as gates
 

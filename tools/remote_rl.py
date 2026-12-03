@@ -15,7 +15,7 @@ def main(argv=None):
         if code:
             raise SystemExit(code)
         return code
-    from civ5rl.deploy.operations import launch, package, pull, status, extend_remote_budget
+    from civ5rl.deploy.operations import Transport, launch, package, pull, status, extend_remote_budget
 
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -29,6 +29,8 @@ def main(argv=None):
     for name in ("launch", "status", "pull", "extend-budget"):
         cmd = commands.add_parser(name)
         cmd.add_argument("--deployment", required=True)
+        if name in ("launch", "pull"):
+            cmd.add_argument("--transport", choices=("https", "ssh-stdio"))
         if name == "extend-budget":
             cmd.add_argument("--additional-seconds", type=int, required=True)
             cmd.add_argument("--reason", required=True)
@@ -58,7 +60,7 @@ def main(argv=None):
             tuning_source=args.tuning_source,
         )
     elif args.command == "launch":
-        result = launch(args.deployment, args.mode, instance=args.instance,
+        result = launch(args.deployment, args.mode, instance=args.instance, transport=Transport(args.transport),
                         spatial_graph_benchmark=args.spatial_graph_benchmark,
                         host_resume_reason=args.host_resume_reason,
                         continue_dual_target=args.continue_after_dual_target,
@@ -71,7 +73,7 @@ def main(argv=None):
     elif args.command == "extend-budget":
         result = extend_remote_budget(args.deployment, args.additional_seconds, args.reason, request_id=args.request_id)
     else:
-        result = pull(args.deployment, delete_instance=args.delete_instance)
+        result = pull(args.deployment, delete_instance=args.delete_instance, transport=Transport(args.transport))
     print(json.dumps(result, indent=2, allow_nan=False))
     return result
 

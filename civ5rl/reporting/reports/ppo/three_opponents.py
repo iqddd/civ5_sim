@@ -81,6 +81,20 @@ def render_report(data: ReportData) -> MarkdownReport:
             lines += ["", "## Армии из 5–7 юнитов", ""]
             lines.table(("Веха", "Соперник", "Расстановка", "W/D/L", "Бои с односторонней потерей", "Победы после первого численного перевеса"),
                         ("right", "left", "left", "right", "right", "right"), exchange_rows)
+    if any("matched_control" in row for row in points.values()):
+        lines += ["", "## Парная разница побед на Dev-512 против CPv2.06", ""]
+        comparisons = []
+        for point, row in points.items():
+            if "matched_control" in row:
+                for label, field in ((data.reference_name, "matched_parent"), ("Контроль той же вехи", "matched_control")):
+                    comp = row[field]
+                    low, high = comp["CI95"]
+                    worlds = list(comp["by_world"].values())
+                    signs = f"{sum(v > 0 for v in worlds)}/{worlds.count(0)}/{sum(v < 0 for v in worlds)}"
+                    comparisons.append((point, label, f"{comp['win_difference']:+d}",
+                                        f"[{100 * low:+.2f}, {100 * high:+.2f}]", signs))
+        lines.table(("Веха", "Сравнение", "Δ побед", "95% ДИ, п.п.", "Миры +/0/−"),
+                    ("right", "left", "right", "right", "right"), comparisons)
     for record in data.confirmations:
         lines += ["", f"## Подтверждение {record['attempt']}", ""]
         if record.get("status"):
@@ -90,6 +104,11 @@ def render_report(data: ReportData) -> MarkdownReport:
             if label in record:
                 v2, cp, balance = results(record[label]["candidate"])
                 lines.append(f"{label.capitalize()} — {primary} {v2}/256, CP {cp}/256, очный баланс {balance:+d}.")
+                if "matched_control" in record[label]:
+                    comp = record[label]["matched_control"]["comparison"]
+                    low, high = comp["CI95"]
+                    lines.append(f"Против CPv2.06 разница с контролем той же вехи {comp['win_difference']:+d} побед "
+                                 f"(парный 95% ДИ [{low*100:+.2f}, {high*100:+.2f}] п.п.).")
                 if "paired_slices" in record[label]:
                     paired.append((label.capitalize(), record[label]["paired_slices"]))
         lines.append(f"Продвижение `{record['promotion']['promoted']}`. Двойной порог `{record['promotion']['dual_target_confirmed']}`.")

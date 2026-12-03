@@ -96,7 +96,10 @@ def _step_collect_phase(
         state["next_episode"],
         monitor,
         deadline=deadline,
-        max_decisions=config["experiment"]["decisions"] - state["decisions"],
+        # A matched milestone uses the first complete, normal-sized rollout
+        # crossing it, just as the reference did inside its longer run.
+        max_decisions=(None if config["experiment"].get("matched_control")
+                       else config["experiment"]["decisions"] - state["decisions"]),
         episode_length_hint=(
             state["rollout_summary"]["decisions"] / max(1, state["rollout_summary"]["episodes"])
             if state.get("rollout_summary")

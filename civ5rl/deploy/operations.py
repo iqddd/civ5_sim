@@ -282,7 +282,8 @@ def verify_package(directory, deployment):
 class Transport:
     """Subprocess boundary around remote-python-ssh and vastai-instance-manager."""
 
-    def __init__(self):
+    def __init__(self, method=None):
+        self.method = method
         self.script = (
             Path.home()
             / ".codex/skills/remote-python-ssh/scripts/assistant_remote_python.py"
@@ -296,6 +297,7 @@ class Transport:
             instance["host"],
             "--port",
             str(instance["port"]),
+            *(("--transport", self.method) if self.method else ()),
             *args,
         ]
         env = os.environ.copy()
@@ -412,8 +414,17 @@ print(json.dumps(dict(files=len(m['files']), archived_files=len(archived), paylo
                    "-p", str(port), "-i", key]
             for attempt in range(2):
                 try:
-                    https_transfer("GET", packed["payload"], packet, transfer["remote_download"],
-                                   ssh, f"{user}@{host}", port=deployment["instance"].get("https_port"))
+                    if self.method == "ssh-stdio":
+                        from directory_sync import FILE_TRANSPORTS, FileBatch
+                        entries = {name: {"size": size, "sha256": sha} for name, size, sha in packed["payload"]}
+                        batch = FileBatch(list(entries), entries, packet, transfer["remote_download"],
+                                          ssh, f"{user}@{host}", None)
+                        outcome = FILE_TRANSPORTS["ssh-stdio"].pull(batch)
+                        if outcome["errors"] or set(outcome["successful"]) != entries.keys():
+                            raise OSError(f"SSH packet download incomplete: {outcome['errors']}")
+                    else:
+                        https_transfer("GET", packed["payload"], packet, transfer["remote_download"],
+                                       ssh, f"{user}@{host}", port=deployment["instance"].get("https_port"))
                     break
                 except (OSError, EOFError):
                     if attempt:
