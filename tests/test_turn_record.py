@@ -1,8 +1,10 @@
 import unittest
 
 import numpy as np
+import torch
 
 from civ5rl.experiments.turn_record_data import hierarchical_weights, public_turns
+from civ5rl.experiments.turn_record_fit import Reads, Writes
 from civ5sim import Action
 from test_rl import scenario
 
@@ -28,3 +30,22 @@ class TurnRecordTests(unittest.TestCase):
     def test_each_world_game_and_turn_has_equal_weight(self):
         keys = [(0, 0, 1), (0, 0, 1), (0, 0, 2), (0, 1, 0), (1, 0, 0)]
         np.testing.assert_array_equal(hierarchical_weights(keys), [1/16, 1/16, 1/8, 1/4, 1/2])
+
+    def test_intermediate_signed_maximum_survives_until_the_next_own_end(self):
+        h = torch.zeros(4, 256)
+        h[:, 0] = torch.tensor([-1., -2., 4., 9.])
+        game = dict(h=h, turns=[(0, 1, [1])], rows=[(2, 1, 1, [1]), (3, 1, 2, [1])],
+                    world=1, board=dict(width=10, height=10, row_parity=0),
+                    cells=[np.zeros((100, 1), np.float32)] * 2, public=[np.zeros(1, np.float32)] * 2)
+        writes = Writes([game], "cpu")
+        reads = Reads([game], writes, "cpu")
+        projection = torch.nn.Linear(256, 64, bias=False)
+        with torch.no_grad():
+            projection.weight.zero_()
+            projection.weight[:, 0] = 1.
+        n = reads.states.size(1)
+        for arm, expected in (("end", -2.), ("all", -1.), ("empty", 0.)):
+            features = reads.features(writes, arm, projection)[:, n:]
+            torch.testing.assert_close(features[:, :4], torch.tensor([[1., 0., 0., 0.]] * 2))
+            torch.testing.assert_close(features[:, 4:68], torch.full((2, 64), expected))
+            self.assertEqual(torch.count_nonzero(features[:, 68:]).item(), 0)

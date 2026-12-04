@@ -37,8 +37,8 @@ def public_turns(spec, observations, free, commands):
         cleared = {uid: cleared.get(uid, clock) for uid in missing}
         ordinal += int(has_choice)
         if has_choice:
-            tiles = {tile for uid in missing for slot, tile in (sightings[uid],)
-                     if cleared[uid] < clock and 1 <= len(turns) - slot <= 4}
+            remembered = (sightings[uid] for uid in missing if cleared[uid] < clock)
+            tiles = {tile for slot, tile in remembered if 1 <= len(turns) - slot <= 4}
             if tiles:
                 rows.append((step, len(turns), ordinal, sorted(tiles)))
         if command.kind == "end_turn":

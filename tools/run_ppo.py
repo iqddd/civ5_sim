@@ -42,9 +42,15 @@ def main(argv=None):
     config = load_config(ROOT / args.config)
     kind = config.get("kind")
     if args.phase.startswith("turn-record-"):
+        from civ5rl.engine.runtime.control import RunLock
         from civ5rl.experiments.turn_record import run
-        result = run(args.phase.removeprefix("turn-record-"), config, args.out or ROOT / config["output"],
-                     args.device, args.game, args.evaluation_workers)
+        out = args.out or ROOT / config["output"]
+        with RunLock(out):
+            result = run(args.phase.removeprefix("turn-record-"), config, out, args.device, args.game,
+                         args.evaluation_workers)
+            if args.phase == "turn-record-confirm":
+                from civ5rl.experiments.turn_record_score import write_report
+                write_report(out, result)
         print(json.dumps(result, indent=2, allow_nan=False))
         return
     if args.phase.startswith("enemy-trace-"):
