@@ -239,6 +239,10 @@ def main(argv=None, *, root=ROOT):
             "--device", "cuda", "--configured-epochs", "--compare-kl-schedules", "--warmup", "1", "--repeats", "2",
         ]
         code = subprocess.run(benchmark, cwd=root, check=False).returncode
+    if (code == 0 and args.diagnostic_cpv2 and args.mode in ("run", "resume")
+            and cfg["experiment"].get("model_extension") == "move_reveal_v1"):
+        code = subprocess.run([sys.executable, "-u", "tools/run_ppo.py", "move-reveal-pilot",
+                               "--config", args.config, "--out", str(output)], cwd=root, check=False).returncode
     if code == 0 and args.final_run_bundle and args.mode in ("run", "resume"):
         from civ5rl.deploy.final_run import publish_final_run
 

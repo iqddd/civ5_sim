@@ -20,7 +20,7 @@ def main(argv=None):
     parser.add_argument("phase", choices=("prepare", "train", "evaluate", "report", "run", "pause", "resume",
                                           "prepare-carrier", "pilot-report", "pilot-budget", "map-pool-diagnostics",
                                           "map-pool-precheck", "map-pool-pilot", "cell-memory-precheck", "cell-memory-pilot",
-                                          "map-history-worlds", "map-history-precheck", "map-history-battles"))
+                                          "map-history-worlds", "map-history-precheck", "map-history-battles", "move-reveal-pilot"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--max-updates", type=int)
@@ -39,6 +39,11 @@ def main(argv=None):
 
     config = load_config(ROOT / args.config)
     kind = config.get("kind")
+    if args.phase == "move-reveal-pilot":
+        from civ5rl.experiments.move_reveal import run
+        result = run(config, args.out or ROOT / config["output"], args.device, args.evaluation_workers)
+        print(json.dumps(result, indent=2, allow_nan=False))
+        return
     if args.phase == "map-history-battles":
         from civ5rl.experiments.map_history_battles import diagnostic_series
         result = diagnostic_series(config, args.out or ROOT / config["output"],
