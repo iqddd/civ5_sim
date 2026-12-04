@@ -18,6 +18,8 @@ def prepare(config, game, workers=4):
         raise ValueError("Reference evaluation worlds changed")
     corpus = ROOT / "artifacts/rl/corpus/manifest.json"
     reference = read_json(corpus)["maps"] + read_json(source)["base"]["maps"]
+    for previous in probe.get("exclude_manifests", []):
+        reference.extend(read_json(ROOT / previous)["base"]["maps"])
     seeds = {row["parent_seed"] for row in reference}
     parents = {row["parent_hash"] for row in reference}
     crops = {row["crop_hash"] for row in reference}

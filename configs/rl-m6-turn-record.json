@@ -1,0 +1,17 @@
+{
+  "base_config": "configs/rl-ppo-m6-cpv206-continuation.json",
+  "kind": "rl01.turn_record_probe",
+  "output": "artifacts/rl/m6-turn-record",
+  "experiment": {
+    "trace_corpus_sha256": "9f1fba90cee20ec849f836036ac5fba90442d469c9429c35bad7ec52301c7ebe",
+    "map_history_probe": {
+      "preparation": "artifacts/preparations/m6-turn-record",
+      "namespace": "m6_turn_record_confirm_v1",
+      "first_world_seed": 54000,
+      "exclude_manifests": [
+        "artifacts/preparations/m6-map-history2/manifest.json",
+        "artifacts/preparations/m6-reveal/manifest.json"
+      ]
+    }
+  }
+}
