@@ -1,0 +1,10 @@
+{
+  "base_config": "configs/rl-ppo-m6-map-history2.json",
+  "experiment": {
+    "active_seconds": 4200,
+    "stage2_pilot_budget": {
+      "path": "artifacts/rl/ppo-m6-map-history2-pilot/stage2-budget.json",
+      "sha256": "21387b8c6b92c7316a22004b851fa0b1fa6ab7b898975893390ee358389bcfe8"
+    }
+  }
+}
