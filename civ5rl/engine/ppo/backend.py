@@ -13,6 +13,7 @@ import torch
 from civ5rl.core.distributions import require_rollout_temperature, validate_temperature
 from civ5rl.core.schema import MIN_FREE_ACTIONS
 from civ5rl.engine.ppo.cache import RolloutCache
+from civ5rl.engine.ppo.enemy_trace import TraceTargets
 from civ5rl.engine.ppo.metrics import ADAPTIVE_KL, REPLAY_DIAGNOSTIC_KEYS, StepReplay
 from civ5rl.engine.ppo.objective import objective
 from civ5rl.engine.ppo.replay import (
@@ -96,6 +97,9 @@ class BatchedBackend:
         tick = perf_counter()
         batched = options.get("batched_ppo", False)
         ppo_cfg = config.get("ppo", {})
+        self.trace_targets = TraceTargets(episodes, device) if policy.variant_spec.enemy_trace else None
+        self.trace_batches = self.trace_labeled_batches = 0
+        self.trace_ratios = []
         self.cache = RolloutCache(
             episodes,
             policy.variant,
@@ -208,6 +212,16 @@ class BatchedBackend:
         if self.policy.variant_spec.move_reveal:
             counts = self.cache.reveal_counts
             reveal_count = sum(counts[ep][end] - counts[ep][start] for ep, start, end in minibatch)
+        trace_count = 0
+        trace_grads = None
+        if self.trace_targets is not None:
+            trace_count = len(self.trace_targets.rows(minibatch)[0])
+            if self._record_statistics:
+                measure = self.config["experiment"].get("pilot_only") and self.trace_batches % 16 == 0
+                self.trace_batches += 1
+                self.trace_labeled_batches += bool(trace_count)
+                if measure and trace_count:
+                    trace_grads = [torch.zeros_like(p) for p in self.policy.memory.parameters()]
         tokens = 0
         accumulator = GradientAccumulator(
             self.policy.parameters(), coalesced=self.policy.coalesced_accumulation
@@ -221,6 +235,7 @@ class BatchedBackend:
                 lengths,
                 None if hidden is None else hidden[:, micro_start : micro_start + len(spans)].contiguous(),
                 **({"return_actions": True} if reveal_count else {}),
+                **({"return_memory": True} if self.trace_targets is not None else {}),
             )
             loss, stats = objective(
                 logits,
@@ -237,6 +252,14 @@ class BatchedBackend:
             )
             valid_tokens = sum(lengths)
             scaled_loss = loss * (valid_tokens / count)
+            if self.trace_targets is not None:
+                rows, ids = self.trace_targets.rows(spans)
+                trace_loss = self.trace_targets.loss_sum(self.policy.enemy_trace, features[0], rows, ids)
+                trace_loss = trace_loss * (self.config["ppo"]["enemy_trace_coefficient"] / max(1, trace_count))
+                if trace_grads is not None and rows:
+                    gradients = torch.autograd.grad(trace_loss, tuple(self.policy.memory.parameters()), retain_graph=True)
+                    torch._foreach_add_(trace_grads, gradients)
+                scaled_loss = scaled_loss + trace_loss
             if reveal_count:
                 row = torch.arange(valid_tokens, device=value.device)
                 chosen = features[0][row, labels["indices"]]
@@ -265,6 +288,14 @@ class BatchedBackend:
             if self._record_statistics:
                 self.totals += totals
             tokens += valid_tokens
+        if trace_grads is not None:
+            ppo_grads = [p.grad.detach() - g for p, g in zip(self.policy.memory.parameters(), trace_grads, strict=True)]
+            def norm(gs):
+                return torch.linalg.vector_norm(torch.stack([g.norm() for g in gs])).item()
+            ppo_norm, trace_norm = norm(ppo_grads), norm(trace_grads)
+            self.trace_ratios.append(dict(batch=self.trace_batches, labeled=trace_count,
+                                          ppo_norm=ppo_norm, trace_norm=trace_norm,
+                                          ratio=trace_norm / ppo_norm if ppo_norm else None))
         return tokens, (finite, k3_free_sum, free_tokens_total)
 
     @contextmanager
@@ -333,6 +364,9 @@ class BatchedBackend:
 
     def extras(self, optimizer_seconds):
         return {
+            **({"enemy_trace": {"labeled_decisions": len(self.trace_targets.targets),
+                                "minibatches": self.trace_batches, "labeled_minibatches": self.trace_labeled_batches,
+                                "gru_gradients": self.trace_ratios}} if self.trace_targets is not None else {}),
             **{
                 k: v
                 for k, v in getattr(self, "last_replay", self.replay).items()

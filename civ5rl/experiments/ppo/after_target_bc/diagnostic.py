@@ -420,17 +420,18 @@ def _preserved_critic_pilot_report(out, rows, updates, config):
     critic_ok = gate["mse_passed"] and gate["ev_passed"]
     checks = _pilot_update_checks(updates, config["experiment"]["pilot_min_accepted_steps"])
     if variant_spec(config["model"]["variant"]).map_history:
-        from civ5rl.experiments.map_history_probe import first_rollout_comparison
-
         post = rows["3_post"]
         if (post["checkpoint_sha256"] != file_sha256(out / "checkpoints/update-0003.pt")
                 or post["rollout_sha256"] != rollout["sha256"]):
             raise ValueError("History diagnostic differs from the R3 checkpoint or rollout")
         checks["history_ablation_R3"] = post
+    if "pilot_reference_rollout" in config["experiment"]:
+        from civ5rl.experiments.map_history_probe import first_rollout_comparison
+
         parity = first_rollout_comparison(out, config["experiment"])
         checks["first_rollout_identical"] = parity["identical"]
         checks["first_rollout_paired"] = parity["paired"]
-        checks["first_rollout_passed"] = parity["identical"] == parity["paired"]
+        checks["first_rollout_passed"] = parity["identical"] == parity["paired"] and parity["paired"] > 0
     if variant_spec(config["model"]["variant"]).map_pool:
         initial, trained = (torch.load(out / "checkpoints" / name, weights_only=False, map_location="cpu")["model"]
                             for name in ("initial.pt", "update-0003.pt"))
@@ -470,7 +471,8 @@ def stage2_budget(out, config_path, config):
         raise ValueError("Pilot settings differ from the M5 stage 2 profile")
     cell_memory = experiment.get("model_extension") == "cell_memory_v1"
     reveal = experiment.get("model_extension") == "move_reveal_v1"
-    functional_pilot = cell_memory or reveal or experiment.get("model_extension") == "map_pool_v2"
+    trace = experiment.get("model_extension") == "enemy_trace_v1"
+    functional_pilot = cell_memory or reveal or trace or experiment.get("model_extension") == "map_pool_v2"
     technical_pass = pilot_report(out)["passed"]
     if "RTX 5090" not in run["GPU"] or (not technical_pass and not functional_pilot):
         raise ValueError("M5 stage 2 requires a passed RTX 5090 pilot for its active budget")
@@ -515,7 +517,7 @@ def stage2_budget(out, config_path, config):
         "steady_kl_seconds": sum(row["ppo"]["kl_seconds"] for row in steady),
     }
     if functional_pilot:
-        report_path = out / "derived" / ("reveal-pilot.json" if reveal else
+        report_path = out / "derived" / ("enemy-trace-pilot.json" if trace else "reveal-pilot.json" if reveal else
                                        "cell-memory-pilot.json" if cell_memory else "map-pool-pilot.json")
         report = read_json(report_path)
         if report["checkpoint_sha256"] != file_sha256(out / "checkpoints/update-0003.pt"):

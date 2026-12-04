@@ -279,6 +279,17 @@ MSE должна строго снизиться, а EV должна быть н
 общих эпизодах до первого обновления Adam. После полного опыта на машине с диагностическими
 мирами `map-history-battles --config FULL_CONFIG` разыгрывает три серии на фиксированной вехе.
 
+Для пилота памяти последнего контакта используйте `configs/rl-ppo-m6-enemy-trace-pilot.json`.
+До запуска `tools/run_ppo.py enemy-trace-prepare --config PILOT_CONFIG` закрепляет
+архивные публичные префиксы и разбиение по мирам. Отдельная команда
+`enemy-trace-calibrate --config PILOT_CONFIG --device cpu --out OUT` воспроизводит
+измерение норм градиента на пяти минибатчах первого роллаута M6.
+После трёх удалённых роллаутов с `--diagnostic-cpv2` выгрузите пилот и выполните
+`enemy-trace-pilot --config PILOT_CONFIG --out PILOT_RUN --device cuda` на машине
+с архивом префиксов. Четыре CE, точность в пределах одного гекса и три парных ДИ
+публикуются в `derived/enemy-trace-pilot.json`. Для расчёта стоимости и допуска
+к 2 Mi используйте `pilot-budget --config configs/rl-ppo-m6-enemy-trace.json --out PILOT_RUN`.
+
 Пилот прогноза открытия при перемещении использует конфиг
 `configs/rl-ppo-m6-reveal-pilot.json` и ту же команду запуска с `--diagnostic-cpv2`.
 Упаковка включает закреплённые случаи и карты, манифест и контрольный первый роллаут пилота M6.

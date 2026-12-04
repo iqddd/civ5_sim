@@ -5,6 +5,7 @@ from civ5rl.core.schema import C2_HEX_BLOCKS, HEX_BLOCKS
 
 
 class PolicyVariant(StrEnum):
+    ENEMY_TRACE = "C2PA-enemy-trace"
     MOVE_REVEAL = "C2PA-move-reveal"
     MOVE_REVEAL_ERASED = "C2PA-move-reveal-erased"
     MAP_HISTORY = "C2PA-map-history2"
@@ -43,6 +44,7 @@ class VariantSpec:
     cell_memory: str | None = None
     map_history: bool = False
     move_reveal: bool = False
+    enemy_trace: bool = False
 
 
 VARIANT_SPECS: dict[PolicyVariant, VariantSpec] = {
@@ -94,6 +96,10 @@ VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU] = replace(
     VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS],
     variant=PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU,
     action_context_pre_gelu=True,
+)
+VARIANT_SPECS[PolicyVariant.ENEMY_TRACE] = replace(
+    VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU],
+    variant=PolicyVariant.ENEMY_TRACE, enemy_trace=True,
 )
 VARIANT_SPECS[PolicyVariant.MAP_HISTORY] = replace(
     VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU],

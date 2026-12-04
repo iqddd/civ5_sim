@@ -26,6 +26,10 @@ class ModelExtension:
 
 
 _EXTENSIONS = {
+    "enemy_trace_v1": ModelExtension(
+        "C2PA-pre-GELU", "C2PA-enemy-trace", "enemy_trace",
+        frozenset({"enemy_trace.weight", "enemy_trace.bias"}), (),
+    ),
     "move_reveal_v1": ModelExtension(
         "C2PA-pre-GELU", "C2PA-move-reveal", "map_history",
         frozenset({"map_history.weight", "reveal.weight", "reveal.bias", "reveal_gate.weight", "reveal_gate.bias"}),

@@ -38,6 +38,8 @@ def compare_wins(before, after, cases):
     result = paired_world_bootstrap(old, new, samples=10000, seed=20261103, cases=metadata,
                                     cases_per_world=len(cases) // len(worlds))
     result.update(win_difference=sum(new.values()) - sum(old.values()),
+                  wins_gained=sum(new[k] > old[k] for k in old),
+                  wins_lost=sum(new[k] < old[k] for k in old),
                   by_world={str(w): sum(new[k] - old[k] for k in old if k.parent_world == w) for w in worlds})
     return result
 

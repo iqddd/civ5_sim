@@ -312,6 +312,10 @@ def stage_inputs(
         names.append(historical["source"])
     if experiment.get("stage2_pilot_budget"):
         names.append(experiment["stage2_pilot_budget"]["path"])
+    if experiment.get("trace_calibration"):
+        names.append(experiment["trace_calibration"]["path"])
+        if experiment.get("pilot_reference_rollout"):
+            names.append(experiment["pilot_reference_rollout"]["path"])
     if experiment.get("model_extension") == "move_reveal_v1":
         folder = PurePosixPath(experiment["map_history_probe"]["preparation"])
         names.extend(str(folder / name) for name in ("cases.json", "manifest.json"))

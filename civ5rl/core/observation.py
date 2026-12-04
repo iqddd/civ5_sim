@@ -275,10 +275,25 @@ class ObservationEncoder:
                 enemy.append(u)
                 cells[i, TILE["enemy_type"].start + kind] = 1
                 cells[i, TILE["enemy_status"]] = (u["hp"] / HP_SCALE, u["fortified"])
-                self.contacts[u["id"]] = ContactRecord(kind, i, u["hp"], clock)
-                self.seen_enemies[u["id"]] = kind
+        historical = self.update_enemy_contacts(enemy, visibility, observation["turn"], clock)
+        for (tile, kind), records in historical.items():
+            cells[tile, TILE["contact_count"].start + kind] = len(records) / ROSTER_SCALE
+            cells[tile, TILE["contact_age"].start + kind] = (
+                min(clock - max(record.last_clock for record in records), AGE_CAP) / AGE_CAP
+            )
+            cells[tile, TILE["contact_hp"].start + kind] = (
+                np.mean([record.last_hp for record in records]) / HP_SCALE
+            )
+        return cells, own, enemy
+
+    def update_enemy_contacts(self, enemy, visibility, turn, clock):
+        """Advance the public contact registry before reading this decision's history."""
+        for u in enemy:
+            kind = UNIT_TYPES.index(u["type"])
+            self.contacts[u["id"]] = ContactRecord(kind, u["tile"], u["hp"], clock)
+            self.seen_enemies[u["id"]] = kind
         visible_tiles = {u["id"]: u["tile"] for u in enemy}
-        if observation["turn"] == self.last_turn:
+        if turn == self.last_turn:
             # Only adjacent own decisions can confirm that a visible enemy was killed.
             for uid, tile in self.prev_visible_enemy_tiles.items():
                 if uid not in visible_tiles and visibility[tile]:
@@ -294,15 +309,7 @@ class ObservationEncoder:
                 del self.contacts[uid]
             else:
                 historical.setdefault((contact.tile, contact.type_index), []).append(contact)
-        for (tile, kind), records in historical.items():
-            cells[tile, TILE["contact_count"].start + kind] = len(records) / ROSTER_SCALE
-            cells[tile, TILE["contact_age"].start + kind] = (
-                min(clock - max(record.last_clock for record in records), AGE_CAP) / AGE_CAP
-            )
-            cells[tile, TILE["contact_hp"].start + kind] = (
-                np.mean([record.last_hp for record in records]) / HP_SCALE
-            )
-        return cells, own, enemy
+        return historical
 
     def _encode_globals(self, own, enemy, turn, clock):
         globals_ = np.zeros(GLOBAL_DIM, np.float32)

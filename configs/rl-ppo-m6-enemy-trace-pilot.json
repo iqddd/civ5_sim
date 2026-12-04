@@ -1,0 +1,19 @@
+{
+  "base_config": "configs/rl-ppo-m6-enemy-trace.json",
+  "output": "artifacts/rl/ppo-m6-enemy-trace-pilot",
+  "self_play": {"namespace": "ppo_m6_cpv206_continuation_pilot_opponent"},
+  "experiment": {
+    "pilot_only": true,
+    "pilot_min_accepted_steps": 36,
+    "pilot_critic_gate": "preserved_critic_relative_v1",
+    "trace_corpus_sha256": "9f1fba90cee20ec849f836036ac5fba90442d469c9429c35bad7ec52301c7ebe",
+    "pilot_reference_rollout": {
+      "path": "artifacts/rl/ppo-m6-cpv206-continuation-pilot/rollouts/first.pt",
+      "sha256": "a3c25dcfa39d2c0fdad762a40381cad0ecd3c9e58de1f9ecc7eb869115600e12"
+    },
+    "training_namespace": "ppo_m6_cpv206_continuation_pilot_training",
+    "shuffle_namespace": "ppo_m6_cpv206_continuation_pilot_shuffle",
+    "torch_namespace": "ppo_m6_cpv206_continuation_pilot_torch",
+    "critic_namespace": "ppo_m6_cpv206_continuation_pilot_critic"
+  }
+}

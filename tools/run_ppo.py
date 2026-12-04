@@ -20,7 +20,8 @@ def main(argv=None):
     parser.add_argument("phase", choices=("prepare", "train", "evaluate", "report", "run", "pause", "resume",
                                           "prepare-carrier", "pilot-report", "pilot-budget", "map-pool-diagnostics",
                                           "map-pool-precheck", "map-pool-pilot", "cell-memory-precheck", "cell-memory-pilot",
-                                          "map-history-worlds", "map-history-precheck", "map-history-battles", "move-reveal-pilot"))
+                                          "map-history-worlds", "map-history-precheck", "map-history-battles", "move-reveal-pilot",
+                                          "enemy-trace-calibrate", "enemy-trace-prepare", "enemy-trace-pilot"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--max-updates", type=int)
@@ -39,6 +40,19 @@ def main(argv=None):
 
     config = load_config(ROOT / args.config)
     kind = config.get("kind")
+    if args.phase.startswith("enemy-trace-"):
+        from civ5rl.experiments.enemy_trace_probe import prepare, finish
+        if args.phase == "enemy-trace-prepare":
+            result = prepare(config)
+        elif args.phase == "enemy-trace-calibrate":
+            from civ5rl.experiments.enemy_trace_calibration import calibrate
+            if args.out is None:
+                parser.error("enemy-trace-calibrate requires --out for the calibration measurement")
+            result = calibrate(config, args.device, args.out)
+        else:
+            result = finish(config, args.out or ROOT / config["output"], args.device)
+        print(json.dumps(result, indent=2, allow_nan=False))
+        return
     if args.phase == "move-reveal-pilot":
         from civ5rl.experiments.move_reveal import run
         result = run(config, args.out or ROOT / config["output"], args.device, args.evaluation_workers)

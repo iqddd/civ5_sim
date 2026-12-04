@@ -1,0 +1,22 @@
+{
+  "base_config": "configs/rl-ppo-m6-cpv206-continuation.json",
+  "output": "artifacts/rl/ppo-m6-enemy-trace",
+  "model": {"variant": "C2PA-enemy-trace"},
+  "optimizer": {"group_lrs": {"enemy_trace": 0.0002}, "group_eps": {"enemy_trace": 1e-8}},
+  "ppo": {"enemy_trace_coefficient": 0.027018982260781865},
+  "experiment": {
+    "trace_calibration": {
+      "path": "artifacts/preparations/m6-enemy-trace/calibration.json",
+      "sha256": "a45c2230658a22a11db30b92ac52d9aaa40f705427f018a53cf9c3bec3f1e505"
+    },
+    "model_extension": "enemy_trace_v1",
+    "decisions": 2097152,
+    "milestones": [2097152],
+    "early_gain_rule": "two_below_baseline",
+    "early_gain_decisions": 0,
+    "matched_control": {
+      "state": "artifacts/rl/ppo-m6-cpv206-continuation/state.json",
+      "sha256": "88cdb931c5b276870493b7e659f57b1c19dffd2663974c63829f4568d68a72c2"
+    }
+  }
+}

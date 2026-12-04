@@ -773,6 +773,10 @@ class Policy(nn.Module):
         if self.variant_spec.action_units:
             with torch.random.fork_rng(devices=[]):
                 self.action_units = CommandUnitAttention()
+        if self.variant_spec.enemy_trace:
+            with torch.random.fork_rng(devices=[]):
+                torch.random.default_generator.manual_seed(319815)
+                self.enemy_trace = nn.Linear(HIDDEN_SIZE, MAX_MAP_CELLS)
         if self.variant_spec.move_reveal:
             with torch.random.fork_rng(devices=[]):
                 self.reveal = nn.Linear(HEX_DIM, 1)
@@ -977,7 +981,7 @@ class Policy(nn.Module):
 
     def forward_sequences(
         self, batch, lengths, hidden=None, *, memory_only=False, compute_value=True,
-        spatial_runner=None, return_actions=False,
+        spatial_runner=None, return_actions=False, return_memory=False,
     ):
         if self.variant_spec.cell_memory:
             x, h, last = self.cell_memory_features(batch, lengths, hidden, spatial_runner=spatial_runner)
@@ -993,6 +997,8 @@ class Policy(nn.Module):
         if memory_only:
             return last
         logits, value, *features = self.score_heads(batch, x, h, compute_value=compute_value, return_actions=return_actions)
+        if return_memory:
+            return logits, value, last, h
         return (logits, value, last, *features)
 
     def cell_memory_features(self, batch, lengths, hidden, *, spatial_runner=None, mode=None, cells=None,

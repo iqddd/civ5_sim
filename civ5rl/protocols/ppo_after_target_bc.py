@@ -47,7 +47,7 @@ def require_stage2_budget(config):
         raise ValueError("Use pilot-budget with the passed RTX 5090 pilot before M5 stage 2")
     path = ROOT / budget["path"]
     record = read_json(path)
-    if experiment.get("model_extension") in ("map_pool_v2", "cell_memory_v1", "move_reveal_v1") and not record.get("eligible_for_full"):
+    if experiment.get("model_extension") in ("map_pool_v2", "cell_memory_v1", "move_reveal_v1", "enemy_trace_v1") and not record.get("eligible_for_full"):
         raise ValueError("This extension requires a passed functional pilot and paired training battles")
     if (file_sha256(path) != budget["sha256"]
             or "RTX 5090" not in record["gpu"]
@@ -59,6 +59,12 @@ def require_stage2_budget(config):
 
 def validate_profile(config):
     ppo = config["ppo"]
+    if variant_spec(config["model"]["variant"]).enemy_trace:
+        reference = config["experiment"]["trace_calibration"]
+        path = ROOT / reference["path"]
+        if (file_sha256(path) != reference["sha256"]
+                or read_json(path)["coefficient"] != ppo["enemy_trace_coefficient"]):
+            raise ValueError("Trace coefficient differs from the frozen M6 calibration")
     profile = ppo.get("reward_profile", "win_probability")
     positive_draw = profile in POSITIVE_DRAW_PROFILES
     if profile != "win_probability" and not positive_draw:
@@ -127,7 +133,7 @@ def validate_profile(config):
         raise ValueError("Initial value handling is incompatible with the parent optimizer")
     extension = model_extension(config)
     value_mode = ("adapt_parent_first_rollout", "reset_then_preserve") if experiment.get("three_opponent_evaluation") else ("preserve_parent", "preserve")
-    if extension and extension.adam_group in ("action_units", "map_pool", "cell_memory", "map_history"):
+    if extension and extension.adam_group in ("action_units", "map_pool", "cell_memory", "map_history", "enemy_trace"):
         value_mode = ("preserve_parent", "preserve")
     if extension and extension.adds_action_context and (
         config["model"]["variant"] != extension.child or not inherited
