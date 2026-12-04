@@ -13,9 +13,11 @@ def off_checkpoint(checkpoint, directory):
     from civ5rl.core.variants import PolicyVariant
 
     saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
-    if saved["variant"] != PolicyVariant.MAP_HISTORY:
+    variants = {PolicyVariant.MAP_HISTORY: PolicyVariant.MAP_HISTORY_OFF,
+                PolicyVariant.MOVE_REVEAL: PolicyVariant.MOVE_REVEAL_ERASED}
+    if saved["variant"] not in variants:
         raise ValueError("History ablation requires a two-frame policy")
-    saved["variant"] = saved["config"]["model"]["variant"] = PolicyVariant.MAP_HISTORY_OFF.value
+    saved["variant"] = saved["config"]["model"]["variant"] = variants[saved["variant"]].value
     directory.mkdir(exist_ok=True, parents=True)
     path = directory / "history-off.pt"
     with atomic_output(path) as tmp:
@@ -113,7 +115,8 @@ def diagnostic_series(config, out, *, device, workers):
     if exp.get("pilot_only") or not state.get("stop_reason"):
         raise ValueError("Diagnostic battles require a completed full experiment")
     points = state["three_opponent_points"]
-    milestone = 4 * three_opponents.MI
+    reveal = exp.get("model_extension") == "move_reveal_v1"
+    milestone = (2 if reveal else 4) * three_opponents.MI
     if str(milestone) not in points:
         if state["stop_reason"] != three_opponents.NO_DEVELOPMENT_GAIN:
             raise ValueError("Missing final milestone without a paired-harm stop")
@@ -124,19 +127,21 @@ def diagnostic_series(config, out, *, device, workers):
     on = out / points[point]["checkpoint"]
     paths = {"on": on, "off": off_checkpoint(on, directory),
              "control": (ROOT / exp["matched_control"]["state"]).parent / control["checkpoint"]}
+    if reveal:
+        del paths["control"]
     series = {}
     with evaluation_options(device=device, workers=workers), evaluation_session():
         for label, path in paths.items():
             purpose = f"independent_512_{label}"
             series[label] = evaluate_target_scale(config, {purpose: cases}, directory, relpath(path, directory),
                                                   purpose, opponent="cpv2.06", case_task=_training_match)
-    if series["control"]["policy_hash"] != control["policy_hash"] or series["on"]["policy_hash"] != points[point]["policy_hash"]:
+    if ("control" in series and series["control"]["policy_hash"] != control["policy_hash"]) or series["on"]["policy_hash"] != points[point]["policy_hash"]:
         raise ValueError("Diagnostic checkpoint differs from the frozen Development milestone")
     report = dict(milestone=milestone, pairs=len(cases), manifest_sha256=probe["manifest_sha256"],
                   checkpoints={key: file_sha256(path) for key, path in paths.items()},
                   wdl={key: three_opponents.bot_run(arm)["summary"] for key, arm in series.items()},
                   comparisons={f"{a}_minus_{b}": contrast(series[b], series[a], cases)
-                               for a, b in (("on", "off"), ("on", "control"), ("off", "control"))},
+                               for a, b in (("on", "off"), ("on", "control"), ("off", "control")) if a in series and b in series},
                   maneuvers={key: _maneuvers(directory, arm, cases) for key, arm in series.items()})
     write_json(directory / "report.json", report)
     return report["comparisons"]

@@ -204,6 +204,10 @@ class BatchedBackend:
         free_tokens_total = (
             torch.zeros((), dtype=torch.long, device=self.device) if self.track_minibatch_kl else None
         )
+        reveal_count = 0
+        if self.policy.variant_spec.move_reveal:
+            counts = self.cache.reveal_counts
+            reveal_count = sum(counts[ep][end] - counts[ep][start] for ep, start, end in minibatch)
         tokens = 0
         accumulator = GradientAccumulator(
             self.policy.parameters(), coalesced=self.policy.coalesced_accumulation
@@ -212,10 +216,11 @@ class BatchedBackend:
             spans = minibatch[micro_start : micro_start + self.micro_chunks]
             tick = perf_counter()
             batch, labels, lengths = self.cache.batch(spans, include_behavior=False)
-            logits, value, _ = self.training_forward(
+            logits, value, _, *features = self.training_forward(
                 batch,
                 lengths,
                 None if hidden is None else hidden[:, micro_start : micro_start + len(spans)].contiguous(),
+                **({"return_actions": True} if reveal_count else {}),
             )
             loss, stats = objective(
                 logits,
@@ -231,8 +236,20 @@ class BatchedBackend:
                 weights=labels.get("loss_weights"),
             )
             valid_tokens = sum(lengths)
+            scaled_loss = loss * (valid_tokens / count)
+            if reveal_count:
+                row = torch.arange(valid_tokens, device=value.device)
+                chosen = features[0][row, labels["indices"]]
+                predicted = self.policy.reveal(chosen.float()).flatten()
+                target = labels["reveal_labels"]
+                bce = torch.nn.functional.binary_cross_entropy_with_logits(
+                    predicted, target.clamp_min(0).float(), reduction="none")
+                scaled_loss = scaled_loss + (0.30 / reveal_count) * bce.masked_fill(target < 0, 0).sum()
+            elif self.policy.variant_spec.move_reveal:
+                # Coalesced Adam expects a gradient for every parameter, including unlabeled batches.
+                scaled_loss = scaled_loss + 0 * (self.policy.reveal.weight.sum() + self.policy.reveal.bias.sum())
             valid, totals, k3_sum, free_tokens = self.diagnostics_runner(
-                loss.detach(),
+                scaled_loss.detach(),
                 stats,
                 labels["old_logp"],
                 batch["action_mask"],
@@ -243,7 +260,7 @@ class BatchedBackend:
                 k3_free_sum += k3_sum
                 free_tokens_total += free_tokens
             finite &= valid
-            accumulator.backward(loss * (valid_tokens / count))
+            accumulator.backward(scaled_loss)
             self.backward_seconds += perf_counter() - tick
             if self._record_statistics:
                 self.totals += totals

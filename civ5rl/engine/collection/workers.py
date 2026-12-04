@@ -99,6 +99,8 @@ class BaseWorker:
         if state.env is not None:
             state.env.close()
         state.env = DecisionEnv(spec)
+        if variant_spec(variant).move_reveal:
+            state.env.reveal_labels = []
         state.env.attack_preview = variant_spec(variant).attack_preview
         state.encoder = (
             ObservationEncoder(context_from_spec(spec), variant) if self.shared is not None else None

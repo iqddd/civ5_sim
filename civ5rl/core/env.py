@@ -83,6 +83,8 @@ class DecisionEnv:
     def __init__(self, spec: ScenarioSpec):
         self.spec = spec
         self.attack_preview = False
+        self.reveal_labels = None
+        self.before_move = None
         self.learner_decisions = 0
         self.learner_decision_limit = spec.get("learner_decision_limit")
         if self.learner_decision_limit is not None and (
@@ -176,6 +178,12 @@ class DecisionEnv:
                 }
             )
         if prepared.acting_side == self.side:
+            if self.reveal_labels is not None:
+                label = -1
+                if action.kind == "move" and self.before_move is not None:
+                    after = self.battle.observe(self.side)
+                    label = int(any(u["side"] != self.side and u["id"] not in self.before_move for u in after["units"]))
+                self.reveal_labels.append(label)
             self.learner_decisions += 1
         if prepared.pending_attack is not None:
             attack = prepared.pending_attack
@@ -297,6 +305,7 @@ class DecisionEnv:
             return {
                 "done": True,
                 "joint_commands": self.history,
+                **({"reveal_labels": self.reveal_labels} if self.reveal_labels is not None else {}),
                 **({"round_exchange": {
                     "states": [row for row in self.exchange_states if row[0] < self.learner_decisions],
                     "final": (len(self.spec["armies"][0]) - lost[0], len(self.spec["armies"][1]) - lost[1], *hp),
@@ -330,6 +339,9 @@ class DecisionEnv:
         actions = public_decision_actions(
             self.battle, observation, attack_preview=self.attack_preview,
         )
+        if self.reveal_labels is not None:
+            self.before_move = ({u["id"] for u in observation["units"] if u["side"] != self.side}
+                                if len(actions) > 1 else None)
         return {
             "done": False,
             "acting_side": self.side,

@@ -26,6 +26,11 @@ class ModelExtension:
 
 
 _EXTENSIONS = {
+    "move_reveal_v1": ModelExtension(
+        "C2PA-pre-GELU", "C2PA-move-reveal", "map_history",
+        frozenset({"map_history.weight", "reveal.weight", "reveal.bias", "reveal_gate.weight", "reveal_gate.bias"}),
+        ("map_history.weight", "reveal_gate.weight", "reveal_gate.bias"), ("reveal",),
+    ),
     "map_history2_v1": ModelExtension(
         "C2PA-pre-GELU", "C2PA-map-history2", "map_history",
         frozenset({"map_history.weight"}), ("map_history.weight",),

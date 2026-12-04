@@ -469,7 +469,8 @@ def stage2_budget(out, config_path, config):
             or stage2_timing_profile(pilot) != stage2_timing_profile(config)):
         raise ValueError("Pilot settings differ from the M5 stage 2 profile")
     cell_memory = experiment.get("model_extension") == "cell_memory_v1"
-    functional_pilot = cell_memory or experiment.get("model_extension") == "map_pool_v2"
+    reveal = experiment.get("model_extension") == "move_reveal_v1"
+    functional_pilot = cell_memory or reveal or experiment.get("model_extension") == "map_pool_v2"
     technical_pass = pilot_report(out)["passed"]
     if "RTX 5090" not in run["GPU"] or (not technical_pass and not functional_pilot):
         raise ValueError("M5 stage 2 requires a passed RTX 5090 pilot for its active budget")
@@ -514,7 +515,8 @@ def stage2_budget(out, config_path, config):
         "steady_kl_seconds": sum(row["ppo"]["kl_seconds"] for row in steady),
     }
     if functional_pilot:
-        report_path = out / "derived" / ("cell-memory-pilot.json" if cell_memory else "map-pool-pilot.json")
+        report_path = out / "derived" / ("reveal-pilot.json" if reveal else
+                                       "cell-memory-pilot.json" if cell_memory else "map-pool-pilot.json")
         report = read_json(report_path)
         if report["checkpoint_sha256"] != file_sha256(out / "checkpoints/update-0003.pt"):
             raise ValueError("Functional pilot report belongs to a different R3 checkpoint")

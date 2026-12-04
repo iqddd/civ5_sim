@@ -5,6 +5,8 @@ from civ5rl.core.schema import C2_HEX_BLOCKS, HEX_BLOCKS
 
 
 class PolicyVariant(StrEnum):
+    MOVE_REVEAL = "C2PA-move-reveal"
+    MOVE_REVEAL_ERASED = "C2PA-move-reveal-erased"
     MAP_HISTORY = "C2PA-map-history2"
     MAP_HISTORY_OFF = "C2PA-map-history2-off"
     CELL_MEMORY = "C2PA-F4"
@@ -40,6 +42,7 @@ class VariantSpec:
     map_pool_scale: float = 1.0
     cell_memory: str | None = None
     map_history: bool = False
+    move_reveal: bool = False
 
 
 VARIANT_SPECS: dict[PolicyVariant, VariantSpec] = {
@@ -96,6 +99,9 @@ VARIANT_SPECS[PolicyVariant.MAP_HISTORY] = replace(
     VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU],
     variant=PolicyVariant.MAP_HISTORY, map_history=True,
 )
+for variant in (PolicyVariant.MOVE_REVEAL, PolicyVariant.MOVE_REVEAL_ERASED):
+    VARIANT_SPECS[variant] = replace(VARIANT_SPECS[PolicyVariant.MAP_HISTORY], variant=variant, move_reveal=True)
+
 VARIANT_SPECS[PolicyVariant.MAP_HISTORY_OFF] = replace(
     VARIANT_SPECS[PolicyVariant.MAP_HISTORY], variant=PolicyVariant.MAP_HISTORY_OFF,
 )

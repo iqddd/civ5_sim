@@ -83,6 +83,12 @@ class RolloutCache(SequenceBuffer):
             ),
             "advantages": torch.tensor(np.concatenate(advantages), device=label_device),
         }
+        if any("reveal_labels" in ep for ep in episodes):
+            rows = [np.asarray(ep["reveal_labels"], dtype=np.int8) for ep in episodes]
+            if any(len(row) != len(ep["chosen"]) for row, ep in zip(rows, episodes)):
+                raise ValueError("Move reveal labels differ from learner decisions")
+            self.reveal_counts = [np.cumsum(np.r_[0, row >= 0]) for row in rows]
+            self.labels["reveal_labels"] = torch.tensor(np.concatenate(rows), device=label_device)
         if weights is not None:
             self.labels["loss_weights"] = torch.tensor(np.concatenate(weights), device=label_device)
 

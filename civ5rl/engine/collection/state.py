@@ -81,6 +81,8 @@ class EpisodeBuilder:
     def finalize(self, state: WorkerState):
         self.episode["result"] = state["result"]
         self.episode["joint_commands"] = state["joint_commands"]
+        if "reveal_labels" in state:
+            self.episode["reveal_labels"] = state["reveal_labels"]
         if "round_exchange" in state:
             self.episode["round_exchange"] = state["round_exchange"]
         return self.episode

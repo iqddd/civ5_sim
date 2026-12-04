@@ -99,7 +99,8 @@ def evaluation_policy_identity(checkpoint):
     fingerprint = policy_hash(saved["model"])
     # F2 v1 and v2 have identical tensor layouts but different forward scales.
     versioned = (PolicyVariant.MAP_POOL_V2, PolicyVariant.CELL_MEMORY, PolicyVariant.CELL_MEMORY_HALF_TURN,
-                 PolicyVariant.MAP_HISTORY, PolicyVariant.MAP_HISTORY_OFF)
+                 PolicyVariant.MAP_HISTORY, PolicyVariant.MAP_HISTORY_OFF,
+                 PolicyVariant.MOVE_REVEAL, PolicyVariant.MOVE_REVEAL_ERASED)
     semantics = {"variant": saved["variant"]} if saved["variant"] in versioned else {}
     identity = fingerprint, semantics
     if session is not None:

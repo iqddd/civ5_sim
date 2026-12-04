@@ -120,6 +120,10 @@ def _step_collect_phase(
     state["collection"] = timing
     state["rollout_summary"] = summary
     artifact = save_rollout(episodes, out / "rollouts", state["rollouts"])
+    if policy.variant_spec.move_reveal and config["experiment"].get("pilot_only") and state["rollouts"] == 2:
+        from shutil import copyfile
+        for suffix in ("pt", "json"):
+            copyfile(out / f"rollouts/latest.{suffix}", out / f"rollouts/second.{suffix}")
     state["pending_rollout"] = "rollouts/" + artifact["path"]
     state["phase"] = Phase.PPO.value if state["critic_complete"] else Phase.CRITIC.value
     state["latest"] = "checkpoints/pending.pt"

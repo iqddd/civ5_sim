@@ -118,6 +118,7 @@ class FinishedState(TypedDict):
     done: Literal[True]
     result: EpisodeResult
     joint_commands: list[dict[str, Any]]
+    reveal_labels: NotRequired[list[int]]
     round_exchange: NotRequired[RoundExchange]
 
 
@@ -184,4 +185,5 @@ class Episode(TypedDict):
     encoded_variant: NotRequired[str]
     result: NotRequired[EpisodeResult]
     joint_commands: NotRequired[list[dict[str, Any]]]
+    reveal_labels: NotRequired[list[int]]
     round_exchange: NotRequired[RoundExchange]

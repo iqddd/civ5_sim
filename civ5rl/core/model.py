@@ -9,6 +9,8 @@ from torch.nn import functional as F
 from civ5rl.core.cell_memory import CellMemoryCore
 
 from civ5rl.core.schema import (
+    ACTION,
+    KINDS,
     ACTION_DIM,
     ACTION_INPUT_DIM,
     ATTACK_PREVIEW_DIM,
@@ -32,6 +34,19 @@ from civ5rl.core.spatial import StaticSpatialGraph, iter_spatial_blocks
 from civ5rl.core.variants import PolicyVariant, variant_spec
 
 GRU_GATES = 3
+REVEAL_PRIOR = 1723 / 25538
+MOVE_FEATURE = ACTION["kind"].start + KINDS.index("move")
+
+
+def erased_enemy_history(frames, cells):
+    """Erase enemy observations whose type has no current evidence at that tile."""
+    known = (cells[..., TILE["enemy_type"]] > 0) | (cells[..., TILE["contact_count"]] > 0)
+    count = known.shape[-1]
+    pair = frames.unflatten(-1, (2, -1))
+    types = pair[..., 2 + count:-1]
+    retained = types * known.unsqueeze(-2)
+    hp = pair[..., -1:] * retained.any(-1, keepdim=True)
+    return torch.cat((pair[..., :2 + count], retained, hp), -1).flatten(-2)
 
 
 def batch_inputs(
@@ -758,6 +773,15 @@ class Policy(nn.Module):
         if self.variant_spec.action_units:
             with torch.random.fork_rng(devices=[]):
                 self.action_units = CommandUnitAttention()
+        if self.variant_spec.move_reveal:
+            with torch.random.fork_rng(devices=[]):
+                self.reveal = nn.Linear(HEX_DIM, 1)
+                self.reveal_gate = nn.Linear(HEX_DIM, 1)
+                with torch.no_grad():
+                    self.reveal.weight.mul_(0.1 / self.reveal.weight.norm())
+                    self.reveal.bias.fill_(np.log(REVEAL_PRIOR / (1 - REVEAL_PRIOR)))
+                    self.reveal_gate.weight.zero_()
+                    self.reveal_gate.bias.zero_()
         if self.variant_spec.map_history:
             with torch.random.fork_rng(devices=[]):
                 self.map_history = nn.Linear(MAP_HISTORY_DIM, HEX_DIM, bias=False)
@@ -953,7 +977,7 @@ class Policy(nn.Module):
 
     def forward_sequences(
         self, batch, lengths, hidden=None, *, memory_only=False, compute_value=True,
-        spatial_runner=None,
+        spatial_runner=None, return_actions=False,
     ):
         if self.variant_spec.cell_memory:
             x, h, last = self.cell_memory_features(batch, lengths, hidden, spatial_runner=spatial_runner)
@@ -968,8 +992,8 @@ class Policy(nn.Module):
         h, last = self.sequence_memory(context_embedding, lengths, hidden, return_sequence=not memory_only)
         if memory_only:
             return last
-        logits, value = self.score_heads(batch, x, h, compute_value=compute_value)
-        return logits, value, last
+        logits, value, *features = self.score_heads(batch, x, h, compute_value=compute_value, return_actions=return_actions)
+        return (logits, value, last, *features)
 
     def cell_memory_features(self, batch, lengths, hidden, *, spatial_runner=None, mode=None, cells=None,
                              return_residual=False):
@@ -1021,6 +1045,8 @@ class Policy(nn.Module):
                 frames = batch["map_history"]
                 if self.variant_spec.variant == PolicyVariant.MAP_HISTORY_OFF:
                     frames = torch.zeros_like(frames)
+                elif self.variant == PolicyVariant.MOVE_REVEAL_ERASED:
+                    frames = erased_enemy_history(frames, batch["cells"])
                 # A single projection preserves M6's compiled GELU/first-block
                 # arithmetic when the trailing columns are zero.
                 features = torch.cat((batch["cells"].float(), frames.float() / 100), dim=-1)
@@ -1116,6 +1142,11 @@ class Policy(nn.Module):
             else:
                 actions = self.action[1](self.action[0](action_input.float()))
                 scores = self.action[2](actions)
+            if self.variant_spec.move_reveal:
+                probability = self.reveal(actions).detach().sigmoid()
+                gate = self.reveal_gate(embeddings[0].float())
+                moving = batch["action_features"][..., MOVE_FEATURE:MOVE_FEATURE + 1]
+                scores = scores + moving * gate * (probability - REVEAL_PRIOR)
             logits = scores.squeeze(-1).masked_fill(~mask, -torch.inf)
             value = None
             if compute_value and self.variant_spec.value_units:

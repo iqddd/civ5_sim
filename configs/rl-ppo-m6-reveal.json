@@ -1,0 +1,37 @@
+{
+  "base_config": "configs/rl-ppo-m6-map-history2.json",
+  "output": "artifacts/rl/ppo-m6-reveal",
+  "model": {
+    "variant": "C2PA-move-reveal"
+  },
+  "optimizer": {
+    "group_lrs": {
+      "map_history": 2e-05,
+      "reveal": 2e-05
+    },
+    "group_eps": {
+      "map_history": 1e-08,
+      "reveal": 1e-08
+    }
+  },
+  "experiment": {
+    "model_extension": "move_reveal_v1",
+    "decisions": 2097152,
+    "milestones": [
+      2097152
+    ],
+    "early_gain_rule": "two_below_baseline",
+    "early_gain_decisions": 0,
+    "matched_control": {
+      "state": "artifacts/rl/ppo-m6-map-history2/state.json",
+      "sha256": "6ed32a83cfc62d81eebbb99ef198bb7c76a17760bb799286271507e95bbecdf4"
+    },
+    "map_history_probe": {
+      "preparation": "artifacts/preparations/m6-reveal",
+      "namespace": "m6_reveal_independent_v1",
+      "first_world_seed": 52000,
+      "manifest_sha256": "16e9d36ff26892abd318655e71ec27e7b806c4b91b81ea9b3655655d0503688e",
+      "rollout_sha256": "f4e457269197e1d3f84aac3bf085d935801820e927914624f358c37faf1f8186"
+    }
+  }
+}
