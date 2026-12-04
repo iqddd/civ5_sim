@@ -1017,12 +1017,17 @@ class Policy(nn.Module):
         # blocks and recurrent replay. Keep the small precision boundaries FP32;
         # the expensive map-block GEMMs still run under BF16 autocast.
         with torch.autocast(batch["cells"].device.type, enabled=False):
-            projected = self.projection(batch["cells"].float())
             if self.variant_spec.map_history:
                 frames = batch["map_history"]
                 if self.variant_spec.variant == PolicyVariant.MAP_HISTORY_OFF:
                     frames = torch.zeros_like(frames)
-                projected = projected + self.map_history(frames.float() / 100)
+                # A single projection preserves M6's compiled GELU/first-block
+                # arithmetic when the trailing columns are zero.
+                features = torch.cat((batch["cells"].float(), frames.float() / 100), dim=-1)
+                weights = torch.cat((self.projection.weight, self.map_history.weight), dim=1)
+                projected = F.linear(features, weights, self.projection.bias)
+            else:
+                projected = self.projection(batch["cells"].float())
             x = F.gelu(projected) * mask.unsqueeze(-1)
         for block in self.blocks:
             if self.activation_checkpointing and torch.is_grad_enabled():

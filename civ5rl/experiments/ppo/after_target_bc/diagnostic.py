@@ -420,11 +420,17 @@ def _preserved_critic_pilot_report(out, rows, updates, config):
     critic_ok = gate["mse_passed"] and gate["ev_passed"]
     checks = _pilot_update_checks(updates, config["experiment"]["pilot_min_accepted_steps"])
     if variant_spec(config["model"]["variant"]).map_history:
+        from civ5rl.experiments.map_history_probe import first_rollout_comparison
+
         post = rows["3_post"]
         if (post["checkpoint_sha256"] != file_sha256(out / "checkpoints/update-0003.pt")
                 or post["rollout_sha256"] != rollout["sha256"]):
             raise ValueError("History diagnostic differs from the R3 checkpoint or rollout")
         checks["history_ablation_R3"] = post
+        parity = first_rollout_comparison(out, config["experiment"])
+        checks["first_rollout_identical"] = parity["identical"]
+        checks["first_rollout_paired"] = parity["paired"]
+        checks["first_rollout_passed"] = parity["identical"] == parity["paired"]
     if variant_spec(config["model"]["variant"]).map_pool:
         initial, trained = (torch.load(out / "checkpoints" / name, weights_only=False, map_location="cpu")["model"]
                             for name in ("initial.pt", "update-0003.pt"))
@@ -447,7 +453,7 @@ def _preserved_critic_pilot_report(out, rows, updates, config):
         checks["command_attention_passed"] = post["attention_rms"] >= 0.015 and post["argmax_switch_rate"] >= 0.002
         checks["R3_post"] = post
     return {"passed": critic_ok and checks.get("map_pool_updated", True) and checks.get("command_attention_passed", True) and checks["update_completeness_passed"] and checks["behavior_replay_passed"]
-                      and checks.get("critic_warmup_passed", True),
+                      and checks.get("critic_warmup_passed", True) and checks.get("first_rollout_passed", True),
             **checks, "critic_passed": critic_ok, "critic_gate": gate, "R3_pre": r3}
 
 

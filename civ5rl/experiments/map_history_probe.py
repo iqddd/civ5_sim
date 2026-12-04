@@ -9,12 +9,41 @@ from civ5rl.core.observation import ObservationEncoder, public_decision_actions
 from civ5rl.core.schema import MAP_FRAME_DIM
 from civ5rl.core.variants import PolicyVariant
 from civ5rl.engine.ppo.objective import encode_episode
+from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.engine.runtime.sequence import SequenceBuffer, Span
 from civ5rl.engine.runtime.shared import EncodedSlots
 from civ5rl.experiments.ppo.after_target_bc.initialization import make_policy
 from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
 from civ5sim import Action, Battle
-from civ5sim.engine import UNIT_TYPES
+from civ5sim.engine import UNIT_TYPES, digest
+
+
+def first_rollout_comparison(out, experiment):
+    """Compare both sides' full command streams before the first PPO update."""
+    reference = experiment["pilot_reference_rollout"]
+    control = ROOT / reference["path"]
+    if file_sha256(control) != reference["sha256"]:
+        raise ValueError("Initial control rollout changed")
+
+    def signatures(path):
+        games = {}
+        for episode in load_rollout(path):
+            spec = episode["spec"]
+            games[spec["episode_id"]] = digest([spec, episode["joint_commands"], episode["result"]["winner"]])
+        first = experiment["start_episode"]
+        if not games or sorted(games) != list(range(first, first + len(games))):
+            raise ValueError("Initial rollout is missing registered episodes")
+        return games
+
+    candidate = out / "rollouts/first.pt"
+    expected, actual = signatures(control), signatures(candidate)
+    paired = sorted(expected.keys() & actual.keys())
+    mismatches = [i for i in paired if expected[i] != actual[i]]
+    result = dict(control_games=len(expected), candidate_games=len(actual), paired=len(paired),
+                  identical=len(paired) - len(mismatches), mismatches=mismatches,
+                  control_sha256=reference["sha256"], candidate_sha256=file_sha256(candidate))
+    write_json(out / "first-rollout-comparison.json", result)
+    return result
 
 
 @torch.inference_mode()
