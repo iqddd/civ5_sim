@@ -239,7 +239,7 @@ def record_post_r3(session, monitor=None):
     config = getattr(session, "config", {})
     if (config.get("ppo", {}).get("round_exchange_reward")
             or (config.get("experiment", {}).get("pilot_critic_gate") in PRESERVED_CRITIC_RULES
-                and not policy.variant_spec.action_units)):
+                and not (policy.variant_spec.action_units or policy.variant_spec.map_history))):
         return
     if not (policy.variant_spec.action_context_pre_gelu and state["rollouts"] == 3 and state["phase"] == "collect"):
         return
@@ -262,8 +262,13 @@ def record_post_r3(session, monitor=None):
     try:
         with isolated_rng(session.shuffle):
             episodes = load_rollout(rollout)
-            metrics = (command_attention_metrics(policy.eval(), episodes, session.device) if policy.variant_spec.action_units
-                       else _attention_metrics(policy.eval(), episodes, out, session.device))
+            if policy.variant_spec.map_history:
+                from civ5rl.experiments.map_history_probe import command_metrics
+                metrics = command_metrics(policy.eval(), episodes, session.device)
+            elif policy.variant_spec.action_units:
+                metrics = command_attention_metrics(policy.eval(), episodes, session.device)
+            else:
+                metrics = _attention_metrics(policy.eval(), episodes, out, session.device)
     finally:
         policy.train(training)
     rows["3_post"] = {
@@ -414,6 +419,12 @@ def _preserved_critic_pilot_report(out, rows, updates, config):
     gate = _mse_ev_gate(r3[baseline], r3["after_R2"], rule=config["experiment"]["pilot_critic_gate"])
     critic_ok = gate["mse_passed"] and gate["ev_passed"]
     checks = _pilot_update_checks(updates, config["experiment"]["pilot_min_accepted_steps"])
+    if variant_spec(config["model"]["variant"]).map_history:
+        post = rows["3_post"]
+        if (post["checkpoint_sha256"] != file_sha256(out / "checkpoints/update-0003.pt")
+                or post["rollout_sha256"] != rollout["sha256"]):
+            raise ValueError("History diagnostic differs from the R3 checkpoint or rollout")
+        checks["history_ablation_R3"] = post
     if variant_spec(config["model"]["variant"]).map_pool:
         initial, trained = (torch.load(out / "checkpoints" / name, weights_only=False, map_location="cpu")["model"]
                             for name in ("initial.pt", "update-0003.pt"))

@@ -5,6 +5,10 @@ import torch
 SPATIAL_KEYS = ("cells", "cell_mask", "neighbors", "globals", "previous")
 
 
+def spatial_keys(batch):
+    return SPATIAL_KEYS + tuple(key for key in ("unit_indices", "map_history") if key in batch)
+
+
 class StaticSpatialGraph:
     """Replay one no-grad block of a default-compiled spatial forward.
 
@@ -88,7 +92,7 @@ class StaticSpatialGraph:
 
 def iter_spatial_blocks(batch, size):
     for start in range(0, len(batch["cells"]), size):
-        keys = SPATIAL_KEYS + (("unit_indices",) if "unit_indices" in batch else ())
+        keys = spatial_keys(batch)
         part = {key: batch[key][start : start + size] for key in keys}
         count = len(part["cells"])
         if count < size:

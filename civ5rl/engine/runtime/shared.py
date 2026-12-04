@@ -16,7 +16,7 @@ import numpy as np
 
 from civ5rl.core.encoded_layout import ENCODED_FIELDS
 from civ5rl.core.observation import Encoded
-from civ5rl.core.schema import MAX_MAP_CELLS
+from civ5rl.core.schema import MAP_HISTORY_DIM, MAX_MAP_CELLS
 
 
 class EncodedSlots:
@@ -40,6 +40,7 @@ class EncodedSlots:
             )
             for field in ENCODED_FIELDS
         }
+        layout["map_history"] = ((slots, MAX_MAP_CELLS, MAP_HISTORY_DIM), np.uint8, "cells")
         self.axis_kind = {key: axis for key, (_, _, axis) in layout.items()}
         size = sum(int(np.prod(shape)) * np.dtype(dtype).itemsize for shape, dtype, _ in layout.values())
         output_size = slots * capacity * 4 if descriptor.get("response_buffer") else 0
@@ -73,6 +74,8 @@ class EncodedSlots:
             return {"encoded_inline": encoded}
         for key, array in self.arrays.items():
             value = getattr(encoded, key)
+            if key == "map_history" and value is None:
+                continue
             target = array[slot]
             if value is None and key == "attack_preview":
                 target[:num_actions] = 0
@@ -80,7 +83,10 @@ class EncodedSlots:
             if self.axis_kind[key] != "fixed":
                 target = target[: len(value)]
             target[...] = value
-        return {"encoded_shape": (num_cells, num_actions)}
+        state = {"encoded_shape": (num_cells, num_actions)}
+        if encoded.map_history is not None:
+            state["has_map_history"] = True
+        return state
 
     def read(self, slot, state, *, copy=True):
         """Copy retained inputs, or borrow views until the next producer command.
@@ -93,6 +99,8 @@ class EncodedSlots:
         num_cells, num_actions = state["encoded_shape"]
         values = {}
         for key, array in self.arrays.items():
+            if key == "map_history" and not state.get("has_map_history"):
+                continue
             value = array[slot]
             axis = self.axis_kind[key]
             if axis != "fixed":

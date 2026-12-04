@@ -44,7 +44,7 @@ def _training_match(task):
     config, case, path, directory, opponent = task
     exp = config["experiment"]
     if (case["split"] != "train" or case_content_hash(case) != case["case_hash"]
-            or case["namespace"] != (exp.get("cell_memory_probe") or exp["map_pool_probe"])["namespace"]
+            or case["namespace"] != (exp.get("map_history_probe") or exp.get("cell_memory_probe") or exp["map_pool_probe"])["namespace"]
             or opponent != case["opponent"]):
         raise ValueError("Invalid paired pilot battle")
     return run_policy_match(config, case, path, "argmax", opponent, directory, include_combat_metrics=True)

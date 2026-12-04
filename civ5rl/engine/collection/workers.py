@@ -582,7 +582,7 @@ class StreamingWorker(QueuedWorker):
                     else:
                         descriptor = {
                             k: state[k]
-                            for k in ("encoded_shape", "encoded_inline", "is_opponent")
+                            for k in ("encoded_shape", "encoded_inline", "has_map_history", "is_opponent")
                             if k in state
                         }
                         state = dict(descriptor, done=False, action_count=len(state["actions"]))

@@ -134,6 +134,7 @@ WorkerState = DecisionState | FinishedState
 class PublishedDecisionState(DecisionState):
     encoded_inline: NotRequired[Encoded]
     encoded_shape: NotRequired[tuple[int, int]]
+    has_map_history: NotRequired[bool]
 
 
 class RepeatedDoneState(TypedDict):

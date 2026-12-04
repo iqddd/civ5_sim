@@ -267,6 +267,16 @@ MSE должна строго снизиться, а EV должна быть н
 записывает парные метрики и условия допуска в `derived/cell-memory-pilot.json`.
 При прохождении условий команда проводит 512 закреплённых пар на тренировочных мирах.
 
+Для [пилота с двумя картами](../configs/rl-ppo-m6-map-history2-pilot.json) до аренды выполните
+`tools/run_ppo.py map-history-worlds --config CONFIG --game GAME_DIRECTORY` и
+`map-history-precheck --config CONFIG`. Манифест и проверка публичного префикса
+сохраняются в `artifacts/preparations/m6-map-history2/`. На RTX 5090 запустите
+пилот с `--mode run --diagnostic-cpv2`; для сравнения шага с M6 добавьте при упаковке
+`--extra-input artifacts/rl/ppo-m6-f2-pilot/rollouts/latest.pt` и выполните `--mode profile`.
+У каждой фазы своя проверенная выгрузка. После R3 используйте `pilot-report` и
+`pilot-budget` для полного профиля. После полного опыта на машине с диагностическими
+мирами `map-history-battles --config FULL_CONFIG` разыгрывает три серии на фиксированной вехе.
+
 Для [F2](../configs/rl-ppo-m6-f2.json) используйте трёхроллаутный
 [пилот](../configs/rl-ppo-m6-f2-pilot.json) с `--diagnostic-cpv2`, затем
 `pilot-report` и `pilot-budget` для полного профиля на 4 Mi. На каждой вехе

@@ -316,6 +316,15 @@ def finish_three(config, plan, out, state):
             raise ValueError("Additional control differs from its Development milestone")
         additional["matched_control"] = dict(series=series, comparison=triple.compare_wins(
             series, additional["candidate"]["cpv2"], plan["confirmation"]))
+    if config["experiment"].get("map_history_probe"):
+        from civ5rl.experiments.map_history_battles import contrast, off_checkpoint
+
+        off = off_checkpoint(out / path, out / "derived" / "additional-history")
+        off_series = evaluate(config, plan, out, relpath(off, out), "confirmation", opponent="cpv2.06")
+        additional["history_ablation"] = dict(
+            off=off_series, on_minus_off=contrast(off_series, additional["candidate"]["cpv2"], plan["confirmation"]),
+            off_minus_control=contrast(additional["matched_control"]["series"], off_series, plan["confirmation"]),
+        )
     if continuation:
         reserve = _confirm_three(config, plan, out, path, "reserve_256")
         confirmed = all(triple.meets(series["candidate"], triple.ADDITIONAL_TARGET)

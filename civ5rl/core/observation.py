@@ -17,6 +17,8 @@ from civ5rl.core.schema import (
     GLOBAL_DIM,
     HEX_DIRECTIONS,
     MAX_MAP_AXIS,
+    MAP_FRAME_DIM,
+    MAP_HISTORY_DIM,
     MAX_ROSTER_UNITS,
     PREV_ACTION_DIM,
     PREVIOUS,
@@ -101,6 +103,7 @@ class Encoded:
     targets: np.ndarray
     action_features: np.ndarray
     attack_preview: np.ndarray | None = None
+    map_history: np.ndarray | None = None
 
 
 class ObservationEncoder:
@@ -148,6 +151,7 @@ class ObservationEncoder:
         self.last_clock = 0
         self.last_turn = None
         self.previous = self.start_action()
+        self.map_history = np.zeros((w * h, MAP_HISTORY_DIM), np.uint8) if self.variant_spec.map_history else None
 
     def _has_river(self, tile_index, direction, adjacent_xy):
         m = self.map
@@ -174,6 +178,20 @@ class ObservationEncoder:
         return 2 * (tile % w) / (w - 1) - 1, 2 * (tile // w) / (h - 1) - 1
 
     def remember_action(self, action, observation):
+        if self.map_history is not None and action.kind == "end_turn":
+            # Publish a new immutable pair. Earlier decisions still reference the old pair.
+            history = np.zeros_like(self.map_history)
+            history[:, MAP_FRAME_DIM:] = self.map_history[:, :MAP_FRAME_DIM]
+            history[:, 0] = np.asarray(observation["visibility"], dtype=np.uint8) * HP_SCALE
+            for unit in observation["units"]:
+                enemy = unit["side"] != self.side
+                offset = 1 + (len(UNIT_TYPES) + 1) * int(enemy)
+                tile = unit["tile"]
+                if enemy and not observation["visibility"][tile]:
+                    raise ValueError("Hidden enemy in public map frame")
+                history[tile, offset + UNIT_TYPES.index(unit["type"])] = HP_SCALE
+                history[tile, offset + len(UNIT_TYPES)] = unit["hp"]
+            self.map_history = history
         result = np.zeros(PREV_ACTION_DIM, np.float32)
         result[PREVIOUS["kind"].start + KINDS.index(action.kind)] = 1
         own = {u["id"]: u for u in observation["units"] if u["side"] == self.side}
@@ -221,7 +239,7 @@ class ObservationEncoder:
             previews = np.array(observation["attack_previews"], dtype=np.float32, copy=True)
             if previews.shape != (len(actions), ATTACK_PREVIEW_DIM) or not np.isfinite(previews).all():
                 raise ValueError("Public attack preview shape/values differ from legal actions")
-        return Encoded(cells, globals_, previous, self.neighbors, sources, targets, features, previews)
+        return Encoded(cells, globals_, previous, self.neighbors, sources, targets, features, previews, self.map_history)
 
     def _encode_cells(self, observation, clock):
         visibility = np.asarray(observation["visibility"], dtype=bool)

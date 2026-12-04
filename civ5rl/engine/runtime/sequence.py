@@ -12,7 +12,7 @@ import torch
 from civ5rl.core.encoded_layout import ENCODED_FIELDS
 from civ5rl.core.model import batch_inputs
 from civ5rl.core.schema import INVALID_INDEX
-from civ5rl.core.spatial import SPATIAL_KEYS
+from civ5rl.core.spatial import spatial_keys
 from civ5rl.engine.runtime.budget import deadline_reached
 
 
@@ -108,9 +108,12 @@ _PACKED_INDEX_KEYS = ("neighbors", "sources", "targets")
 def _gather_resident(data, indices, width):
     gathered = {}
     for key, value in data.items():
+        if key == "history_rows":
+            continue
         if key in _ACTION_TRIM_KEYS:
             value = value[:, :width]
-        rows = value.index_select(0, indices)
+        selected = data["history_rows"].index_select(0, indices) if key == "map_history" and "history_rows" in data else indices
+        rows = value.index_select(0, selected)
         gathered[key] = rows.long() if key in _PACKED_INDEX_KEYS else rows
     return gathered
 
@@ -124,10 +127,11 @@ def _gather_ragged(data, indices, width, include_behavior):
     actions = torch.where(mask, starts[:, None] + columns, padding)
     gathered = {"action_mask": mask}
     for key, value in data.items():
-        if key == "action_spans" or (key == "old_log_probs" and not include_behavior):
+        if key in ("action_spans", "history_rows") or (key == "old_log_probs" and not include_behavior):
             continue
         per_action = key in _ACTION_TRIM_KEYS or key == "old_log_probs"
-        rows = value[actions] if per_action else value.index_select(0, indices)
+        selected = data["history_rows"].index_select(0, indices) if key == "map_history" else indices
+        rows = value[actions] if per_action else value.index_select(0, selected)
         gathered[key] = rows.long() if key in _PACKED_INDEX_KEYS else rows
     return gathered
 
@@ -138,14 +142,14 @@ def _compiled_gather(ragged_actions: bool):
     return torch.compile(gather, dynamic=True, fullgraph=True)
 
 
-def _allocate_resident_inputs(flat, action_counts, action_offsets, device, deadline, reserve_bytes):
+def _allocate_resident_inputs(flat, action_counts, action_offsets, device, deadline, reserve_bytes, history_count):
     # Derive shapes and dtypes from canonical batching. Encoded cell indices
     # fit in int16. Gathers widen only the rows in use by the model.
     template = batch_inputs(flat[:1], "cpu", index_dtype=np.int16)
     cell_width = max(len(item.cells) for item in flat)
     action_width = int(action_counts.max())
     axes = {field.name: field.axis for field in ENCODED_FIELDS}
-    axes.update(cell_mask="cells", action_mask="actions")
+    axes.update(cell_mask="cells", map_history="cells", action_mask="actions")
     if action_offsets is not None:
         template.pop("action_mask")
         template["action_spans"] = torch.from_numpy(action_offsets).new_empty((1, 2))
@@ -163,6 +167,10 @@ def _allocate_resident_inputs(flat, action_counts, action_offsets, device, deadl
                 # All rows share a single padding action at the end.
                 shape = [int(action_offsets[-1]) + 1, *value.shape[2:]]
         shapes[key] = shape
+    if history_count:
+        shapes["map_history"][0] = history_count
+        shapes["history_rows"] = (len(flat),)
+        template["history_rows"] = torch.empty(0, dtype=torch.long)
     required_bytes = sum(int(np.prod(shapes[key])) * value.element_size() for key, value in template.items())
     if deadline_reached(deadline):
         raise TimeoutError("Resident preparation exceeded optimization budget")
@@ -184,10 +192,12 @@ def _copy_resident_inputs(data, flat, action_counts, action_offsets, device, dea
             raise TimeoutError("Resident preparation exceeded optimization budget")
         items = flat[first : first + 256]
         part = batch_inputs(
-            items, device, non_blocking=True, index_dtype=np.int16, spatial_only=ragged_actions
+            items, device, non_blocking=True, index_dtype=np.int16, spatial_only=ragged_actions, include_history=False
         )
         stop = first + len(items)
         for key, target in data.items():
+            if key in ("history_rows", "map_history"):
+                continue
             if ragged_actions and key in _ACTION_TRIM_KEYS:
                 dtype = np.int16 if key in _PACKED_INDEX_KEYS else np.float32
                 values = np.concatenate([getattr(item, key) for item in items], dtype=dtype)
@@ -275,9 +285,21 @@ class SequenceBuffer:
             return packed
 
         action_offsets = np.cumsum(np.r_[0, action_counts]) if ragged_actions else None
+        unique, history_rows = {}, []
+        if flat[0].map_history is not None:
+            for item in flat:
+                # The encoder and EpisodeBuilder share each immutable pair within its half-turn.
+                index = unique.setdefault(id(item.map_history), (len(unique), item.map_history))[0]
+                history_rows.append(index)
         data, required_bytes, admission = _allocate_resident_inputs(
-            flat, action_counts, action_offsets, device, deadline, reserve_bytes
+            flat, action_counts, action_offsets, device, deadline, reserve_bytes, len(unique)
         )
+        if unique:
+            bank = np.zeros(tuple(data["map_history"].shape), dtype=np.uint8)
+            for index, frame in unique.values():
+                bank[index, :len(frame)] = frame
+            data["map_history"].copy_(torch.from_numpy(bank))
+            data["history_rows"].copy_(torch.tensor(history_rows, dtype=torch.long))
         _copy_resident_inputs(data, flat, action_counts, action_offsets, device, deadline)
         packed.update(data=data, required_bytes=required_bytes, memory_admission=admission)
         return packed
@@ -378,7 +400,10 @@ class SequenceBuffer:
                 non_blocking=True,
                 spatial_only=True,
             )
-        keys = SPATIAL_KEYS + (("unit_indices",) if "unit_indices" in self.data else ())
+        keys = spatial_keys(self.data)
+        if "history_rows" in self.data:
+            keys += ("history_rows",)
+            return _gather_resident({k: self.data[k] for k in keys}, self.indices(spans), None)
         if self.action_counts is None and len(spans) == 1:
             episode, start, stop = spans[0]
             offset = int(self.offsets[episode])

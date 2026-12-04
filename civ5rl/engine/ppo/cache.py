@@ -388,6 +388,8 @@ class RolloutCache(SequenceBuffer):
                 "neighbors": torch.nn.functional.pad(data["neighbors"], (0, 0, 0, extra), value=-1),
                 "cell_mask": torch.nn.functional.pad(data["cell_mask"], (0, extra), value=False),
             }
+            if "map_history" in data:
+                data["map_history"] = torch.nn.functional.pad(data["map_history"], (0, 0, 0, extra))
         selected = indices.cpu() if self.cpu_labels else indices
         labels = {}
         if "old_log_probs" in data:

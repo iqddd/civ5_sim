@@ -5,7 +5,7 @@ from __future__ import annotations
 import torch
 
 GROUP_ORDER = ("shared_actor", "value", "attack_preview", "action_context", "value_actions", "action_units",
-               "map_pool", "cell_memory", "memory_output")
+               "map_pool", "cell_memory", "memory_output", "map_history")
 
 
 def adapts_value(config):
@@ -24,7 +24,7 @@ def separates_value_actions(config, variant_spec):
 
 
 def parameter_group(name, *, separate_value_actions=False):
-    if name.startswith(("cell_memory.", "memory_output.")):
+    if name.startswith(("cell_memory.", "memory_output.", "map_history.")):
         return name.split(".", 1)[0]
     if name.startswith("map_pool."):
         return "map_pool"
@@ -55,6 +55,8 @@ def group_names(variant_spec, *, separate_value_actions=False):
         names.append("action_units")
     if variant_spec.map_pool:
         names.append("map_pool")
+    if variant_spec.map_history:
+        names.append("map_history")
     if variant_spec.cell_memory:
         names.extend(("cell_memory", "memory_output"))
     return names

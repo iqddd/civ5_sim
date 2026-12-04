@@ -127,7 +127,7 @@ def validate_profile(config):
         raise ValueError("Initial value handling is incompatible with the parent optimizer")
     extension = model_extension(config)
     value_mode = ("adapt_parent_first_rollout", "reset_then_preserve") if experiment.get("three_opponent_evaluation") else ("preserve_parent", "preserve")
-    if extension and extension.adam_group in ("action_units", "map_pool", "cell_memory"):
+    if extension and extension.adam_group in ("action_units", "map_pool", "cell_memory", "map_history"):
         value_mode = ("preserve_parent", "preserve")
     if extension and extension.adds_action_context and (
         config["model"]["variant"] != extension.child or not inherited

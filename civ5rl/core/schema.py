@@ -65,6 +65,9 @@ TILE, TILE_DIM = _layout(
         ("contact_hp", len(UNIT_TYPES)),
     )
 )
+MAP_FRAME_DIM = 3 + 2 * len(UNIT_TYPES)
+MAP_HISTORY_DIM = 2 * MAP_FRAME_DIM
+
 GLOBAL, GLOBAL_DIM = _layout(
     (
         ("own_roster", len(UNIT_TYPES)),

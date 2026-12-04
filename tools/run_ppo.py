@@ -19,11 +19,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("prepare", "train", "evaluate", "report", "run", "pause", "resume",
                                           "prepare-carrier", "pilot-report", "pilot-budget", "map-pool-diagnostics",
-                                          "map-pool-precheck", "map-pool-pilot", "cell-memory-precheck", "cell-memory-pilot"))
+                                          "map-pool-precheck", "map-pool-pilot", "cell-memory-precheck", "cell-memory-pilot",
+                                          "map-history-worlds", "map-history-precheck", "map-history-battles"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--max-updates", type=int)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--game", type=Path)
     parser.add_argument("--milestone", type=int, choices=(2097152, 4194304))
     parser.add_argument("--runtime-config", type=Path)
     parser.add_argument("--evaluation-device", choices=("auto", "cpu", "cuda"))
@@ -37,6 +39,22 @@ def main(argv=None):
 
     config = load_config(ROOT / args.config)
     kind = config.get("kind")
+    if args.phase == "map-history-battles":
+        from civ5rl.experiments.map_history_battles import diagnostic_series
+        result = diagnostic_series(config, args.out or ROOT / config["output"],
+                                   device=args.evaluation_device or "auto", workers=args.evaluation_workers)
+        print(json.dumps(result, indent=2))
+        return
+    if args.phase == "map-history-precheck":
+        from civ5rl.experiments.map_history_probe import precheck
+        print(json.dumps(precheck(config), indent=2))
+        return
+    if args.phase == "map-history-worlds":
+        from civ5rl.experiments.map_history_worlds import prepare
+        if args.game is None:
+            parser.error("map-history-worlds requires --game")
+        print(json.dumps(prepare(config, args.game), indent=2))
+        return
     if args.phase in ("cell-memory-precheck", "cell-memory-pilot"):
         from civ5rl.experiments.cell_memory_pilot import prepare, finish
         if args.phase == "cell-memory-precheck":

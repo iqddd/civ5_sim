@@ -5,6 +5,8 @@ from civ5rl.core.schema import C2_HEX_BLOCKS, HEX_BLOCKS
 
 
 class PolicyVariant(StrEnum):
+    MAP_HISTORY = "C2PA-map-history2"
+    MAP_HISTORY_OFF = "C2PA-map-history2-off"
     CELL_MEMORY = "C2PA-F4"
     CELL_MEMORY_HALF_TURN = "C2PA-F4-half-turn-reset"
     MAP_POOL = "C2PA-F2"
@@ -37,6 +39,7 @@ class VariantSpec:
     map_pool: bool = False
     map_pool_scale: float = 1.0
     cell_memory: str | None = None
+    map_history: bool = False
 
 
 VARIANT_SPECS: dict[PolicyVariant, VariantSpec] = {
@@ -88,6 +91,13 @@ VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU] = replace(
     VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS],
     variant=PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU,
     action_context_pre_gelu=True,
+)
+VARIANT_SPECS[PolicyVariant.MAP_HISTORY] = replace(
+    VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU],
+    variant=PolicyVariant.MAP_HISTORY, map_history=True,
+)
+VARIANT_SPECS[PolicyVariant.MAP_HISTORY_OFF] = replace(
+    VARIANT_SPECS[PolicyVariant.MAP_HISTORY], variant=PolicyVariant.MAP_HISTORY_OFF,
 )
 VARIANT_SPECS[PolicyVariant.MAP_POOL] = replace(
     VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU],

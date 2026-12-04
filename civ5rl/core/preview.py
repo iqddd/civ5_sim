@@ -26,6 +26,10 @@ class ModelExtension:
 
 
 _EXTENSIONS = {
+    "map_history2_v1": ModelExtension(
+        "C2PA-pre-GELU", "C2PA-map-history2", "map_history",
+        frozenset({"map_history.weight"}), ("map_history.weight",),
+    ),
     "cell_memory_v1": ModelExtension(
         "C2PA-pre-GELU", "C2PA-F4", "cell_memory",
         frozenset(f"cell_memory.{name}" for name in (

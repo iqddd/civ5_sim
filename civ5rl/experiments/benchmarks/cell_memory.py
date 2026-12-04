@@ -1,4 +1,4 @@
-"""Paired, disposable M6/F4 PPO steps on fixed public trajectory spans."""
+"""Paired, disposable PPO steps on fixed public trajectory spans."""
 
 import gc
 from statistics import median
@@ -79,12 +79,15 @@ def benchmark(args, config, inputs):
     if args.device != "cuda" or min(args.warmup, args.steps or 0, args.trace_steps) < 1:
         raise ValueError("Specify positive CUDA warmup, measured steps and Kineto steps")
     out = args.out.resolve()
+    history = args.phase == "map-history"
+    candidate = "map-history" if history else "f4"
+    probe = config["experiment"]["map_history_probe" if history else "cell_memory_probe"]
     out.mkdir(parents=True, exist_ok=True)
-    if any((out / name).exists() for name in ("summary.json", "m6.kineto.json.gz", "f4.kineto.json.gz")):
+    if any((out / name).exists() for name in ("summary.json", "m6.kineto.json.gz", f"{candidate}.kineto.json.gz")):
         raise ValueError("Choose a fresh benchmark output")
     before = [file_sha256(path) for path in inputs]
-    if before[1] != config["experiment"]["parent_sha256"] or before[2] != config["experiment"]["cell_memory_probe"]["rollout_sha256"]:
-        raise ValueError("Fixed F4 inputs differ from the pilot")
+    if before[1] != config["experiment"]["parent_sha256"] or before[2] != probe["rollout_sha256"]:
+        raise ValueError("Fixed benchmark inputs differ from the pilot")
     archive = load_rollout(inputs[2])
     episodes, spans, selected = [], [], []
     length = config["ppo"]["sequence_length"]
@@ -104,14 +107,14 @@ def benchmark(args, config, inputs):
     del archive
     control = load_config(ROOT / "configs/rl-ppo-m6-cpv206-continuation.json")
     results = {}
-    for label, cfg in (("m6", control), ("f4", config)):
+    for label, cfg in (("m6", control), (candidate, config)):
         results[label] = _arm(cfg, inputs[1], episodes, spans, out, label, args)
         write_json(out / f"{label}.json", results[label])
         torch._dynamo.reset()
         gc.collect()
         torch.cuda.empty_cache()
-    result = dict(kind="cell_memory_step", device=torch.cuda.get_device_name(), arms=results,
-                  step_ratio=results["f4"]["median_seconds"]/results["m6"]["median_seconds"],
+    result = dict(kind="map_history_step" if history else "cell_memory_step", device=torch.cuda.get_device_name(), arms=results,
+                  step_ratio=results[candidate]["median_seconds"]/results["m6"]["median_seconds"],
                   warmup=args.warmup, steps=args.steps, trace_steps=args.trace_steps, spans=selected,
                   tokens=sum(span.length for span in spans), prefix_tokens=sum(span.start for span in spans),
                   sequences_per_microbatch=config["ppo"]["sequences_per_microbatch"],

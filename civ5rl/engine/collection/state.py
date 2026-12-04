@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from civ5rl.core.contracts import Episode, ScenarioSpec, WorkerState
+from civ5rl.core.schema import GLOBAL
 from civ5rl.protocols.diagnostic_metrics import decision_metrics
 
 if TYPE_CHECKING:
@@ -51,12 +52,18 @@ class EpisodeBuilder:
         if reuse_encoded:
             self.episode.update(encoded=[], encoded_variant=variant)
 
+    def retain_encoded(self, encoded):
+        rows = self.episode["encoded"]
+        if encoded.map_history is not None and rows and not encoded.globals[GLOBAL["new_turn"]]:
+            encoded.map_history = rows[-1].map_history
+        rows.append(encoded)
+
     def record_step(self, state: WorkerState, encoded, chosen, logp, probabilities, value, old_hidden):
         ep = self.episode
         action = state["actions"][chosen]
         ep["observations"].append(state["observation"])
         if self.reuse_encoded:
-            ep["encoded"].append(encoded)
+            self.retain_encoded(encoded)
         ep["actions"].append(state["actions"])
         ep["chosen"].append(chosen)
         ep["old_logp"].append(float(logp[chosen]))

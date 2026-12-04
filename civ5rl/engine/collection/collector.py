@@ -751,7 +751,7 @@ class Collector:
                     slot.worker_steps += 1
                     wave_decisions += 1
                     if slot.builder.reuse_encoded:
-                        slot.builder.episode["encoded"].append(inference.encoded[j])
+                        slot.builder.retain_encoded(inference.encoded[j])
                 continue
             logp = inference.log_probs[j][: len(state["actions"])]
             probabilities = np.exp(logp)

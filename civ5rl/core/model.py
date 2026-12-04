@@ -21,6 +21,7 @@ from civ5rl.core.schema import (
     HIDDEN_SIZE,
     MAX_MAP_AXIS,
     MAX_MAP_CELLS,
+    MAP_HISTORY_DIM,
     MEMORY_MLP_DIM,
     OPPOSITE_HEX_OFFSET,
     SELF_AND_HEX_DIRECTIONS,
@@ -42,6 +43,7 @@ def batch_inputs(
     min_cells=0,
     compact_units=False,
     actions_only=False,
+    include_history=True,
     index_dtype=np.int64,
 ):
     if not items or any(len(item.cells) == 0 for item in items):
@@ -67,6 +69,13 @@ def batch_inputs(
             "globals": np.stack([x.globals for x in items]),
             "previous": np.stack([x.previous for x in items]),
         }
+        if include_history and items[0].map_history is not None:
+            history = np.zeros((batch_size, num_cells, MAP_HISTORY_DIM), np.uint8)
+            for i, item in enumerate(items):
+                history[i, :len(item.cells)] = item.map_history
+            values["map_history"] = history
+        elif include_history and any(item.map_history is not None for item in items):
+            raise ValueError("Mixed public map history schemas in one batch")
     if compact_units:
         # Only public features determine keys. Shape is chosen on the host,
         # avoiding nonzero()/item() synchronization in the CUDA forward.
@@ -531,6 +540,8 @@ class _PolicyExecutor:
                 "neighbors": F.pad(batch["neighbors"], (0, 0, 0, extra), value=-1),
                 "cell_mask": F.pad(batch["cell_mask"], (0, extra), value=False),
             }
+            if "map_history" in batch:
+                batch["map_history"] = F.pad(batch["map_history"], (0, 0, 0, extra))
         with policy.autocast(batch["cells"]):
             return self._encode_spatial(
                 policy, batch, coalesced=coalesced, return_cells=return_cells,
@@ -747,6 +758,10 @@ class Policy(nn.Module):
         if self.variant_spec.action_units:
             with torch.random.fork_rng(devices=[]):
                 self.action_units = CommandUnitAttention()
+        if self.variant_spec.map_history:
+            with torch.random.fork_rng(devices=[]):
+                self.map_history = nn.Linear(MAP_HISTORY_DIM, HEX_DIM, bias=False)
+                nn.init.zeros_(self.map_history.weight)
         if self.variant_spec.map_pool:
             with torch.random.fork_rng(devices=[]):
                 self.map_pool = MapAttentionPool(self.variant_spec.map_pool_scale)
@@ -860,7 +875,7 @@ class Policy(nn.Module):
         self.configure_execution(coalesced_spatial=True)
 
     def spatial_training_parameters(self):
-        names = ("projection.", "blocks.", "unit_attention.", "map_pool.")
+        names = ("projection.", "blocks.", "unit_attention.", "map_pool.", "map_history.")
         if not self.variant_spec.cell_memory:
             names += ("context.",)
         return tuple(
@@ -1002,7 +1017,13 @@ class Policy(nn.Module):
         # blocks and recurrent replay. Keep the small precision boundaries FP32;
         # the expensive map-block GEMMs still run under BF16 autocast.
         with torch.autocast(batch["cells"].device.type, enabled=False):
-            x = F.gelu(self.projection(batch["cells"].float())) * mask.unsqueeze(-1)
+            projected = self.projection(batch["cells"].float())
+            if self.variant_spec.map_history:
+                frames = batch["map_history"]
+                if self.variant_spec.variant == PolicyVariant.MAP_HISTORY_OFF:
+                    frames = torch.zeros_like(frames)
+                projected = projected + self.map_history(frames.float() / 100)
+            x = F.gelu(projected) * mask.unsqueeze(-1)
         for block in self.blocks:
             if self.activation_checkpointing and torch.is_grad_enabled():
                 from torch.utils.checkpoint import checkpoint

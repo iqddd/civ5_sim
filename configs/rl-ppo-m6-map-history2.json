@@ -1,0 +1,24 @@
+{
+  "base_config": "configs/rl-ppo-m6-cpv206-continuation.json",
+  "output": "artifacts/rl/ppo-m6-map-history2",
+  "model": {"variant": "C2PA-map-history2"},
+  "optimizer": {"group_lrs": {"map_history": 0.00002}, "group_eps": {"map_history": 1e-8}},
+  "experiment": {
+    "model_extension": "map_history2_v1",
+    "decisions": 4194304,
+    "milestones": [1048576, 2097152, 3145728, 4194304],
+    "early_gain_rule": "paired_control_harm",
+    "early_gain_decisions": 2097152,
+    "matched_control": {
+      "state": "artifacts/rl/ppo-m6-cpv206-continuation/state.json",
+      "sha256": "88cdb931c5b276870493b7e659f57b1c19dffd2663974c63829f4568d68a72c2"
+    },
+    "map_history_probe": {
+      "preparation": "artifacts/preparations/m6-map-history2",
+      "namespace": "m6_map_history2_independent_worlds_v1",
+      "first_world_seed": 50000,
+      "manifest_sha256": "6dba04553e7cbf0093beecd7b5e6f4d88972f78f9bd30213b7dbc02d68490a89",
+      "rollout_sha256": "f4e457269197e1d3f84aac3bf085d935801820e927914624f358c37faf1f8186"
+    }
+  }
+}

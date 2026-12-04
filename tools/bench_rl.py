@@ -210,6 +210,7 @@ def main():
             "ppo-update",
             "selfplay-profile",
             "cell-memory",
+            "map-history",
             "bc",
             "evaluation",
             "comparison",
@@ -439,7 +440,7 @@ def main():
     if args.episode_limit and args.phase not in ("replay", "ppo-update", "selfplay-profile"):
         parser.error("--episode-limit applies to replay, ppo-update and selfplay-profile only")
     config, inputs = resolve_inputs(args, parser)
-    if args.phase == "cell-memory":
+    if args.phase in ("cell-memory", "map-history"):
         from civ5rl.experiments.benchmarks.cell_memory import benchmark
 
         return benchmark(args, config, inputs)

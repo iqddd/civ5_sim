@@ -96,7 +96,8 @@ def run(
             state = read_json(out / "state.json")
             if not state["stop_reason"]:
                 raise ValueError("Training has not stopped")
-            if phase != "evaluate" and config["experiment"].get("matched_control"):
+            if (phase != "evaluate" and config["experiment"].get("matched_control")
+                    and not config["experiment"].get("map_history_probe")):
                 from civ5rl.protocols.three_opponents import extension_review
 
                 if extension_review(state["three_opponent_points"]):
