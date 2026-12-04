@@ -15,7 +15,7 @@ from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.experiments.hidden_enemy_corpus import geometry
 from civ5rl.experiments.map_pool_diagnostics import load_policy, paired_estimate, read_states
 from civ5rl.experiments.ppo.after_target_bc.diagnostic import pilot_report
-from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
+from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5sim import Action, Battle
 
 
@@ -187,6 +187,8 @@ def paired_results(errors, worlds):
 
 
 def finish(config, out, device):
+    configure(20261103, device)
+    torch.set_num_threads(4)
     folder = out / "checkpoints"
     if file_sha256(PREPARATION / "corpus.json") != config["experiment"]["trace_corpus_sha256"]:
         raise ValueError("R3 readout corpus differs from preregistration")
