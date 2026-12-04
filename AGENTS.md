@@ -2,6 +2,13 @@
 
 - Read `docs/README.md` before starting work, then read the relevant documents linked there. It is the entry point for current contracts, operating procedures, and experiment history.
 - Before launching, inspecting, pausing, resuming, auditing, or packaging any local or remote RL run (including after context truncation), read `docs/rl-operations.md` directly and follow its CLI sequences instead of re-deriving workflows from source code.
+- For `$learn`, `/learn` in a message, or “запомни для проекта”, follow the [project learning skill](.agents/skills/learn/SKILL.md). If a correction recurs, offer a scoped edit through that skill during the current work.
+
+## RL research direction
+
+- The long-term goal is a strong combat policy across opponents. The benchmark target is 75% wins against CPv2.06 (384/512 on Development). The current objective is a reproducible gain against CPv2.06 from the policy's use of memory. Limit a negative result to the tested intervention. The user decides when to change the objective.
+- When starting or resuming RL research, including after compaction, recover the goal above, the closest prior result in `docs/experiment-ledger.md`, and the [principles for interpreting comparisons](docs/rl-architecture.md#rl-comparison-inference). Carry the outstanding decision across handoffs.
+- Before proposing a diagnostic, identify the decision its result could change and what earlier evidence leaves unresolved. When reporting, say which next step the evidence supports, including when to stop or when the result is inconclusive. Keep these notes with the existing experiment record.
 
 ## Documentation policy
 
