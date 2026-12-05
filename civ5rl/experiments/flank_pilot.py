@@ -14,10 +14,10 @@ from civ5rl.core.env import DecisionEnv
 from civ5rl.core.observation import ObservationEncoder
 from civ5rl.core.schema import MAP_FRAME_DIM, TILE
 from civ5rl.engine.evaluation.replay import verify_replay
-from civ5rl.experiments.flank_layouts import manifest, spec
+from civ5rl.experiments.flank_layouts import manifest, scenario, spec, unit
 from civ5rl.experiments.map_pool_diagnostics import load_policy
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
-from civ5sim import Action
+from civ5sim import Action, Battle
 from civ5sim.engine import UNIT_TYPES
 
 
@@ -64,7 +64,15 @@ def prefix(env, layout, flank, deadline, agents=()):
             raise Rejected("terminal_before_fork")
         obs, legal = state["observation"], state["actions"]
         visible = {u["id"] for u in obs["units"]}
-        seen |= group <= visible and step < len(route)
+        if not seen and group <= visible and step < len(route):
+            by_id = {u["id"]: u for u in obs["units"]}
+            # Only the horseman supplies sight in this geometry check. The real
+            # public observations, played prefix and CP state remain untouched.
+            if 1 in by_id and [by_id[i]["tile"] for i in sorted(group)] == list(layout["archers"][flank]):
+                units = [unit("horseman", by_id[1]["tile"], 0)]
+                units.extend(unit("archer", by_id[i]["tile"], 1) for i in sorted(group))
+                with Battle(scenario(env.spec["scenario"]["map"], units, layout["seed"])) as sight:
+                    seen = len(sight.observe(0)["units"]) == 3
         frame = m6.encode(obs, legal)
         snapshots = history.encode(obs, legal).map_history
         public.append(dict(observation={k: (v.tolist() if isinstance(v, np.ndarray) else v)
