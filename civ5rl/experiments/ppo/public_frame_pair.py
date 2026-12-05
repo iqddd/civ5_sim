@@ -32,7 +32,10 @@ def paired_score(entries, cases):
         raise ValueError("Paired sides or army sizes differ")
     result = paired_delta_pp([int(b[k][2] == "W") - int(a[k][2] == "W") for k in ids],
                              [r["parent_world"] for r in cases], seed=20261103)
-    result["wdl"] = [dict(Counter(arm[k][2] for k in ids)) for arm in (a, b)]
+    result["wdl"] = []
+    for arm in (a, b):
+        counts = Counter(arm[k][2] for k in ids)
+        result["wdl"].append({outcome: counts[outcome] for outcome in ("W", "D", "L")})
     result["repeat_gate"] = result["gains"] - result["losses"] >= 16 and result["ci95"][0] > 0
     return result
 
@@ -136,7 +139,10 @@ def run(stage, device):
             effects[a].append(.5 * np.mean([r[a] for r in rows]))
     worlds = [i["world"] for i in items]
     effects["candidate_minus_control"] = np.subtract(effects["candidate"], effects["control"])
-    result = {k: paired_delta_pp(v, worlds, seed=20261103) for k, v in effects.items()}
+    result = {}
+    for name, effect in effects.items():
+        estimate = paired_delta_pp(effect, worlds, seed=20261103)
+        result[name] = {key: estimate[key] for key in ("delta_pp", "ci95")}
     for a in arms:
         changes = [any(row[f"{a}/{f}"][0] != row[f"{a}/{f}"][1] for f in (0, 1)) for row in choices]
         result[a].update(changed_pairs=sum(changes), pairs=len(items),

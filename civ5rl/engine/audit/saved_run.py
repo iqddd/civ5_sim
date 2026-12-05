@@ -997,8 +997,23 @@ def _evaluation_pending(check, *args):
     return {"pending": check(*args)}
 
 
+def _cold_start_schedule(config, state, evaluations):
+    experiment = config["experiment"]
+    if experiment["cold_pilot_rollouts"]:
+        return {"pending": False, "scheduled": 0, "scope": "technical_pilot"}
+    required = [p for p in experiment["milestones"] if p <= state["decisions"]]
+    checkpoints = state.get("milestone_checkpoints", {})
+    measured = {v["checkpoint"] for v in evaluations.values()
+                if v.get("purpose") == "development_512" and "cpv2.06" in v.get("runs", {}).get("argmax", {})}
+    return {"pending": any(checkpoints.get(str(p)) not in measured for p in required),
+            "scheduled": len(required), "scope": "fixed_checkpoints"}
+
+
 def _audit_scheduling(sections, kind, supported_bc, config, state, evals_dict):
-    if kind == "rl01.ppo_after_target_bc":
+    if kind == "rl01.ppo_after_target_bc" and config["experiment"].get("initial_value") == "random":
+        _audit_section(sections, "scheduled_evaluations",
+                       partial(_cold_start_schedule, config, state, evals_dict), None)
+    elif kind == "rl01.ppo_after_target_bc":
         _audit_section(
             sections,
             "scheduled_evaluations",
@@ -1121,6 +1136,14 @@ def _audit_stable(directory):
 
     kind, supported_bc = _audit_training(sections, directory, run, config)
     state = read_json(directory / "state.json", default={})
+    if kind == "rl01.ppo_after_target_bc" and config["experiment"].get("cold_pilot_rollouts"):
+        from civ5rl.experiments.ppo.public_frame import verify_saved_pilot
+
+        _audit_section(sections, "three_rollout_pilot", partial(verify_saved_pilot, directory, config),
+                       None if (directory / "pilot-result.json").is_file() else "Pilot has not completed")
+        statuses = {s["status"] for s in sections.values()}
+        status = "passed" if statuses == {"passed"} else "failed" if "failed" in statuses else "incomplete"
+        return {"status": status, "sections": sections}
     evaluations = read_json(directory / "evaluations.json", default={})
     confirmation = read_json(directory / "confirmation.json", default={})
     first_confirmation = read_json(directory / "confirmation-first.json", default={})

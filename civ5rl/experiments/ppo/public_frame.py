@@ -144,6 +144,21 @@ def verify_pilot_pair(config):
             raise ValueError("First pair did not meet the predeclared replication criterion")
 
 
+def verify_saved_pilot(out, config):
+    observed = pilot_metrics(out, config)
+    if observed != read_json(out / "pilot-result.json"):
+        raise ValueError("Pilot summary differs from committed rollout metrics")
+    saved = torch.load(out / "checkpoints/initial.pt", weights_only=False, map_location="cpu")
+    initial = hashlib.sha256()
+    for name, weight in saved["model"].items():
+        initial.update(name.encode())
+        initial.update(weight.numpy().tobytes())
+    if saved["optimizer"]["state"] or initial.hexdigest() != observed["initial_state_sha256"]:
+        raise ValueError("Initial checkpoint or empty Adam differs from the pilot contract")
+    return {"rollouts": len(observed["rollouts"]), "initial_state_sha256": initial.hexdigest(),
+            "accepted": sum(r["accepted_optimizer_steps"] for r in observed["rollouts"])}
+
+
 def run_arm(config, out, phase, device, runtime_path, max_updates):
     from civ5rl.experiments.ppo.after_target_bc.initialization import initialize
     from civ5rl.experiments.ppo.after_target_bc.training import train
