@@ -22,7 +22,8 @@ def main(argv=None):
                                           "map-pool-precheck", "map-pool-pilot", "cell-memory-precheck", "cell-memory-pilot",
                                           "map-history-worlds", "map-history-precheck", "map-history-battles", "move-reveal-pilot",
                                           "enemy-trace-calibrate", "enemy-trace-prepare", "enemy-trace-pilot",
-                                          "turn-record-prepare", "turn-record-fit", "turn-record-confirm"))
+                                          "turn-record-prepare", "turn-record-fit", "turn-record-confirm",
+                                          "flank-memory-pilot"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--max-updates", type=int)
@@ -41,6 +42,13 @@ def main(argv=None):
 
     config = load_config(ROOT / args.config)
     kind = config.get("kind")
+    if args.phase == "flank-memory-pilot":
+        from civ5rl.engine.runtime.control import RunLock
+        from civ5rl.experiments.flank_pilot import run
+        out = args.out or ROOT / "artifacts/rl/m6-flank-memory-pilot"
+        with RunLock(out):
+            print(json.dumps(run(config, out, args.device), indent=2))
+        return
     if args.phase.startswith("turn-record-"):
         from civ5rl.engine.runtime.control import RunLock
         from civ5rl.experiments.turn_record import run
