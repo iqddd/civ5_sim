@@ -4,6 +4,8 @@ from collections import Counter
 
 import numpy as np
 
+from civ5rl.protocols.comparison_stats import equal_position_bootstrap
+
 from civ5rl.provenance.common import write_json
 
 
@@ -77,15 +79,12 @@ def analyse(out, positions, results, exams):
         if not group:
             continue
         worlds = np.array([r["world"] for r in group])
-        ids, inverse = np.unique(worlds, return_inverse=True)
-        counts = np.bincount(inverse)
-        trials = np.random.default_rng(17).integers(len(ids), size=(10000, len(ids)))
         metrics = {}
         for k in ("selection", "cpv2", "cpv2_vs_selection", "M4", "v2"):
             a = np.array([r[k] for r in group])
             gain, loss = int((a > 0).sum()), int((a < 0).sum())
-            sums = np.bincount(inverse, weights=a.mean(1))
-            lo, hi = np.quantile(100 * sums[trials].sum(1) / counts[trials].sum(1), [0.025, 0.975])
+            draws, _ = equal_position_bootstrap(a.mean(1), worlds, seed=17, multiplier=100, binned=True)
+            lo, hi = np.quantile(draws, [0.025, 0.975])
             delta = 100 * a.mean()
             metrics[k] = dict(gains=gain, losses=loss, delta_pp=delta, ci95=[lo, hi])
         summary[label] = metrics

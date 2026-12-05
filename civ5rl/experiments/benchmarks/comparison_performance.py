@@ -21,16 +21,11 @@ import torch
 from civ5rl.core.agent import RLAgent
 from civ5rl.core.context import context_from_spec
 from civ5rl.deploy.archive import unpack
-from civ5rl.engine.comparison.training import (
-    Histories,
-    configure_policy,
-    epoch_fit_options,
-    logical_step,
-    pair_loss,
-    prepare_references,
-    target_logits,
-    training_runtime,
-)
+from civ5rl.engine.comparison.inputs import Histories
+from civ5rl.engine.comparison.policy import configure_policy, make_optimizer
+from civ5rl.experiments.comparison.rollout.training import epoch_fit_options, training_runtime
+from civ5rl.engine.comparison.objectives import logical_step, pair_loss
+from civ5rl.engine.comparison.reference import prepare_references, target_logits
 from civ5rl.engine.evaluation.executor import (
     EvaluationExecutor,
     EvaluationRuntime,
@@ -42,9 +37,12 @@ from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.engine.runtime.transactions import AdamSnapshot
 from civ5rl.experiments.benchmarks.comparison_measurement import measured_match
 from civ5rl.experiments.benchmarks.profiling import trace_summary
-from civ5rl.experiments.comparison.executor import ProposalExecutor, ProposalInference
-from civ5rl.experiments.comparison.rollout_fit import load_config
+from civ5rl.engine.comparison.executor import ProposalExecutor, ProposalInference
+from civ5rl.engine.comparison.worker import MatchTask
+from civ5rl.engine.evaluation.inference import EncodedInferenceRequest
+from civ5rl.experiments.comparison.rollout.fit import load_config
 from civ5rl.protocols.ppo_target_scale import TargetFactory
+from civ5rl.protocols.comparison_rollout import ALTERNATIVES, REPETITIONS
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.reporting.reports.comparison.benchmarks import write_performance_report
 from civ5sim import Action
@@ -101,7 +99,7 @@ def inference_trace(cfg, runtime, out):
                 actions = [Action(**a) for a in row["actions"]]
                 encoded = agent.encoder.encode(row["observation"], actions)
                 agent.encoder.remember_action(actions[row["chosen"]], row["observation"])
-                requests.append((agent, "observe", encoded))
+                requests.append(EncodedInferenceRequest(agent, "observe", encoded))
             return requests
 
         stops = max(map(len, histories))
@@ -181,7 +179,7 @@ def measure_source_collection(cfg, config, episodes, runtime, scratch, out, moni
             (episode, read_json(scratch / "sources" / str(episode) / "case.json")) for episode in episodes
         ]
         warmup_tasks = [
-            (
+            MatchTask(
                 config,
                 case,
                 str(out / "matches" / "warmup" / str(episode)),
@@ -192,7 +190,7 @@ def measure_source_collection(cfg, config, episodes, runtime, scratch, out, moni
         ]
         list(executor.run(measured_match, warmup_tasks))
         tasks = [
-            (
+            MatchTask(
                 config,
                 case,
                 str(out / "matches" / "source" / str(episode)),
@@ -221,8 +219,8 @@ def measure_continuations(cfg, config, collection, runtime, scratch, out, monito
 
     def continuation_tasks(label):
         tasks = []
-        for repetition in range(8):
-            for action_index in range(2):
+        for repetition in REPETITIONS:
+            for action_index in ALTERNATIVES:
                 branch = read_json(
                     scratch
                     / "continuations"
@@ -232,7 +230,7 @@ def measure_continuations(cfg, config, collection, runtime, scratch, out, monito
                 )
                 branch["source"] = str((scratch / "sources" / str(fork["episode"])).resolve())
                 tasks.append(
-                    (
+                    MatchTask(
                         config,
                         case,
                         str(out / "matches" / label / f"{repetition}-{action_index}"),
@@ -288,12 +286,7 @@ def measure_training(cfg, episodes, scratch, out, monitor, warmup, steps):
         anchors.extend((episode, i) for i in indices[count:])
     policy = configure_policy(cfg["parents"][0])
     references = prepare_references(policy, histories, anchors, out / "references.pt")
-    optimizer = torch.optim.Adam(
-        [p for p in policy.parameters() if p.requires_grad],
-        lr=options["initial_lr"],
-        betas=(0.9, 0.999),
-        eps=1e-5,
-    )
+    optimizer = make_optimizer(policy, options["initial_lr"])
     initial = AdamSnapshot(policy, optimizer)
     timings = []
     for step in range(warmup + steps):
@@ -315,7 +308,7 @@ def measure_training(cfg, episodes, scratch, out, monitor, warmup, steps):
     ) as profiler:
         optimizer.zero_grad(set_to_none=True)
         row = pairs[-1]
-        history, _ = histories.get(row["episode"])
+        history = histories.get(row["episode"])
         logits = target_logits(policy, history, row["index"], gradient=True)
         pair_loss(logits, row["better"], row["worse"], 0.5).backward()
     profiler.export_chrome_trace(str(out / "training-trace.json"))

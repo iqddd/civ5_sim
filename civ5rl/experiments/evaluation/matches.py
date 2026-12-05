@@ -2,24 +2,77 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from time import perf_counter
 from typing import Any
 
 from civ5rl.core.env import POSITIVE_DRAW_PROFILES
 from civ5rl.engine.evaluation.matches import run_policy_match
+from civ5rl.engine.evaluation.runtime import EVALUATOR_VERSION
 from civ5rl.engine.runtime.shared import pool
 from civ5rl.experiments.evaluation.paired import run_chunked_pool
-from civ5rl.protocols.imitation import MatchTask, match_task
-from civ5rl.protocols.turn_reset import validate_case
-from civ5rl.provenance.common import read_json, write_json
 from civ5rl.protocols.evaluation_outcomes import (
     MatchRow,
     classify_outcome,
     match_summary,
     summarize_wdl,
 )
+from civ5rl.protocols.imitation import MatchTask, match_task
+from civ5rl.protocols.turn_reset import validate_case
+from civ5rl.provenance.common import read_json, write_json
+from civ5rl.provenance.identity import policy_hash
 from civ5sim.agents import CPV2_VARIANTS
 from civ5sim.engine import digest
+
+
+def evaluate_open_cases(config, plan, out, path, purpose, *, task, build_task, workers, absolute, progress):
+    """Run cached open cases while retaining each protocol's task admission rules."""
+    import torch
+
+    checkpoint_path = Path(path) if absolute else out / path
+    fingerprint = policy_hash(torch.load(checkpoint_path, map_location="cpu", weights_only=False)["model"])
+    cache_path = out / "evaluations.json"
+    cache = read_json(cache_path) if cache_path.exists() else {}
+    key = f"{purpose}:v{EVALUATOR_VERSION}:{fingerprint}"
+    if key in cache:
+        return cache[key]
+    started = perf_counter()
+    runs = {}
+    modes = ("argmax", "sample") if purpose == "development" else ("argmax",)
+    enemies = ("cp", "greedy") if purpose == "development" else ("cp",)
+    with pool(workers) as executor:
+        for mode in modes:
+            runs[mode] = {}
+            for enemy in enemies:
+                relative = f"evaluation/{purpose}/v{EVALUATOR_VERSION}/{fingerprint[:16]}/{mode}/{enemy}"
+                directory = out / relative
+                tasks = []
+                for index, case in enumerate(plan[purpose]):
+                    target = directory / f"case-{case['case_id']:03}-side-{case['learner_side']}"
+                    if not (target / "metrics.json").exists():
+                        tasks.append(build_task(config, case, index, checkpoint_path, mode, enemy, target))
+                total = len(tasks)
+                run_chunked_pool(
+                    executor, task, tasks, 4,
+                    (lambda count: print(f"evaluate {purpose}/{mode}/{enemy}: {count}/{total}", flush=True))
+                    if progress else None,
+                )
+                runs[mode][enemy] = {
+                    "directory": str(directory) if absolute else relative,
+                    "summary": match_summary(directory, len(plan[purpose])),
+                }
+                if not progress:
+                    print(f"Evaluation {purpose}/{mode}/{enemy}: {runs[mode][enemy]['summary']}", flush=True)
+    result = {
+        "policy_hash": fingerprint,
+        "checkpoint": str(path),
+        "purpose": purpose,
+        "runs": runs,
+        "seconds": perf_counter() - started,
+    }
+    cache[key] = result
+    write_json(cache_path, cache)
+    return result
 
 
 def target_scale_evaluation_task(task):

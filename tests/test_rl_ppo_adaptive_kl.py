@@ -6,10 +6,13 @@ from copy import deepcopy
 import numpy as np
 import pytest
 import torch
+from tests.ppo_backend_fixture import ScriptedBackend
 
-from civ5rl.engine.ppo.core import _AdaptiveKLGate, _UpdateMetrics, update
+from civ5rl.engine.ppo.kl_gates import _AdaptiveKLGate
+from civ5rl.engine.ppo.metrics import UpdateMetrics
+from civ5rl.engine.ppo.core import update
 from civ5rl.engine.ppo.metrics import ADAPTIVE_KL, StepReplay
-from civ5rl.engine.ppo.replay import replay_group_specs
+from civ5rl.engine.ppo.replay_plan import replay_group_specs
 from civ5rl.provenance.audit import verify_ppo_ledger
 from civ5rl.provenance.common import write_json
 from civ5rl.provenance.jsonl import append_jsonl
@@ -31,11 +34,11 @@ def _run(path, *, mode=ADAPTIVE_KL, spikes=(), deadline_at=None):
         def adam_steps():
             return int(optimizer.state[model.weight].get("step", 0)) if model.weight in optimizer.state else 0
 
-        class Backend:
+        class Backend(ScriptedBackend):
             prefix_seconds = backward_seconds = 0.0
 
-            def __init__(self, *_):
-                pass
+            def __init__(self, policy, episodes, config, *args):
+                self.init_target_statistics(episodes, config)
 
             def precheck(self):
                 return {"sampled_kl": path[0], "max_logp_error": 0.0, "full_kl_free": path[0]}
@@ -117,7 +120,7 @@ def test_passing_boundary_commits_the_entire_batch_and_deadline_checks_the_tail(
 
 def test_exact_thresholds_and_no_latch_from_red_or_emergency():
     model = torch.nn.Linear(1, 1)
-    metrics = _UpdateMetrics(kl=0.0)
+    metrics = UpdateMetrics(kl=0.0)
     gate = _AdaptiveKLGate(model, torch.optim.Adam(model.parameters()), None, {"stop_kl": 0.008}, metrics, None)
     for kl, stride in [(0.0050, 11), (0.0051, 4), (0.0056, 3), (0.0064, 2), (0.0072, 1)]:
         metrics.kl = kl

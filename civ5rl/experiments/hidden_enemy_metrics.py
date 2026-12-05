@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from civ5rl.experiments.position_value_metrics import interval
+from civ5rl.protocols.position_value_metrics import interval
 
 MODELS = ("A", "B", "trunk", "full", "zero")
 GATES = ("D1/contact", "D2/cleared")

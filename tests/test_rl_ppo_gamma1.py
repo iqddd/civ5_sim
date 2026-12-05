@@ -6,22 +6,24 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
+from types import SimpleNamespace
 
 import numpy as np
 import torch
 
 from civ5rl.core.model import Policy, batch_inputs
-from civ5rl.engine.ppo.core import episode_returns, raw_gae_advantages, update
-from civ5rl.engine.ppo.adam import check_counters, grouped_optimizer
+from civ5rl.engine.ppo.targets import episode_returns, raw_gae_advantages
+from civ5rl.engine.ppo.core import update
+from civ5rl.protocols.ppo_after_target_bc import check_counters, grouped_optimizer
 from civ5rl.engine.ppo.backend import BatchedBackend
-from civ5rl.experiments.ppo import critic as adaptation
-from civ5rl.experiments.ppo.after_target_bc.boundary import ActiveClock, save_boundary
+from civ5rl.experiments.ppo.after_target_bc import critic_boundary as adaptation
+from civ5rl.experiments.ppo.after_target_bc.boundary import save_boundary
+from civ5rl.experiments.ppo.session import ActiveClock
 from civ5rl.experiments.ppo.after_target_bc.optimizer import load_initial_optimizer
 from civ5rl.experiments.imitation.helpers import assert_equal
 from civ5rl.engine.ppo.adam import optimizer_for
-from civ5rl.experiments.ppo.critic import adapt_critic
-from civ5rl.engine.ppo.core import encode_episode
-from civ5rl.provenance.identity import policy_hash
+from civ5rl.experiments.ppo.after_target_bc.critic_boundary import adapt_critic
+from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.protocols.ppo_after_target_bc import load_config, validate_profile
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.audit import verify_checkpoint_chain
@@ -53,15 +55,15 @@ class GammaOneTests(unittest.TestCase):
             out = Path(tmp)
             write_json(out / "run.json", dict(config=cfg, kind=cfg["kind"], run_id="budget-test"))
             clock = ActiveClock(state, out)
-            kwargs = dict(behavior_hash=lambda _: "fixed", statistics=adaptation.critic_statistics,
-                          policy_hash=policy_hash)
+            session = SimpleNamespace(
+                policy=policy, optimizer=optimizer, config=cfg, device="cpu", out=out, state=state,
+                shuffle=random.Random(1), identity={}, clock=clock,
+            )
             with patch.object(adaptation, "perf_counter", side_effect=lambda: current[0]):
                 with self.assertRaisesRegex(RuntimeError, "compile interrupted"):
-                    adapt_critic(policy, optimizer, episodes, cfg, "cpu", out, state,
-                                 random.Random(1), {}, clock, None, features_for=interrupted, **kwargs)
+                    adapt_critic(session, episodes, None, features_for=interrupted, behavior_hash=lambda _: "fixed")
                 self.assertEqual(read_json(out / "state.json")["critic_fit_seconds"], 250)
-                result = adapt_critic(policy, optimizer, episodes, cfg, "cpu", out, state,
-                                      random.Random(1), {}, clock, None, features_for=resumed, **kwargs)
+                result = adapt_critic(session, episodes, None, features_for=resumed, behavior_hash=lambda _: "fixed")
             self.assertEqual(result["steps"], 0)
             self.assertEqual(result["fit_seconds"], 310)
 
@@ -111,8 +113,10 @@ class GammaOneTests(unittest.TestCase):
             out = Path(temporary)
             write_json(out / "run.json", dict(config=cfg, kind=cfg["kind"], run_id=identity["run_id"]))
             clock = ActiveClock(state, out)
-            calls = dict(features_for=adaptation.batched_recurrent_features, behavior_hash=adaptation.behavior_digest,
-                         statistics=adaptation.critic_statistics, policy_hash=policy_hash)
+            session = SimpleNamespace(
+                policy=policy, optimizer=adam, config=cfg, device="cpu", out=out, state=state,
+                shuffle=rng, identity=identity, clock=clock,
+            )
             real_save = adaptation.atomic_save
 
             def fail_after_first_commit(value, path):
@@ -122,14 +126,13 @@ class GammaOneTests(unittest.TestCase):
 
             with patch.object(adaptation, "atomic_save", side_effect=fail_after_first_commit):
                 with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
-                    adapt_critic(policy, adam, episodes, cfg, "cpu", out, state, rng,
-                                 identity, clock, None, **calls)
+                    adapt_critic(session, episodes, None)
             # Simulate reloading the earlier full boundary; the capsule must
             # restore its own value weights, Adam and RNG before continuing.
             policy.load_state_dict(saved["model"])
             adam = load_initial_optimizer(policy, saved, cfg)
-            result = adapt_critic(policy, adam, episodes, cfg, "cpu", out, state, rng,
-                                  identity, clock, None, **calls)
+            session.optimizer = adam
+            result = adapt_critic(session, episodes, None)
             self.assertEqual(result["steps"], 4)
             self.assertEqual(result["positions_processed"], 16)
             self.assertEqual(check_counters(adam, state), dict(shared_actor=12644, value=4))

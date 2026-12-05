@@ -8,10 +8,10 @@ import torch
 
 from civ5rl.core.schema import TILE, TILE_DIM
 from civ5rl.engine.comparison.contact_ranker import ContactRanker, candidates, choose_slot
-from civ5rl.engine.comparison.contact_ranker_inference import RankerExecutor
-from civ5rl.experiments.comparison.contact_ranker_fit import compare, dataset, subset
-from civ5rl.experiments.comparison.contact_ranker_worker import evaluate_match
-from civ5rl.protocols.contact_ranker import contact_kind
+from civ5rl.engine.comparison.contact_ranker_inference import RankerEvaluationExecutor
+from civ5rl.experiments.comparison.contact.ranker_fit import dataset, subset
+from civ5rl.experiments.comparison.contact.ranker_worker import evaluate_match
+from civ5rl.protocols.contact_ranker import compare, contact_kind
 
 
 def check(out, parent, runtime):
@@ -70,13 +70,13 @@ def check(out, parent, runtime):
         ({**records[i]["case"], "case_id": i, "opponent": opponent}, str(parent))
         for i, opponent in enumerate(("cp", "cpv2"))
     ]
-    with RankerExecutor(parent, runtime) as executor:
+    with RankerEvaluationExecutor(parent, runtime) as executor:
         baseline = {r["case_id"]: r for r in executor.run(evaluate_match, tasks)}
     for spatial in (False, True):
         fresh = ContactRanker(spatial).cuda().eval()
         if spatial:
             fresh.unit_attention.enable_compact_geometry(True)
-        with RankerExecutor(parent, runtime, head=fresh) as executor:
+        with RankerEvaluationExecutor(parent, runtime, head=fresh) as executor:
             for row in executor.run(evaluate_match, tasks):
                 assert row["replacements"] == 0
                 assert row["command_hash"] == baseline[row["case_id"]]["command_hash"]

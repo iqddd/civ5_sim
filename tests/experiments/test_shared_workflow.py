@@ -12,9 +12,9 @@ import numpy as np
 import torch
 
 from civ5rl.engine.runtime.control import is_active
-from civ5rl.experiments.ppo.critic import (
+from civ5rl.engine.ppo.metrics import critic_statistics
+from civ5rl.engine.ppo.critic import (
     behavior_digest,
-    critic_statistics,
     refresh_episode_old_values,
     value_only_grad_mode,
     verify_critic_invariance,

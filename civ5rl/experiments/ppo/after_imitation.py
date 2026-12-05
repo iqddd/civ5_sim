@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import gc
 import random
-from collections import Counter
 from contextlib import suppress
-from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
@@ -15,25 +13,32 @@ import torch
 
 from civ5rl.engine.collection.collector import Collector
 from civ5rl.engine.evaluation.matches import run_policy_match
-from civ5rl.engine.evaluation.replay import verify_replay
-from civ5rl.engine.evaluation.runtime import EVALUATOR_VERSION
 from civ5rl.engine.ppo.adam import optimizer_for
-from civ5rl.engine.ppo.core import update
 from civ5rl.engine.ppo.storage import save_rollout
-from civ5rl.engine.runtime.control import TrainingCounters
-from civ5rl.engine.runtime.telemetry import CompilationClock, ResourceMonitor
+from civ5rl.engine.runtime.budget import DeadlineBudget
+from civ5rl.engine.runtime.counters import TrainingCounters
+from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.experiments._shared.lifecycle import experiment_run_guard
-from civ5rl.experiments._shared.provenance_checks import verify_manifest_digest
 from civ5rl.experiments.checks import ppo_after_imitation as after_imitation_checks
 from civ5rl.experiments.checks import ppo_controlled as controlled_checks
-from civ5rl.experiments.evaluation.paired import run_chunked_pool
+from civ5rl.experiments.evaluation.matches import evaluate_open_cases
+from civ5rl.experiments.evaluation.paired import paired_confirmation
 from civ5rl.experiments.imitation.helpers import (
     isolated_rng,
-    pool,
 )
 from civ5rl.experiments.ppo.checkpoints import prune_checkpoints
+from civ5rl.experiments.ppo.optimization import run_optimization
 from civ5rl.experiments.ppo.policy import create_policy
 from civ5rl.experiments.ppo.rollout_summary import summarize_rollout
+from civ5rl.experiments.ppo.session import (
+    ActiveClock,
+    PpoSession,
+    RolloutOutcome,
+    initialize_counters,
+    milestone_crossed,
+    run_rollouts,
+    skipped_metrics,
+)
 from civ5rl.protocols.corpus import validate_corpus
 from civ5rl.protocols.ppo_after_imitation import (
     CONTROLLED_KIND,
@@ -44,22 +49,18 @@ from civ5rl.protocols.ppo_after_imitation import (
     prepare_cases,
 )
 from civ5rl.provenance import checkpoint
+from civ5rl.provenance.checks import verify_manifest_digest
 from civ5rl.provenance.common import ROOT, configure, read_json, write_json
 from civ5rl.provenance.common import file_sha256 as file_hash
 from civ5rl.provenance.identity import policy_hash
 from civ5rl.provenance.jsonl import append_jsonl
+from civ5rl.provenance.ppo import audit_imitation_replays
 from civ5rl.provenance.validation import validate_config
-from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
-from civ5rl.protocols.evaluation_outcomes import (
-    collect_paired_outcomes,
-    match_summary,
-    select_outcome_representatives,
-)
 from civ5rl.reporting.reports.ppo.after_imitation import report
 from civ5sim.engine import digest
 
 if TYPE_CHECKING:
-    from civ5rl.core.model import Policy
+    pass
 
 
 def check_identity(config, out, *, for_execution=False):
@@ -174,72 +175,21 @@ def evaluation_task(task):
 
 
 def evaluate_checkpoint(config, plan, out, path, purpose="development"):
-    model = torch.load(path, map_location="cpu", weights_only=False)["model"]
-    fingerprint = policy_hash(model)
-    cache_path = out / "evaluations.json"
-    cache = read_json(cache_path) if cache_path.exists() else {}
-    key = f"{purpose}:v{EVALUATOR_VERSION}:{fingerprint}"
-    if key in cache:
-        return cache[key]
-    started = perf_counter()
-    runs = {}
-    modes = ("argmax", "sample") if purpose == "development" else ("argmax",)
-    enemies = ("cp", "greedy") if purpose == "development" else ("cp",)
-    with pool(config["workers"]) as executor:
-        for mode in modes:
-            runs[mode] = {}
-            for enemy in enemies:
-                directory = out / f"evaluation/{purpose}/v{EVALUATOR_VERSION}/{fingerprint[:16]}/{mode}/{enemy}"
-                tasks = []
-                for case_index, case in enumerate(plan[purpose]):
-                    case_directory = directory / f"case-{case['case_id']:03}-side-{case['learner_side']}"
-                    if not (case_directory / "metrics.json").exists():
-                        tasks.append(
-                            (
-                                config,
-                                str(out / "manifest.json"),
-                                purpose,
-                                case_index,
-                                str(path),
-                                mode,
-                                enemy,
-                                str(case_directory),
-                            )
-                        )
-                total = len(tasks)
-                run_chunked_pool(
-                    executor,
-                    evaluation_task,
-                    tasks,
-                    4,
-                    lambda count, label=f"evaluate {purpose}/{mode}/{enemy}", total=total: print(
-                        f"{label}: {count}/{total}", flush=True
-                    ),
-                )
-                runs[mode][enemy] = {
-                    "directory": str(directory),
-                    "summary": match_summary(directory, len(plan[purpose])),
-                }
-    result = {
-        "policy_hash": fingerprint,
-        "checkpoint": str(path),
-        "purpose": purpose,
-        "runs": runs,
-        "seconds": perf_counter() - started,
-    }
-    cache[key] = result
-    write_json(cache_path, cache)
-    return result
+    def build_task(config, case, index, checkpoint_path, mode, enemy, directory):
+        return (
+            config, str(out / "manifest.json"), purpose, index, str(checkpoint_path),
+            mode, enemy, str(directory),
+        )
+
+    return evaluate_open_cases(
+        config, plan, out, path, purpose, task=evaluation_task,
+        build_task=build_task, workers=config["workers"], absolute=True, progress=True,
+    )
 
 
 def save_boundary(config, out, policy, optimizer, state, rng, identity):
     protocol = config["kind"]
-    has_updates = "updates" in state
-    saved_updates = state.get("updates")
-    counters = TrainingCounters.from_dict(state, protocol=protocol)
-    state.update(counters.to_state_dict(protocol=protocol))
-    if not controlled(config) and has_updates:
-        state["updates"] = saved_updates
+    initialize_counters(state, protocol)
     start = perf_counter()
     checkpoint.save(out / state["latest"], policy, optimizer, state, rng, config, identity)
     state["save_seconds"] += perf_counter() - start
@@ -264,31 +214,16 @@ def development(config, plan, out, state):
     write_json(out / "state.json", state)
 
 
-@dataclass
-class _PpoTraining:
-    state: dict[str, Any]
-    protocol: str
-    policy: Policy
-    optimizer: torch.optim.Optimizer
-    rng: random.Random
-    identity: dict[str, Any]
-
-
 def _restore_ppo_training(
     config: dict[str, Any],
     plan: dict[str, Any],
     out: Path,
     device: str | torch.device,
     state: dict[str, Any],
-) -> _PpoTraining:
+) -> PpoSession:
     """Restore accepted model and optimizer state before opening collection workers."""
     protocol = config["kind"]
-    has_updates = "updates" in state
-    saved_updates = state.get("updates")
-    counters = TrainingCounters.from_dict(state, protocol=protocol)
-    state.update(counters.to_state_dict(protocol=protocol))
-    if not controlled(config) and has_updates:
-        state["updates"] = saved_updates
+    initialize_counters(state, protocol)
     if not (out / "preflight.json").exists():
         # Both diagnostic modules import the policy and optimizer factories above.
         if controlled(config):
@@ -311,17 +246,18 @@ def _restore_ppo_training(
     )
     if state["pending_evaluation"]:
         development(config, plan, out, state)
-    return _PpoTraining(state, protocol, policy, optimizer, rng, identity)
+    clock = ActiveClock(state, out, fixed_limit=config["experiment"]["active_seconds"])
+    return PpoSession(config, plan, out, device, state, policy, optimizer, rng, identity, clock)
 
 
 def _warmup_ppo_training(
-    training: _PpoTraining, monitor: ResourceMonitor, device: str | torch.device
+    training: PpoSession, monitor: ResourceMonitor, device: str | torch.device
 ) -> None:
     # One no-update warmup uses saved public inputs; RNG is restored before collection.
     monitor.mark("initial_warmup")
     prep = perf_counter()
 
-    with isolated_rng(training.rng):
+    with isolated_rng(training.shuffle):
         after_imitation_checks.warmup(training.policy, device)
     training.state["preparation_seconds"] += perf_counter() - prep
 
@@ -351,30 +287,18 @@ def _advance_ppo_state(
     before_decisions: int,
 ) -> bool:
     """Commit counters and stop/evaluation flags for a completed collection attempt."""
-    counters = TrainingCounters.from_dict(state, protocol=protocol)
     accepted_steps = int(metrics["optimizer_steps"])
-    attempted_steps = int(metrics.get("attempted_optimizer_steps", accepted_steps))
-    counters = counters.replace(
-        rollouts_collected=number,
-        rollouts_with_accepted_steps=counters.rollouts_with_accepted_steps + (1 if accepted_steps > 0 else 0),
-        adam_steps_attempted=counters.adam_steps_attempted + attempted_steps,
-        adam_steps_accepted=counters.adam_steps_accepted + accepted_steps,
-    )
-    first_accepted = False
     if controlled(config):
         first_accepted = advance_controlled_rollout(state, metrics, number)
-        state.update(counters.to_state_dict(protocol=protocol))
-        state["updates"] = number
-        state["latest"] = f"checkpoints/update-{number:04}.pt"
     else:
-        has_updates = "updates" in state
-        saved_updates = state.get("updates")
-        state.update(counters.to_state_dict(protocol=protocol))
-        if accepted_steps > 0:
-            state["updates"] = number
-            state["latest"] = f"checkpoints/update-{number:04}.pt"
-        elif has_updates:
-            state["updates"] = saved_updates
+        attempted_steps = int(metrics.get("attempted_optimizer_steps", accepted_steps))
+        counters = TrainingCounters.from_dict(state, protocol=protocol).record_rollout()
+        counters.record_optimization(accepted=accepted_steps, attempted=attempted_steps).apply_to_state(
+            state, protocol=protocol, accepted_rollout_number=number if accepted_steps else None,
+        )
+        first_accepted = False
+    if accepted_steps or controlled(config):
+        state["latest"] = f"checkpoints/update-{number:04}.pt"
     timed = _active_time_limit_reached(config, state) or metrics["stop_reason"] == "active_time_limit"
     if timed:
         state["stop_reason"] = "active_time_limit"
@@ -382,7 +306,7 @@ def _advance_ppo_state(
         state["stop_reason"] = "decision_limit"
     elif _no_accepted_updates_limit_reached(config, state):
         state["stop_reason"] = "no_accepted_updates"
-    due = any(before_decisions < m <= state["decisions"] for m in config["experiment"]["milestones"])
+    due = milestone_crossed(before_decisions, state["decisions"], config["experiment"]["milestones"])
     state["pending_evaluation"] = bool(
         (due or first_accepted or state["stop_reason"])
         if controlled(config)
@@ -396,76 +320,49 @@ def _run_ppo_rollout_cycle(
     plan: dict[str, Any],
     out: Path,
     device: str | torch.device,
-    training: _PpoTraining,
+    training: PpoSession,
     collector: Collector,
     monitor: ResourceMonitor,
     records_path: Path,
-) -> None:
+    deadline: DeadlineBudget,
+) -> RolloutOutcome:
     """Collect, update, publish evidence, and evaluate at one rollout boundary."""
     state = training.state
     policy, optimizer = training.policy, training.optimizer
-    rng, identity = training.rng, training.identity
-    tick = perf_counter()
-    deadline = tick + config["experiment"]["active_seconds"] - state["active_seconds"]
+    rng, identity, clock = training.shuffle, training.identity, training.clock
+    clock.resume()
     number = state["rollouts_collected"] + 1
-    monitor.mark("collection", update=number)
-    episodes, next_episode, timings = collector.collect(
-        policy,
-        None,
-        state["next_episode"],
-        monitor,
-        deadline=deadline,
+    episodes, next_episode, timings = training.collect(
+        collector, monitor, deadline, number=number,
         max_decisions=config["experiment"]["decisions"] - state["decisions"],
     )
     if not episodes:
+        # Historically an empty ordinary PPO rollout is not charged to progress.
+        clock.discard_interval()
         state["stop_reason"] = "active_time_limit"
-        return
+        return RolloutOutcome.STOPPED
     summary = summarize_rollout(episodes)
     before_decisions = state["decisions"]
     state["decisions"] += summary["decisions"]
     state["next_episode"] = next_episode
     monitor.mark("rollout_save")
     rollout_record = save_rollout(episodes, out / "rollouts", number)
-    metrics: dict[str, Any] = {
-        "optimizer_steps": 0,
-        "attempted_optimizer_steps": 0,
-        "rejected_optimizer_steps": 0,
-        "stop_reason": "active_time_limit",
-        "update_complete": False,
-    }
-    delta = 0.0
-    if perf_counter() < deadline:
-        monitor.mark("ppo", update=number)
-        before = {k: v.detach().clone() for k, v in policy.state_dict().items()}
-        with CompilationClock() as compiler:
-            compiler.monitor = monitor
-            metrics = update(
-                policy,
-                optimizer,
-                episodes,
-                config,
-                before_decisions,
-                device,
-                rng,
-                deadline=deadline,
-            )
-        if str(device).startswith("cuda"):
-            torch.cuda.synchronize()
-        metrics["runtime_compilation_seconds"] = sum(max(0, b - a) for a, b in compiler.intervals)
-        delta = float(
-            torch.sqrt(sum((v - before[k]).float().square().sum() for k, v in policy.state_dict().items()))
+    metrics, delta = skipped_metrics("active_time_limit"), 0.0
+    if not deadline.expired():
+        metrics, delta = run_optimization(
+            training, episodes, monitor, deadline, decisions=before_decisions,
+            number=number, snapshot_state=True,
         )
-        del before
     rollout_hash = rollout_record["sha256"]
     if controlled(config):
         # Buffer cleanup services this update, so charge it before evaluation.
         del episodes
         gc.collect()
-    state["active_seconds"] += perf_counter() - tick
+    clock.pause()
     first_accepted = _advance_ppo_state(
         config,
         state,
-        training.protocol,
+        config["kind"],
         metrics,
         number=number,
         before_decisions=before_decisions,
@@ -541,6 +438,7 @@ def _run_ppo_rollout_cycle(
     if not controlled(config):
         del episodes
         gc.collect()
+    return RolloutOutcome.COMMITTED
 
 
 def train(
@@ -556,14 +454,15 @@ def train(
     ):
         _warmup_ppo_training(training, monitor, device)
         records_path = out / "updates.jsonl"
-        while not state["stop_reason"]:
-            if _active_time_limit_reached(config, state):
-                state["stop_reason"] = "active_time_limit"
-                break
+        def advance(deadline):
             if _decision_limit_reached(config, state):
                 state["stop_reason"] = "decision_limit"
-                break
-            _run_ppo_rollout_cycle(config, plan, out, device, training, collector, monitor, records_path)
+                return RolloutOutcome.STOPPED
+            return _run_ppo_rollout_cycle(
+                config, plan, out, device, training, collector, monitor, records_path, deadline,
+            )
+
+        run_rollouts(training, advance)
         monitor.mark("stopped")
         evaluated_hashes = {evaluation["policy_hash"] for evaluation in state["evaluated"].values()}
         if policy_hash(training.policy.state_dict()) not in evaluated_hashes:
@@ -587,45 +486,18 @@ def confirmation(config, plan, out):
         write_json(selected, state["best"])
     elif read_json(selected) != state["best"]:
         raise ValueError("Selected candidate changed")
-    results = {}
-    for name, path in (
-        ("baseline", out / "checkpoints/initial.pt"),
-        ("candidate", Path(state["best"]["path"])),
-    ):
-        results[name] = evaluate_checkpoint(config, plan, out, path, "confirmation")
-    before, after = results["baseline"], results["candidate"]
-
-    def rows(result):
-        values, cases, _ = collect_paired_outcomes(
-            result["runs"]["argmax"]["cp"]["directory"],
-            side_source="metrics",
-            check_duplicates=True,
-            sort=False,
-        )
-        return values, cases
-
-    b, bc = rows(before)
-    a, ac = rows(after)
-    if bc != ac:
-        raise ValueError("Confirmation pairing differs")
-    baseline_selected = controlled(config) and before["policy_hash"] == after["policy_hash"]
-    ci = (
-        None
-        if baseline_selected
-        else paired_world_bootstrap(
-            b,
-            a,
-            samples=config["experiment"]["bootstrap_samples"],
-            seed=config["experiment"]["bootstrap_seed"],
-            cases=ac,
-            cases_per_world=16,
-        )
+    before = evaluate_checkpoint(config, plan, out, out / "checkpoints/initial.pt", "confirmation")
+    after = evaluate_checkpoint(config, plan, out, Path(state["best"]["path"]), "confirmation")
+    paired = paired_confirmation(
+        out, before, after, suppress_same=controlled(config), side_source="metrics", sort=False,
+        directories_relative_to_out=False,
+        samples=config["experiment"]["bootstrap_samples"], seed=config["experiment"]["bootstrap_seed"],
+        pairing_error="Confirmation pairing differs",
     )
+    ci = paired["comparison"]
+    baseline_selected = paired["baseline_selected"]
     result = {
-        "baseline": before,
-        "candidate": after,
-        "comparison": ci,
-        "baseline_selected": baseline_selected,
+        **paired,
         "selection_result": "PPO-кандидат не прошёл development-отбор"
         if baseline_selected
         else "new_candidate",
@@ -635,51 +507,6 @@ def confirmation(config, plan, out):
     }
     write_json(out / "confirmation.json", result)
     return result
-
-
-def _audit_replay_selection(cache: dict[str, Any]) -> list[Path]:
-    selected: dict[Path, None] = {}
-    for evaluation in cache.values():
-        if evaluation.get("reused_parent"):
-            continue
-        for enemies in evaluation["runs"].values():
-            for value in enemies.values():
-                representatives = select_outcome_representatives(value["directory"], wdl_order=True)
-                selected.update(dict.fromkeys(representatives.values()))
-    return list(selected)
-
-
-def audit_replays(config: dict[str, Any], out: Path) -> None:
-    selected = _audit_replay_selection(read_json(out / "evaluations.json"))
-    if controlled(config):
-        # One representative of each observed outcome is sufficient here.
-        representatives = select_outcome_representatives(selected)
-        selected = list(representatives.values())
-    checks = [verify_replay(directory) for directory in selected]
-    write_json(out / "replay-verification.json", checks)
-    if controlled(config):
-        descriptions = []
-        for directory, check in zip(selected, checks):
-            replay = read_json(directory / "replay.json")
-            descriptions.append(
-                {
-                    "directory": str(directory),
-                    "metrics": read_json(directory / "metrics.json"),
-                    "commands": dict(Counter(step["action"]["kind"] for step in replay["steps"])),
-                    "verification": check,
-                }
-            )
-        write_json(out / "representative-battles.json", descriptions)
-    hashes = {
-        path.relative_to(out).as_posix(): file_hash(path)
-        for path in out.rglob("*")
-        if path.is_file()
-        and path.name not in ("artifact-hashes.json",)
-        and path.name != "run.lock"
-        and "__pycache__" not in path.parts
-        and path.suffix not in (".log",)
-    }
-    write_json(out / "artifact-hashes.json", hashes)
 
 
 def _report_run_failure(config, out):
@@ -708,4 +535,4 @@ def run(phase, config, out, device):
             )
         report(config, out)
         if phase in ("evaluate", "run"):
-            audit_replays(config, out)
+            audit_imitation_replays(config, out)

@@ -1,6 +1,6 @@
 import numpy as np
 
-from civ5rl.experiments.position_value_metrics import decide
+from civ5rl.protocols.position_value_metrics import decide
 from civ5rl.protocols.position_value import design, estimates, moments
 
 

@@ -6,13 +6,13 @@ from collections import defaultdict
 from pathlib import Path
 from time import perf_counter, process_time
 
-from civ5rl.experiments.comparison.match import match_task
+from civ5rl.engine.comparison.worker import MatchTask, match_task
 from civ5rl.provenance.common import write_json
 
 
-def measured_match(task):
+def measured_match(task: MatchTask):
     # The RPC worker owns both the simulator and its public encoder.
-    _, case, match_output, _, _ = task
+    case, match_output = task.case, task.directory
     samples = []
     wall_started, cpu_started = perf_counter(), process_time()
     result = match_task(task, metrics=samples.append)
@@ -41,7 +41,7 @@ def measured_match(task):
     return result
 
 
-def timed_match(task):
+def timed_match(task: MatchTask):
     started = perf_counter()
     match_task(task)
     return perf_counter() - started

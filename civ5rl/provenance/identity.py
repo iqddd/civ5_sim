@@ -26,6 +26,7 @@ def is_readonly_source(path):
     if name in (
         "civ5rl/engine/ppo/benchmark.py",
         "civ5rl/provenance/audit.py",
+        "civ5rl/provenance/ppo.py",
         "civ5rl/provenance/model_registry.py",
         "civ5rl/provenance/paths.py",
         "civ5rl/engine/evaluation/branching.py",

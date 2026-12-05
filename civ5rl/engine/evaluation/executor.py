@@ -16,7 +16,7 @@ from threading import Event, Lock, Thread
 from time import perf_counter
 
 from civ5rl.engine.evaluation.connection import ConnectionWaiter
-from civ5rl.engine.evaluation.inference import AgentMember, AgentSession, BatchedInference
+from civ5rl.engine.evaluation.inference import AgentMember, AgentSession, BatchedInference, EncodedInferenceRequest
 from civ5rl.engine.evaluation.proxy import _remote_task
 from civ5rl.engine.evaluation.runtime import (
     EvaluationRuntime,
@@ -58,12 +58,12 @@ __all__ = [
 
 
 class EvaluationExecutor:
-    def __init__(self, checkpoint, runtime, *, inference_metrics=None):
+    def __init__(self, checkpoint, runtime, *, inference_metrics=None, inference_factory=BatchedInference):
         self.inference_metrics = inference_metrics
         self.runtime = runtime.resolve()
         # Load through the CPU path so training AMP and compile options do not
         # leak into this FP32 evaluator. Allocation uses the parent's allocator.
-        self.inference = BatchedInference(
+        self.inference = inference_factory(
             load_evaluation_policy(checkpoint, self.runtime.device),
             self.runtime.device,
             hidden_capacity=self.runtime.workers,
@@ -151,6 +151,9 @@ class EvaluationExecutor:
             command, args = "close", ()
         return self._receive_message(connection, command, args)
 
+    def new_agent(self, mode, temperature, metrics, policies):
+        return AgentSession(mode, temperature, metrics, [AgentMember() for _ in policies])
+
     def configure_agent(self, connection, agent, info):
         """Allow a specialized executor to install task-local reset state."""
 
@@ -185,7 +188,7 @@ class EvaluationExecutor:
                 previous.close()
             shared = EncodedSlots(slots=1)
             self.shared[connection] = shared
-            agent = AgentSession(mode, temperature, metrics, [AgentMember() for _ in policies])
+            agent = self.new_agent(mode, temperature, metrics, policies)
             self.connections[connection] = agent
             info = {
                 "shared": shared.descriptor,
@@ -198,6 +201,20 @@ class EvaluationExecutor:
         agent = self.connections[connection]
         if agent is None:
             raise ValueError("Evaluation agent was not reset")
+        if command == "save_hidden":
+            (name,) = args
+            agent.save_hidden(name)
+            connection.send(("ok", None))
+            return None
+        if command == "restore_hidden":
+            state, mode, temperature = args
+            if mode is not None:
+                if mode not in ("argmax", "sample") or temperature is None:
+                    raise ValueError("Invalid recurrent-state selection mode")
+                agent.mode, agent.temperature = mode, temperature
+            agent.restore_hidden(state, device=self.runtime.device)
+            connection.send(("ok", None))
+            return None
         if command == "selection_mode":
             (mode,) = args
             if mode not in ("argmax", "sample"):
@@ -210,7 +227,7 @@ class EvaluationExecutor:
         (state,) = args
         # The blocked producer owns no write access until the batch reply.
         # batch_inputs packs independent arrays before any reply is sent.
-        return connection, (
+        return connection, EncodedInferenceRequest(
             agent,
             command,
             self.shared[connection].read(0, state, copy=False),

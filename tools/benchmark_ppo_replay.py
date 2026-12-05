@@ -16,7 +16,8 @@ def main():
     import torch
 
     from civ5rl.config import load_config
-    from civ5rl.engine.ppo.backend import RolloutCache, measure_replay
+    from civ5rl.engine.ppo.cache import RolloutCache
+    from civ5rl.engine.ppo.replay import measure_replay
     from civ5rl.engine.ppo.storage import load_rollout
     from civ5rl.engine.runtime.telemetry import ResourceMonitor
     from civ5rl.experiments.imitation.helpers import load_policy

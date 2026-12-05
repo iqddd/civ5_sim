@@ -6,6 +6,7 @@ import numpy as np
 import torch
 
 from civ5rl.core.model import Policy
+from civ5rl.engine.runtime.transactions import atomic_torch_save
 from civ5rl.experiments.critic_heads import CriticHead, critic_adam
 from civ5rl.protocols.position_value import estimates, moments
 from civ5rl.provenance.common import atomic_output, file_sha256, read_json, write_json
@@ -103,8 +104,7 @@ def fit(cfg, train, validation, out, device):
                 rcurve.append(dict(scale=scale, step=step, mse=mse, P=score(vy, pred)))
                 if best is None or mse < best["mse"]:
                     best = rcurve[-1]
-                    with atomic_output(out / "r1.pt") as tmp:
-                        torch.save(head.state_dict(), tmp)
+                    atomic_torch_save(head.state_dict(), out / "r1.pt")
             if step < 500:
                 adam.zero_grad(set_to_none=True)
                 loss = 0.5 * (head(x) - target).square().mean()

@@ -10,8 +10,11 @@ from test_rl import context, scenario
 from civ5rl.config import load_config
 from civ5rl.core.distributions import policy_logits, require_rollout_temperature
 from civ5rl.core.model import Policy, batch_inputs
-from civ5rl.engine.ppo.core import encode_episode, objective, targets
-from civ5rl.engine.ppo.backend import BatchedBackend, categorical_distance
+from civ5rl.engine.ppo.encoding import encode_episode
+from civ5rl.engine.ppo.objective import objective
+from civ5rl.engine.ppo.targets import targets
+from civ5rl.engine.ppo.backend import BatchedBackend
+from civ5rl.engine.ppo.replay import categorical_distance
 from civ5rl.provenance.common import configure
 from civ5sim import Action, Battle
 

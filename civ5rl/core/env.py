@@ -1,6 +1,7 @@
 """One learner command, then the frozen opponent up to the next learner call."""
 
-from dataclasses import asdict
+from copy import deepcopy
+from dataclasses import asdict, dataclass
 from time import perf_counter
 from typing import Any, Literal, NamedTuple
 
@@ -36,6 +37,14 @@ class PreparedStep(NamedTuple):
     acting_side: int
     units_before: list[dict[str, Any]] | None
     pending_attack: PendingAttack | None
+
+
+@dataclass(frozen=True)
+class DecisionBoundary:
+    """Simulator and opponent state captured between learner commands."""
+    battle: dict[str, Any]
+    env: dict[str, Any]
+    opponent: dict[str, Any] | None
 
 
 def learner_outcome(winner: int | None, learner_side: int) -> Literal["W", "D", "L"]:
@@ -137,6 +146,40 @@ class DecisionEnv:
         self.diagnostic_events = []
         self.collection_diagnostics = None
         self.diagnostic_key = None
+        self.terminal = None
+
+    _BRANCH_FIELDS = (
+        "attack_preview", "reveal_labels", "before_move", "learner_decisions",
+        "learner_decision_limit", "side", "turns", "calls", "commands", "history",
+        "timings", "reward_profile", "exchange_states", "last_acting_side",
+        "first_contact_turn", "damage", "_prepared_step", "diagnostic_events",
+        "collection_diagnostics", "diagnostic_key", "terminal",
+    )
+
+    def capture_boundary(self) -> DecisionBoundary:
+        """Capture a branch without native handles or policy state."""
+        if self._prepared_step is not None:
+            raise ValueError("Cannot fork a prepared command")
+        return DecisionBoundary(
+            self.battle.snapshot(),
+            deepcopy({name: getattr(self, name) for name in self._BRANCH_FIELDS}),
+            None if self.opponent is None else self.opponent.capture_branch_state(),
+        )
+
+    def restore_boundary(self, saved: DecisionBoundary, *, damage_seed: int | None = None):
+        """Restore a fresh copy for the same case, optionally changing only damage RNG."""
+        self.restore_battle(saved.battle, damage_seed=damage_seed)
+        for name, value in deepcopy(saved.env).items():
+            if name not in self._BRANCH_FIELDS:
+                raise ValueError(f"Unknown decision boundary field {name!r}")
+            setattr(self, name, value)
+        if saved.opponent is not None:
+            self.opponent.restore_branch_state(saved.opponent)
+
+    def restore_battle(self, snapshot, *, damage_seed: int | None = None):
+        if damage_seed is not None:
+            snapshot = {**snapshot, "state": {**snapshot["state"], "rng": damage_seed}}
+        self.battle.reset(snapshot)
 
     def prepare_step(self, action) -> PreparedStep:
         acting_side = self.turns % NUM_SIDES

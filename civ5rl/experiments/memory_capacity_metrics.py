@@ -3,7 +3,7 @@
 import numpy as np
 
 from civ5rl.experiments.hidden_enemy_metrics import bootstrap_weights, losses
-from civ5rl.experiments.position_value_metrics import interval
+from civ5rl.protocols.position_value_metrics import interval
 
 FORMS = ("F0", "F2", "F4")
 ARMS = [(f, mode) for f in FORMS for mode in ("carry", "reset")]

@@ -25,7 +25,7 @@ from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.engine.runtime.control import RunLock
 from civ5rl.engine.runtime.shared import pool
 from civ5rl.experiments._shared.lifecycle import record_experiment_errors
-from civ5rl.experiments._shared.provenance_checks import verify_manifest_digest
+from civ5rl.provenance.checks import verify_manifest_digest
 from civ5rl.experiments.evaluation.paired import run_chunked_pool
 from civ5rl.provenance.common import (
     ROOT,

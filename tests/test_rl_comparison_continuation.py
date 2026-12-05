@@ -10,7 +10,7 @@ from unittest import TestCase
 
 import torch
 
-from civ5rl.engine.comparison.continuation import inherited_state, validate_continuation
+from civ5rl.experiments.comparison.rollout.continuation import inherited_state, validate_continuation
 from civ5rl.provenance.common import file_sha256, write_json
 from civ5sim.engine import digest
 

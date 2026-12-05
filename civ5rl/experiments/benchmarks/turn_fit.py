@@ -10,7 +10,9 @@ from time import perf_counter
 import torch
 from torch.profiler import ProfilerActivity, profile
 
-from civ5rl.engine.comparison.turn_fit import configure_policy, parent_references
+from civ5rl.experiments.comparison.turn.training import parent_references
+from civ5rl.engine.comparison import BPTT_WINDOW_LENGTH
+from civ5rl.engine.comparison.policy import configure_turn_policy, make_optimizer
 from civ5rl.engine.comparison.turn_inputs import TurnHistories
 from civ5rl.engine.comparison.turn_training import (
     control_kl,
@@ -23,8 +25,8 @@ from civ5rl.engine.comparison.turn_training import (
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.engine.runtime.transactions import AdamSnapshot, atomic_torch_save, cpu_snapshot
 from civ5rl.experiments.benchmarks.profiling import store_trace, top_cuda_kernels
-from civ5rl.experiments.comparison.turn_data import build_dataset, history_inputs
-from civ5rl.experiments.comparison.turn_fit import load_config
+from civ5rl.experiments.comparison.turn.data import build_dataset, history_inputs
+from civ5rl.experiments.comparison.turn.fit import load_config
 from civ5rl.provenance.common import ROOT, configure, seed_for, write_json
 from civ5rl.provenance.rng import capture_rng
 
@@ -57,30 +59,25 @@ def benchmark(args, parser):
     with history_inputs(cfg, workload) as (sources, roots, branches):
         histories = TurnHistories(out, sources, roots, branches, dataset["anchors"])
         preferences = prepare_preferences(histories, workload["positions"])
-        chosen_keys = sorted(histories.targets)
+        chosen_keys = sorted(preferences.targets)
         anchor_subset = prepare_anchor_subset(
             histories, dataset["anchors"], preferences.training_observations
         )
         histories.prepare([*chosen_keys, *map(tuple, dataset["anchors"])])
         batch = pack_batch(
-            preferences.rows, "cuda", histories=histories, branch_steps=preferences.branch_steps
+            preferences.rows, "cuda", targets=preferences.targets, histories=histories,
+            branch_steps=preferences.branch_steps
         )
-        policy = configure_policy(str(ROOT / cfg["parents"][0]), compile_model=args.compile)
-        optimizer = torch.optim.Adam(
-            [p for p in policy.parameters() if p.requires_grad],
-            lr=training["initial_lr"],
-            betas=(0.9, 0.999),
-            eps=1e-5,
-            weight_decay=0,
-        )
+        policy = configure_turn_policy(str(ROOT / cfg["parents"][0]), compile_model=args.compile)
+        optimizer = make_optimizer(policy, training["initial_lr"])
         parent, train_refs, control_refs = parent_references(
-            policy, histories, workload, batch.keys, out, cfg, branch_steps=preferences.branch_steps
+            policy, histories, workload, batch.keys, batch.targets, out, cfg, branch_steps=preferences.branch_steps
         )
         reference = torch.stack([parent[k] for k in batch.keys])
-        needed_anchor_bp = [(ep, idx - 128) for ep, idx in set(map(tuple, anchors)) if idx >= 128]
+        needed_anchor_bp = [(ep, idx - BPTT_WINDOW_LENGTH) for ep, idx in set(map(tuple, anchors)) if idx >= BPTT_WINDOW_LENGTH]
         anchor_bp_h = hidden_states_at(policy, histories, needed_anchor_bp)
         anchor_prefixes = {
-            (ep, idx): anchor_bp_h[(ep, idx - 128)] for ep, idx in set(map(tuple, anchors)) if idx >= 128
+            (ep, idx): anchor_bp_h[(ep, idx - BPTT_WINDOW_LENGTH)] for ep, idx in set(map(tuple, anchors)) if idx >= BPTT_WINDOW_LENGTH
         }
         needed_branch_bp = [bk for pos in batch.positions for bk in pos.boundary_keys if bk is not None]
         branch_prefixes = hidden_states_at(
@@ -110,7 +107,7 @@ def benchmark(args, parser):
             torch.cuda.synchronize()
             update = perf_counter() - phase_started
             phase_started = perf_counter()
-            kl, _ = control_kl(
+            measured = control_kl(
                 policy,
                 histories,
                 dataset["anchors"],
@@ -119,6 +116,7 @@ def benchmark(args, parser):
                 collect_prefixes=anchors,
                 collected_prefixes={},
             )
+            kl = measured.kl
             torch.cuda.synchronize()
             control = perf_counter() - phase_started
             phase_started = perf_counter()

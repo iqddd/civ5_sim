@@ -29,8 +29,8 @@ class PPOContinuationTests(unittest.TestCase):
     def test_lambda099_full_episode_signal(self):
         # Fragment-local GAE could silently erase distant reward at BPTT=128.
         import numpy as np
-        from civ5rl.engine.ppo.core import raw_gae_advantages, episode_returns, targets
-        from civ5rl.engine.ppo.backend import RolloutCache
+        from civ5rl.engine.ppo.targets import raw_gae_advantages, episode_returns, targets
+        from civ5rl.engine.ppo.cache import RolloutCache
 
         values = np.linspace(0.1, 0.7, 263)
         episodes = [dict(chosen=[0] * len(values), old_value=values.tolist(),
@@ -85,7 +85,7 @@ class PPOContinuationTests(unittest.TestCase):
 
     def test_two_inherited_adam_origins_survive_update_rollback_and_resume(self):
         # A single origin silently corrupts the adapted critic's Adam clock.
-        from civ5rl.engine.ppo.adam import grouped_optimizer, check_counters, expected_counters
+        from civ5rl.protocols.ppo_after_target_bc import grouped_optimizer, check_counters, expected_counters
 
         configure(17)
         cfg = load_config("configs/rl-ppo-c2-h60-gae-gamma1-continuation.json")
@@ -275,8 +275,8 @@ class PPOContinuationTests(unittest.TestCase):
                 write_json(match / "case.json", case)
                 write_json(match / "metrics.json", dict(winner=0, side=0))
                 return entry
-            with patch.object(runner, "evaluate", side_effect=evaluate), \
-                    patch.object(runner, "paired_world_bootstrap", return_value={"delta": 0}):
+            with patch.object(runner.single, "evaluate", side_effect=evaluate), \
+                    patch("civ5rl.experiments.evaluation.paired.paired_world_bootstrap", return_value={"delta": 0}):
                 runner.finish(cfg, {}, out)
                 runner.finish(cfg, {}, out)
             self.assertEqual(calls, [("checkpoints/initial.pt", "confirmation"),

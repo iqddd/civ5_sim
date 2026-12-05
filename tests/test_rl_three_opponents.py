@@ -48,6 +48,7 @@ class ThreeOpponentTests(unittest.TestCase):
 
     def test_pre_gelu_pilot_uses_committed_r3_and_can_recover_missing_diagnostic(self):
         from civ5rl.experiments.ppo.after_target_bc import diagnostic
+        from civ5rl.reporting.reports.ppo.pilot import pilot_report
         from civ5rl.core.model import Policy
         from civ5rl.provenance.common import file_sha256, read_json, write_json
         from civ5rl.provenance.jsonl import append_jsonl
@@ -58,6 +59,7 @@ class ThreeOpponentTests(unittest.TestCase):
             checkpoint = out / "checkpoints/update-0003.pt"
             checkpoint.parent.mkdir()
             torch.save({"variant": policy.variant}, checkpoint)
+            torch.save({"model": policy.state_dict()}, checkpoint.with_name("initial.pt"))
             rollout = out / "rollouts/latest.pt"
             rollout.parent.mkdir()
             torch.save([{"chosen": [0]}], rollout)
@@ -75,21 +77,21 @@ class ThreeOpponentTests(unittest.TestCase):
             session = SimpleNamespace(out=out, policy=policy, device="cpu", shuffle=Random(17), state={
                 "rollouts": 3, "phase": "collect", "latest": "checkpoints/update-0003.pt", "optimizer_steps": 171,
             })
-            self.assertFalse(diagnostic.pilot_report(out)["passed"])
-            with patch.object(diagnostic, "_attention_metrics", side_effect=RuntimeError("interrupted")):
+            self.assertFalse(pilot_report(out)["passed"])
+            with patch.object(diagnostic, "action_context_metrics", side_effect=RuntimeError("interrupted")):
                 with self.assertRaisesRegex(RuntimeError, "interrupted"):
                     diagnostic.record_post_r3(session)
             self.assertNotIn("3_post", read_json(out / "diagnostic-rollouts.json"))
             self.assertTrue(policy.training)
 
-            with patch.object(diagnostic, "_attention_metrics", return_value={
+            with patch.object(diagnostic, "action_context_metrics", return_value={
                 "attention_rms": 0.02, "argmax_switch_rate": 0.003,
                 "qkv_relative_change": 0.001, "value_context_rms": 0.02,
             }) as measure:
                 diagnostic.record_post_r3(session)
                 diagnostic.record_post_r3(session)
                 measure.assert_called_once()
-            report = diagnostic.pilot_report(out)
+            report = pilot_report(out)
             self.assertTrue(report["passed"])
             self.assertEqual(report["R3_post"]["accepted_steps"], 171)
             self.assertEqual(report["R3_post"]["checkpoint_sha256"], file_sha256(checkpoint))
@@ -100,9 +102,9 @@ class ThreeOpponentTests(unittest.TestCase):
 
         from civ5rl.config import load_config
         from civ5rl.core.model import Policy
-        from civ5rl.engine.ppo.adam import check_counters, grouped_optimizer
-        from civ5rl.experiments.ppo import critic
-        from civ5rl.experiments.ppo.after_target_bc.boundary import ActiveClock
+        from civ5rl.protocols.ppo_after_target_bc import check_counters, grouped_optimizer
+        from civ5rl.experiments.ppo.after_target_bc import critic_boundary as critic
+        from civ5rl.experiments.ppo.session import ActiveClock
         from civ5rl.provenance.common import write_json
         from civ5rl.provenance.identity import policy_hash
 
@@ -133,8 +135,11 @@ class ThreeOpponentTests(unittest.TestCase):
                     raise RuntimeError("interrupt after saving critic capsule")
 
             def adapt(optimizer):
-                return critic.adapt_critic(policy, optimizer, episodes, config, "cpu", out, state,
-                                          rng, {}, clock, None, features_for=feature_blocks,
+                session = SimpleNamespace(
+                    policy=policy, optimizer=optimizer, config=config, device="cpu",
+                    out=out, state=state, shuffle=rng, identity={}, clock=clock,
+                )
+                return critic.adapt_critic(session, episodes, None, features_for=feature_blocks,
                                           behavior_hash=lambda _: "fixed")
 
             with patch.object(critic, "atomic_save", side_effect=stop_after_capsule):
@@ -216,7 +221,7 @@ class ThreeOpponentTests(unittest.TestCase):
         self.assertEqual(protocol.stop_reason(points, milestones, **opts), protocol.NO_DEVELOPMENT_GAIN)
 
     def test_round_exchange_pilot_requires_a_verified_epoch_and_36_steps_in_every_rollout(self):
-        from civ5rl.experiments.ppo.after_target_bc.diagnostic import pilot_report
+        from civ5rl.reporting.reports.ppo.pilot import pilot_report
         from civ5rl.provenance.common import write_json
         from civ5rl.provenance.jsonl import append_jsonl
 
@@ -247,7 +252,7 @@ class ThreeOpponentTests(unittest.TestCase):
                 self.assertEqual(report["retry_for_update_completeness"], retry)
 
     def test_soft_critic_gate_uses_strict_mse_and_both_ev_floors(self):
-        from civ5rl.experiments.ppo.after_target_bc.diagnostic import _mse_ev_gate
+        from civ5rl.protocols.ppo_after_target_bc import mse_ev_gate
 
         for ev_before, ev_after, mse, expected in (
             (0.52, 0.50, 0.14, (True, True)),
@@ -260,7 +265,7 @@ class ThreeOpponentTests(unittest.TestCase):
             (0.52, 0.52, float("nan"), (False, True)),
         ):
             with self.subTest(ev_before=ev_before, ev_after=ev_after, mse=mse):
-                gate = _mse_ev_gate(
+                gate = mse_ev_gate(
                     {"explained_variance": ev_before, "mse": 0.15},
                     {"explained_variance": ev_after, "mse": mse},
                 )

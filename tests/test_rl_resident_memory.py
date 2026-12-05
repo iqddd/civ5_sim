@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from civ5rl.engine.ppo.cache import RolloutCache
-from civ5rl.engine.ppo.replay import ReplayPart
+from civ5rl.engine.ppo.replay_plan import HostReplayPart, ReplayPart
 from civ5rl.engine.runtime.sequence import SequenceBuffer, allocation_with_reserve
 
 
@@ -52,7 +52,7 @@ class ResidentMemoryTests(unittest.TestCase):
 
     def test_real_oom_type_and_partial_resident_cleanup(self):
         template = {"cells": torch.zeros(1, 1, 1)}
-        encoded = [[SimpleNamespace(cells=[0], sources=[0])]]
+        encoded = [[SimpleNamespace(cells=[0], sources=[0], map_history=None)]]
         allocated = []
         empty = torch.empty
         def allocate(size, **kwargs):
@@ -93,8 +93,8 @@ class ResidentMemoryTests(unittest.TestCase):
             yield ReplayPart({"cells": tensor}, {}, [1], None, 1)
             raise torch.cuda.OutOfMemoryError("next replay part does not fit")
         with (
-            patch("civ5rl.engine.ppo.replay.replay_group_specs", return_value=[(1, [])]),
-            patch("civ5rl.engine.ppo.replay.replay_parts", side_effect=parts),
+            patch("civ5rl.engine.ppo.replay_plan.replay_group_specs", return_value=[(1, [])]),
+            patch("civ5rl.engine.ppo.replay_plan.replay_parts", side_effect=parts),
             patch("civ5rl.engine.runtime.sequence.cuda_memory_snapshot", return_value=MEMORY),
         ):
             plan = cache.prepare_replay_plan(prefer_device=True)
@@ -105,8 +105,8 @@ class ResidentMemoryTests(unittest.TestCase):
     def test_optional_replay_does_not_hide_non_memory_errors(self):
         cache = self.cache()
         with (
-            patch("civ5rl.engine.ppo.replay.replay_group_specs", return_value=[(1, [])]),
-            patch("civ5rl.engine.ppo.replay.replay_parts", side_effect=RuntimeError("invalid data")),
+            patch("civ5rl.engine.ppo.replay_plan.replay_group_specs", return_value=[(1, [])]),
+            patch("civ5rl.engine.ppo.replay_plan.replay_parts", side_effect=RuntimeError("invalid data")),
             patch("civ5rl.engine.runtime.sequence.cuda_memory_snapshot", return_value=MEMORY),
         ):
             with self.assertRaisesRegex(RuntimeError, "invalid data"):
@@ -115,13 +115,15 @@ class ResidentMemoryTests(unittest.TestCase):
     def test_host_fallback_reuses_already_pinned_parts(self):
         cache = self.cache()
         data, labels, lengths = {"cells": torch.zeros(4)}, {"returns": torch.zeros(1)}, [1]
-        key = ((0, 0, 1),)
-        cache._pinned_replay = {key: (data, labels, lengths)}
+        spans = [(0, 0, 1)]
+        slots = torch.tensor([1], dtype=torch.long)
+        key = (tuple(spans), (1,))
+        cache._pinned_replay = {key: HostReplayPart(data, labels, lengths, slots, 1, True)}
         cache.pinned_replay_bytes = 64
         cache._pinned_replay_limit = 128
-        groups = [(1, [(key, data, labels, lengths, None, 1, 64)])]
         with patch("torch.Tensor.pin_memory", side_effect=AssertionError("pinned twice")):
-            result = cache._build_host_groups(8, cpu_groups=groups)
+            result = cache._build_host_groups([(2, [(spans, [1], 1)])])
+        self.assertIs(result[0][1][0].slots, slots)
         self.assertEqual(cache.pinned_replay_bytes, 64)
         self.assertIs(result[0][1][0].data, data)
 

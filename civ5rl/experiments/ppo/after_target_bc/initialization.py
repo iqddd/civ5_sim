@@ -12,18 +12,18 @@ from typing import Any
 import torch
 
 from civ5rl.core.model import Policy
-from civ5rl.core.preview import ModelExtension, inherited_model, model_extension
-from civ5rl.core.variants import variant_spec
+from civ5rl.core.preview import inherited_model, model_extension
 from civ5rl.engine.collection.opponents import U0_CHECKPOINT, u0_checkpoint
 from civ5rl.engine.evaluation.executor import runtime_for
-from civ5rl.engine.ppo.adam import adapts_value
+from civ5rl.engine.ppo.adam import initial_group_steps
 from civ5rl.engine.runtime.control import TrainingCounters
-from civ5rl.experiments._shared.provenance_checks import verify_manifest_digest
-from civ5rl.experiments.imitation.helpers import load_policy
+from civ5rl.provenance.checks import verify_manifest_digest
+from civ5rl.experiments.ppo.policy import CriticInitialization, build_policy
 from civ5rl.experiments.ppo.after_target_bc.boundary import RolloutBoundary, save_boundary
 from civ5rl.experiments.ppo.after_target_bc.optimizer import load_initial_optimizer
 from civ5rl.protocols.ppo_after_target_bc import (
     KIND,
+    adapts_value,
     compute_time_budget_check,
 )
 from civ5rl.protocols.turn_reset import evaluation_plan
@@ -41,10 +41,7 @@ from civ5rl.provenance.identity import policy_hash
 from civ5sim.engine import digest
 
 def make_policy(config, device):
-    policy = load_policy(config, ROOT / config["experiment"]["parent"], device)
-    for parameter in policy.parameters():
-        parameter.requires_grad_(True)
-    return policy
+    return build_policy(config, device, critic=CriticInitialization.PRESERVE, train_all=True)
 
 
 def validate_episode_origin(experiment, parent_final):
@@ -181,7 +178,7 @@ def initialize(config: dict[str, Any], out: Path) -> dict[str, Any]:
         shuffle_seed=shuffle_seed,
         torch_seed=torch_seed,
     )
-    state = _initial_training_state(config, inherited=inherited, extension=extension)
+    state = _initial_training_state(config, inherited=inherited, optimizer=optimizer)
     if u0_checkpoint(config) == U0_CHECKPOINT:
         anchor = out / U0_CHECKPOINT
         anchor.parent.mkdir(parents=True, exist_ok=True)
@@ -286,17 +283,25 @@ def _initial_run_record(
     return record, identity
 
 
-def _initial_training_state(config: dict[str, Any], *, inherited: bool, extension: ModelExtension | None) -> dict[str, Any]:
+def _initial_training_state(
+    config: dict[str, Any], *, inherited: bool, optimizer: torch.optim.Adam,
+) -> dict[str, Any]:
     experiment = config["experiment"]
     counters = TrainingCounters()
+    origins = experiment.get("parent_optimizer_counters")
+    reset_value = adapts_value(config) and experiment.get("value_optimizer") != "warmup_then_preserve"
+    value_optimizer = "reset_then_preserve" if origins and reset_value else experiment.get("value_optimizer")
     state: dict[str, Any] = {
         **counters.to_state_dict(protocol=KIND),
         "updates": 0,
         "decisions": 0,
         "next_episode": experiment["start_episode"],
         **(
-            {"origin_Adam_counters": dict(experiment["parent_optimizer_counters"])}
-            if experiment.get("parent_optimizer_counters")
+            {"origin_Adam_counters": initial_group_steps(
+                origins, added=(g["name"] for g in optimizer.param_groups if g["name"] not in origins),
+                reset_value=reset_value,
+            )}
+            if origins
             else {"origin_Adam_counter": int(experiment["parent_optimizer_steps"])}
         ),
         "winless_streak": 0,
@@ -312,16 +317,8 @@ def _initial_training_state(config: dict[str, Any], *, inherited: bool, extensio
         "baseline_wins": None,
         "best": {"path": "checkpoints/initial.pt", "wins": -1, "update": 0},
     }
-    if extension:
-        state["origin_Adam_counters"].update(dict.fromkeys(extension.adam_groups, 0))
-    if "value_optimizer" in experiment:
-        state["value_optimizer"] = experiment["value_optimizer"]
-    if (adapts_value(config) and state.get("value_optimizer") != "warmup_then_preserve"
-            and "origin_Adam_counters" in state):
-        state["value_optimizer"] = "reset_then_preserve"
-        state["origin_Adam_counters"]["value"] = 0
-        if variant_spec(config["model"]["variant"]).action_context:
-            state["origin_Adam_counters"]["value_actions"] = 0
+    if value_optimizer is not None:
+        state["value_optimizer"] = value_optimizer
     if config.get("self_play", {}).get("enabled"):
         state["self_play_archive"] = []
         state["self_play_last_archived_optimizer_steps"] = 0

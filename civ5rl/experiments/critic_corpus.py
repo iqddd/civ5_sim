@@ -10,7 +10,7 @@ from civ5rl.core.env import _terminal_reward
 from civ5rl.core.model import _public_keys, batch_inputs
 from civ5rl.engine.collection.collector import Collector
 from civ5rl.engine.collection.opponents import OpponentPool
-from civ5rl.engine.ppo.objective import encode_episode
+from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.engine.runtime.hardware import hardware
 from civ5rl.experiments.critic_heads import CriticHead
 from civ5rl.protocols.ppo_target_scale import TargetFactory

@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import shutil
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Executor
 from pathlib import Path
 from typing import Any, Literal, TypedDict, TypeVar
 
 from civ5rl.engine.evaluation.storage import readable_evaluations
+from civ5rl.protocols.evaluation_bootstrap import clustered_paired_bootstrap, paired_world_bootstrap
+from civ5rl.protocols.evaluation_outcomes import EvaluationPlan, collect_paired_outcomes, load_eval_rows
 from civ5rl.provenance.common import ROOT, file_sha256
-from civ5rl.protocols.evaluation_bootstrap import clustered_paired_bootstrap
-from civ5rl.protocols.evaluation_outcomes import EvaluationPlan, load_eval_rows
 
 Task = TypeVar("Task")
 
@@ -23,6 +24,9 @@ ReuseParentEvaluation = Callable[[Config, Path, Config, Config], object]
 DEVELOPMENT_PURPOSE = "development_512"
 PARENT_CHECKPOINT = "checkpoints/parent.pt"
 CANDIDATE_CHECKPOINT = "candidate.pt"
+CONFIRMATION_WORLD_CASES = 16
+CONFIRMATION_BOOTSTRAP_SAMPLES = 10_000
+CONFIRMATION_BOOTSTRAP_SEED = 20261103
 
 
 class _AdditionalStatus(TypedDict):
@@ -121,3 +125,47 @@ def evaluate_paired_dev512(
         "candidate_selection": "last_accepted",
         "additional": {"status": "disabled_by_protocol"},
     }
+
+
+def paired_confirmation(
+    out, baseline, candidate, *,
+    suppress_same=True, include_slices=False, side_source="case", check_duplicates=True,
+    sort=True, directories_relative_to_out=True, samples=CONFIRMATION_BOOTSTRAP_SAMPLES, seed=CONFIRMATION_BOOTSTRAP_SEED,
+    pairing_error="Unpaired confirmation cases",
+):
+    """Compare the same open cases under two PPO checkpoints."""
+    def outcomes(result):
+        directory = Path(result["runs"]["argmax"]["cp"]["directory"])
+        return collect_paired_outcomes(
+            out / directory if directories_relative_to_out else directory,
+            side_source=side_source, check_duplicates=check_duplicates, sort=sort,
+        )
+
+    before, cases, before_wdl = outcomes(baseline)
+    after, paired, after_wdl = outcomes(candidate)
+    if cases != paired:
+        raise ValueError(pairing_error)
+    same = suppress_same and baseline["policy_hash"] == candidate["policy_hash"]
+    comparison = None if same else paired_world_bootstrap(
+        before, after, samples=samples, seed=seed, cases=cases, cases_per_world=CONFIRMATION_WORLD_CASES,
+    )
+    result = {
+        "baseline": baseline, "candidate": candidate, "comparison": comparison,
+        "baseline_selected": same,
+    }
+    if include_slices:
+        slices = {}
+        for name, field, value in (
+            ("contact", "placement", "contact"), ("separated", "placement", "separated"),
+            ("side0", "learner_side", 0), ("side1", "learner_side", 1),
+        ):
+            keys = [key for key, case in cases.items() if case[field] == value]
+            slices[name] = {
+                "matches": len(keys),
+                "baseline_wins": sum(before[key] for key in keys),
+                "candidate_wins": sum(after[key] for key in keys),
+                "baseline_WDL": dict(Counter(before_wdl[key] for key in keys)),
+                "candidate_WDL": dict(Counter(after_wdl[key] for key in keys)),
+            }
+        result["slices"] = slices
+    return result

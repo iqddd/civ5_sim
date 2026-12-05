@@ -2,45 +2,24 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from enum import Enum
+from dataclasses import dataclass, replace
 from pathlib import Path
-from time import perf_counter
-from typing import Any
+from typing import NotRequired, TypedDict
 
-from civ5rl.engine.ppo.adam import (
-    expected_counters,
-    uses_grouped_adam,
-)
-from civ5rl.engine.runtime.control import TrainingCounters
-from civ5rl.experiments._shared.lifecycle import PersistedActiveSessionClock
-from civ5rl.protocols.ppo_after_target_bc import KIND
+from civ5rl.engine.runtime.counters import TrainingCounters
+from civ5rl.experiments.ppo.session import Phase, initialize_counters
+from civ5rl.protocols.ppo_after_target_bc import KIND, expected_counters, uses_grouped_adam
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import write_json
 from civ5rl.provenance.jsonl import append_jsonl, read_jsonl
 
 
-class Phase(str, Enum):
-    COLLECT = "collect"
-    CRITIC = "critic"
-    PPO = "ppo"
+class PendingUpdate(TypedDict):
+    """Fields used to join a committed checkpoint to its update ledger row."""
 
-
-def heal_interrupted_update(out: Path, state: dict) -> bool:
-    """If pending_update is present and not flushed to updates.jsonl, flush it."""
-    out = Path(out)
-    pending = state.get("pending_update")
-    if not pending:
-        return False
-    ledger = out / "updates.jsonl"
-    committed = read_jsonl(ledger) if ledger.is_file() else []
-    healed = False
-    if not committed or committed[-1].get("rollout") != pending.get("rollout"):
-        append_jsonl(ledger, pending)
-        healed = True
-    state.pop("pending_update", None)
-    write_json(out / "state.json", state)
-    return healed
+    rollout: int
+    total_decisions: NotRequired[int]
+    ppo: NotRequired[dict]
 
 
 @dataclass
@@ -51,6 +30,7 @@ class RolloutBoundary:
     pending_rollout: str | None = None
     decisions: int = 0
     optimizer_steps: int = 0
+    pending_update: PendingUpdate | None = None
 
     def __post_init__(self):
         if isinstance(self.phase, str) and not isinstance(self.phase, Phase):
@@ -68,31 +48,64 @@ class RolloutBoundary:
             pending_rollout=state.get("pending_rollout"),
             decisions=state.get("decisions", 0),
             optimizer_steps=state.get("optimizer_steps", counters.adam_steps_accepted),
+            pending_update=state.get("pending_update"),
         )
 
     def apply_to_state(self, state: dict) -> dict:
         state["phase"] = self.phase.value if isinstance(self.phase, Phase) else str(self.phase)
         state["latest"] = self.checkpoint
-        state["rollouts"] = self.rollout_number
-        state["rollouts_collected"] = self.rollout_number
         state["pending_rollout"] = self.pending_rollout
         state["decisions"] = self.decisions
-        state["optimizer_steps"] = self.optimizer_steps
-        state["adam_steps_accepted"] = self.optimizer_steps
-        if "adam_steps_attempted" not in state or state["adam_steps_attempted"] < self.optimizer_steps:
-            state["adam_steps_attempted"] = self.optimizer_steps
-            state["attempted_steps"] = self.optimizer_steps
-        if "rollouts_with_accepted_steps" not in state:
-            state["rollouts_with_accepted_steps"] = state.get(
-                "accepted_updates",
-                0 if self.optimizer_steps == 0 else state.get("updates", 0),
-            )
-        if "accepted_updates" not in state:
-            state["accepted_updates"] = state["rollouts_with_accepted_steps"]
+        counters = TrainingCounters.from_dict(state, protocol=KIND)
+        counters.replace(
+            rollouts_collected=self.rollout_number,
+            adam_steps_accepted=self.optimizer_steps,
+            adam_steps_attempted=max(counters.adam_steps_attempted, self.optimizer_steps),
+        ).apply_to_state(state, protocol=KIND)
+        if self.pending_update is not None:
+            state["pending_update"] = self.pending_update
         return state
 
     def to_state(self) -> dict:
         return self.apply_to_state({})
+
+    def stage_rollout(self, path: str, *, critic_complete: bool) -> RolloutBoundary:
+        return replace(
+            self, checkpoint="checkpoints/pending.pt", pending_rollout=path,
+            phase=Phase.PPO if critic_complete else Phase.CRITIC,
+        )
+
+    def stage_critic_ready(self, path: str) -> RolloutBoundary:
+        return replace(self, checkpoint="checkpoints/critic-ready.pt", pending_rollout=path, phase=Phase.PPO)
+
+    def commit_update(self, row: PendingUpdate) -> RolloutBoundary:
+        if row["rollout"] != self.rollout_number:
+            raise ValueError("Update row disagrees with its rollout boundary")
+        # Retain the rollout pointer inside the checkpoint until its row is durable.
+        return replace(
+            self, phase=Phase.COLLECT, pending_update=row,
+            checkpoint=f"checkpoints/update-{self.rollout_number:04}.pt",
+        )
+
+    def rollout_path(self, out: Path) -> Path:
+        if not self.pending_rollout:
+            raise ValueError(f"Pending rollout path is required for phase '{self.phase.value}'")
+        return out / self.pending_rollout
+
+    def flush_update(self, out: Path, state: dict, *, recovery: bool = True) -> bool:
+        """Publish the checkpoint's ledger row once, even after an interruption."""
+        if not self.pending_update:
+            return False
+        ledger = out / "updates.jsonl"
+        committed = read_jsonl(ledger) if recovery and ledger.is_file() else []
+        added = not committed or committed[-1].get("rollout") != self.pending_update["rollout"]
+        if added:
+            append_jsonl(ledger, self.pending_update)
+        state.pop("pending_update", None)
+        if self.phase is Phase.COLLECT:
+            state.pop("pending_rollout", None)
+        write_json(out / "state.json", state)
+        return added
 
     def validate_sufficiency(self, out: Path) -> bool:
         """Validate that necessary files for the current phase exist on disk before proceeding."""
@@ -101,9 +114,7 @@ class RolloutBoundary:
         if not ckpt_path.is_file():
             raise FileNotFoundError(f"Checkpoint file does not exist: {ckpt_path}")
         if self.phase in (Phase.CRITIC, Phase.PPO):
-            if not self.pending_rollout:
-                raise ValueError(f"Pending rollout path is required for phase '{self.phase.value}'")
-            rollout_path = out / self.pending_rollout
+            rollout_path = self.rollout_path(out)
             if not rollout_path.exists():
                 raise FileNotFoundError(f"Pending rollout artifact does not exist: {rollout_path}")
         if self.phase == Phase.COLLECT and self.rollout_number > 0:
@@ -124,16 +135,9 @@ class RolloutBoundary:
                 )
         return True
 
-    @classmethod
-    def heal_interrupted_update(cls, out: Path, state: dict) -> bool:
-        return heal_interrupted_update(out, state)
 
-
-class ActiveClock(PersistedActiveSessionClock):
-    """One elapsed-time counter; evaluations explicitly pause it."""
-
-    def __init__(self, state: dict[str, Any], out: Path) -> None:
-        super().__init__(state, out, timer=lambda: perf_counter())
+def heal_interrupted_update(out: Path, state: dict) -> bool:
+    return RolloutBoundary.from_state(state).flush_update(Path(out), state)
 
 
 def save_boundary(out, policy, optimizer, state, shuffle, config, identity, clock=None):
@@ -143,8 +147,7 @@ def save_boundary(out, policy, optimizer, state, shuffle, config, identity, cloc
         state_dict = state.to_state()
     else:
         state_dict = state
-    counters = TrainingCounters.from_dict(state_dict, protocol=KIND)
-    state_dict.update(counters.to_state_dict(protocol=KIND))
+    counters = initialize_counters(state_dict, KIND)
     state_dict.setdefault("updates", 0)
     if uses_grouped_adam(config):
         state_dict.pop("Adam_counter_total", None)

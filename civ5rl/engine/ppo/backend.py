@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from functools import lru_cache
 from time import perf_counter
+from typing import ContextManager, Protocol, TypeAlias
 
 import numpy as np
 import torch
@@ -13,30 +15,16 @@ import torch
 from civ5rl.core.distributions import require_rollout_temperature, validate_temperature
 from civ5rl.core.schema import MIN_FREE_ACTIONS
 from civ5rl.engine.ppo.cache import RolloutCache
-from civ5rl.engine.ppo.enemy_trace import TraceTargets
+from civ5rl.engine.ppo.auxiliary import AuxiliaryObjectives
 from civ5rl.engine.ppo.metrics import ADAPTIVE_KL, REPLAY_DIAGNOSTIC_KEYS, StepReplay
 from civ5rl.engine.ppo.objective import objective
 from civ5rl.engine.ppo.replay import (
-    ReplayPart,
-    categorical_distance,
     measure_replay,
     ppo_replay_forward,
     validate_behavior_replay,
 )
-from civ5rl.engine.runtime.sequence import cuda_memory_snapshot, prefixes
+from civ5rl.engine.runtime.sequence import Span, cuda_memory_snapshot, prefixes
 from civ5rl.engine.runtime.transactions import GradientAccumulator
-
-__all__ = (
-    "BatchedBackend",
-    "ReplayPart",
-    "RolloutCache",
-    "categorical_distance",
-    "measure_replay",
-    "ppo_replay_forward",
-    "prefixes",
-    "validate_behavior_replay",
-)
-
 
 _LOSS_METRICS = ("policy_loss", "value_loss", "entropy", "normalized_entropy", "clip_fraction")
 
@@ -65,6 +53,39 @@ def spatial_training_graphs_requested(config):
     return config["performance"].get("ppo_spatial_training_graphs", False)
 
 
+def pinned_replay_enabled(performance, device, *, requested=False):
+    """Whether host rollout inputs are eligible for pinned replay."""
+    return bool(
+        (requested or performance.get("ppo_pinned_replay", False))
+        and performance.get("cpu_rollout_labels", False)
+        and str(device).startswith("cuda")
+        and not (performance.get("batched_ppo", False) and performance.get("resident_rollout", True))
+    )
+
+
+BackwardDiagnostics: TypeAlias = tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]
+
+
+class RolloutBackend(Protocol):
+    """The replay, backward, and telemetry operations used by PPO and its gates."""
+
+    prefix_seconds: float
+    backward_seconds: float
+    last_minibatch_approx_kl: float
+    target_statistics: dict[str, float | None]
+
+    def precheck(self) -> Mapping[str, float | None]: ...
+    def backward_minibatch(
+        self, minibatch: Sequence[Span], count: int, entropy_coefficient: float
+    ) -> tuple[int, BackwardDiagnostics]: ...
+    def read_backward(self, diagnostics: BackwardDiagnostics, norm: torch.Tensor) -> float: ...
+    def measure_step_replay(self) -> StepReplay: ...
+    def replaying_minibatches(self) -> ContextManager[None]: ...
+    def record_gradient(self, norm: torch.Tensor) -> None: ...
+    def statistics(self, tokens: int) -> tuple[dict, float | None, float | None]: ...
+    def extras(self, optimizer_seconds: float) -> dict: ...
+
+
 class BatchedBackend:
     def __init__(
         self,
@@ -77,6 +98,7 @@ class BatchedBackend:
         pinned_replay=False,
         consume_encoded=False,
         sequence_observer=None,
+        enemy_trace_gradient_interval=0,
     ):
         self.policy, self.config, self.device, self.monitor = (
             policy,
@@ -97,9 +119,9 @@ class BatchedBackend:
         tick = perf_counter()
         batched = options.get("batched_ppo", False)
         ppo_cfg = config.get("ppo", {})
-        self.trace_targets = TraceTargets(episodes, device) if policy.variant_spec.enemy_trace else None
-        self.trace_batches = self.trace_labeled_batches = 0
-        self.trace_ratios = []
+        self.auxiliary = AuxiliaryObjectives(
+            policy, episodes, device, ppo_cfg, enemy_trace_gradient_interval=enemy_trace_gradient_interval
+        )
         self.cache = RolloutCache(
             episodes,
             policy.variant,
@@ -111,6 +133,7 @@ class BatchedBackend:
             episode_equal_weighting=ppo_cfg.get("episode_equal_weighting", False),
             sort_replay_sequences=options.get("kl_sort_sequences_by_length", False),
         )
+        self.target_statistics = self.cache.target_statistics
         if consume_encoded and self.cache.resident:
             for episode in episodes:
                 episode.pop("encoded", None)
@@ -126,12 +149,12 @@ class BatchedBackend:
             self.diagnostics_runner = _compiled_minibatch_diagnostics()
         if options.get("ppo_cached_replay", False):
             self.cache.enable_cached_replay()
-        if pinned_replay or options.get("ppo_pinned_replay", False):
+        if pinned_replay_enabled(options, device, requested=pinned_replay):
             self.cache.enable_pinned_replay()
-            if str(device).startswith("cuda") and (
-                self.cache.data is None or options.get("ppo_cached_replay", False)
-            ):
-                self.cache.stage_gpu_replay(self.kl_batch)
+        if (pinned_replay or options.get("ppo_pinned_replay", False)) and str(device).startswith("cuda") and (
+            self.cache.data is None or options.get("ppo_cached_replay", False)
+        ):
+            self.cache.stage_gpu_replay(self.kl_batch)
         if str(device).startswith("cuda"):
             torch.cuda.synchronize()
         self.cache_seconds = perf_counter() - tick
@@ -208,20 +231,10 @@ class BatchedBackend:
         free_tokens_total = (
             torch.zeros((), dtype=torch.long, device=self.device) if self.track_minibatch_kl else None
         )
-        reveal_count = 0
-        if self.policy.variant_spec.move_reveal:
-            counts = self.cache.reveal_counts
-            reveal_count = sum(counts[ep][end] - counts[ep][start] for ep, start, end in minibatch)
-        trace_count = 0
-        trace_grads = None
-        if self.trace_targets is not None:
-            trace_count = len(self.trace_targets.rows(minibatch)[0])
-            if self._record_statistics:
-                measure = self.config["experiment"].get("pilot_only") and self.trace_batches % 16 == 0
-                self.trace_batches += 1
-                self.trace_labeled_batches += bool(trace_count)
-                if measure and trace_count:
-                    trace_grads = [torch.zeros_like(p) for p in self.policy.memory.parameters()]
+        auxiliary = self.auxiliary.begin(
+            minibatch, reveal_counts=self.cache.reveal_counts, record_statistics=self._record_statistics
+        )
+        forward_options = auxiliary.forward_options(enemy_trace=self.auxiliary.trace_targets is not None)
         tokens = 0
         accumulator = GradientAccumulator(
             self.policy.parameters(), coalesced=self.policy.coalesced_accumulation
@@ -230,13 +243,17 @@ class BatchedBackend:
             spans = minibatch[micro_start : micro_start + self.micro_chunks]
             tick = perf_counter()
             batch, labels, lengths = self.cache.batch(spans, include_behavior=False)
-            logits, value, _, *features = self.training_forward(
+            outputs = self.training_forward(
                 batch,
                 lengths,
                 None if hidden is None else hidden[:, micro_start : micro_start + len(spans)].contiguous(),
-                **({"return_actions": True} if reveal_count else {}),
-                **({"return_memory": True} if self.trace_targets is not None else {}),
+                **forward_options,
             )
+            if forward_options:
+                logits, value, _, features = outputs
+            else:
+                logits, value, _ = outputs
+                features = None
             loss, stats = objective(
                 logits,
                 value,
@@ -252,25 +269,9 @@ class BatchedBackend:
             )
             valid_tokens = sum(lengths)
             scaled_loss = loss * (valid_tokens / count)
-            if self.trace_targets is not None:
-                rows, ids = self.trace_targets.rows(spans)
-                trace_loss = self.trace_targets.loss_sum(self.policy.enemy_trace, features[0], rows, ids)
-                trace_loss = trace_loss * (self.config["ppo"]["enemy_trace_coefficient"] / max(1, trace_count))
-                if trace_grads is not None and rows:
-                    gradients = torch.autograd.grad(trace_loss, tuple(self.policy.memory.parameters()), retain_graph=True)
-                    torch._foreach_add_(trace_grads, gradients)
-                scaled_loss = scaled_loss + trace_loss
-            if reveal_count:
-                row = torch.arange(valid_tokens, device=value.device)
-                chosen = features[0][row, labels["indices"]]
-                predicted = self.policy.reveal(chosen.float()).flatten()
-                target = labels["reveal_labels"]
-                bce = torch.nn.functional.binary_cross_entropy_with_logits(
-                    predicted, target.clamp_min(0).float(), reduction="none")
-                scaled_loss = scaled_loss + (0.30 / reveal_count) * bce.masked_fill(target < 0, 0).sum()
-            elif self.policy.variant_spec.move_reveal:
-                # Coalesced Adam expects a gradient for every parameter, including unlabeled batches.
-                scaled_loss = scaled_loss + 0 * (self.policy.reveal.weight.sum() + self.policy.reveal.bias.sum())
+            scaled_loss = self.auxiliary.loss(
+                scaled_loss, auxiliary, spans, labels, features
+            )
             valid, totals, k3_sum, free_tokens = self.diagnostics_runner(
                 scaled_loss.detach(),
                 stats,
@@ -288,14 +289,7 @@ class BatchedBackend:
             if self._record_statistics:
                 self.totals += totals
             tokens += valid_tokens
-        if trace_grads is not None:
-            ppo_grads = [p.grad.detach() - g for p, g in zip(self.policy.memory.parameters(), trace_grads, strict=True)]
-            def norm(gs):
-                return torch.linalg.vector_norm(torch.stack([g.norm() for g in gs])).item()
-            ppo_norm, trace_norm = norm(ppo_grads), norm(trace_grads)
-            self.trace_ratios.append(dict(batch=self.trace_batches, labeled=trace_count,
-                                          ppo_norm=ppo_norm, trace_norm=trace_norm,
-                                          ratio=trace_norm / ppo_norm if ppo_norm else None))
+        self.auxiliary.finish(auxiliary)
         return tokens, (finite, k3_free_sum, free_tokens_total)
 
     @contextmanager
@@ -364,9 +358,7 @@ class BatchedBackend:
 
     def extras(self, optimizer_seconds):
         return {
-            **({"enemy_trace": {"labeled_decisions": len(self.trace_targets.targets),
-                                "minibatches": self.trace_batches, "labeled_minibatches": self.trace_labeled_batches,
-                                "gru_gradients": self.trace_ratios}} if self.trace_targets is not None else {}),
+            **self.auxiliary.extras(),
             **{
                 k: v
                 for k, v in getattr(self, "last_replay", self.replay).items()
@@ -387,6 +379,7 @@ class BatchedBackend:
             "replay_mode": self.cache.replay_mode,
             "cached_replay_inputs": self.cache.replay_inputs,
             "pinned_replay_input_bytes": self.cache.pinned_replay_bytes,
+            "effective_pinned_replay": self.cache.replay_mode == "host" and self.cache.pinned_replay_bytes > 0,
             "pinned_replay_hits": self.cache.pinned_replay_hits,
             "cached_replay_input_bytes": self.cache.cached_replay_bytes,
             "microbatch_sequences": self.micro_chunks,

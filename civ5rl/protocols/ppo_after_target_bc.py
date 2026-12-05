@@ -1,12 +1,14 @@
 """Fixed target-army PPO profiles, including a preserved-Adam continuation."""
 
 import math
+from dataclasses import dataclass
+from math import ceil, isclose, isfinite
 
 from civ5rl.config import load_config as resolve_config
 from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_DRAW_REWARDS
 from civ5rl.core.preview import model_extension
 from civ5rl.core.variants import variant_spec
-from civ5rl.engine.ppo.adam import GROUP_ORDER
+from civ5rl.engine.ppo.adam import GROUP_ORDER, check_steps, named_adam
 from civ5rl.engine.ppo.metrics import ADAPTIVE_KL
 from civ5rl.engine.runtime.control import TrainingCounters
 from civ5rl.protocols import three_opponents
@@ -19,6 +21,50 @@ MSE_WITH_EV_FLOOR = "mse_with_ev_floor_v1"
 PRESERVED_CRITIC_GATE = "preserved_critic_v1"
 RELATIVE_CRITIC_GATE = "preserved_critic_relative_v1"
 PRESERVED_CRITIC_RULES = (PRESERVED_CRITIC_GATE, RELATIVE_CRITIC_GATE)
+
+
+def adapts_value(config):
+    return config.get("experiment", {}).get("initial_value") in (
+        "adapt_parent_first_rollout", "warmup_parent_first_rollout",
+    )
+
+
+def uses_grouped_adam(config):
+    return adapts_value(config) or bool(config.get("experiment", {}).get("parent_optimizer_counters"))
+
+
+def separates_value_actions(config, variant_spec):
+    origins = config.get("experiment", {}).get("parent_optimizer_counters") or {}
+    return variant_spec.action_context and (adapts_value(config) or "value_actions" in origins)
+
+
+def expected_counters(state, extra_ppo_steps=0):
+    accepted = int(state.get("optimizer_steps", 0)) + extra_ppo_steps
+    if "origin_Adam_counters" in state:
+        critic_steps = (
+            int(state.get("critic_progress", {}).get("steps", 0))
+            if state.get("value_optimizer") in ("reset_then_preserve", "warmup_then_preserve")
+            else 0
+        )
+        return {
+            name: count + accepted + (critic_steps if name in ("value", "value_actions") else 0)
+            for name, count in state["origin_Adam_counters"].items()
+        }
+    return {
+        "shared_actor": int(state.get("origin_Adam_counter", 0)) + accepted,
+        "value": int(state.get("critic_progress", {}).get("steps", 0)) + accepted,
+    }
+
+
+def grouped_optimizer(policy, config, device, *, fused=None):
+    return named_adam(
+        policy, config["optimizer"],
+        fused=str(device).startswith("cuda") if fused is None else fused,
+        separate_value_actions=separates_value_actions(config, policy.variant_spec),
+    )
+
+def check_counters(optimizer, state, extra_ppo_steps=0):
+    return check_steps(optimizer, expected_counters(state, extra_ppo_steps))
 
 
 def configure_pilot_namespaces(config):
@@ -47,7 +93,7 @@ def require_stage2_budget(config):
         raise ValueError("Use pilot-budget with the passed RTX 5090 pilot before M5 stage 2")
     path = ROOT / budget["path"]
     record = read_json(path)
-    if experiment.get("model_extension") in ("map_pool_v2", "cell_memory_v1", "move_reveal_v1", "enemy_trace_v1") and not record.get("eligible_for_full"):
+    if functional_pilot_report(experiment.get("model_extension")) and not record.get("eligible_for_full"):
         raise ValueError("This extension requires a passed functional pilot and paired training battles")
     if (file_sha256(path) != budget["sha256"]
             or "RTX 5090" not in record["gpu"]
@@ -325,46 +371,71 @@ def load_config(path):
     return config
 
 
+@dataclass(slots=True)
+class TargetBcProgress:
+    """Count collection and real PPO invocations separately from Adam steps."""
+
+    counters: TrainingCounters
+    updates: int
+    winless_streak: int
+    zero_accepted_streak: int
+
+    @classmethod
+    def from_state(cls, state):
+        return cls(
+            TrainingCounters.from_dict(state, protocol=KIND),
+            int(state.get("updates", 0)),
+            int(state.get("winless_streak", 0)),
+            int(state.get("zero_accepted_streak", 0)),
+        )
+
+    def limit_reached(self, max_updates: int | None, *, diagnostic: bool) -> bool:
+        completed = self.counters.rollouts_collected if diagnostic else self.updates
+        return max_updates is not None and completed >= max_updates
+
+    def record_collection(self, wins: int) -> None:
+        self.counters = self.counters.record_rollout()
+        self.winless_streak = 0 if wins else self.winless_streak + 1
+
+    def record_optimization(self, *, accepted: int, attempted: int) -> None:
+        self.counters = self.counters.record_optimization(accepted=accepted, attempted=attempted)
+        self.updates += 1
+        self.zero_accepted_streak = 0 if accepted else self.zero_accepted_streak + 1
+
+    def write_collection(self, state) -> None:
+        self.counters.apply_to_state(state, protocol=KIND)
+        state["winless_streak"] = self.winless_streak
+
+    def write_optimization(self, state) -> None:
+        self.counters.apply_to_state(state, protocol=KIND)
+        state["updates"] = self.updates
+        state["zero_accepted_streak"] = self.zero_accepted_streak
+
+
 def record_collection(state, summary, config):
     """Collection evidence counts even when the following PPO is skipped."""
-    counters = TrainingCounters.from_dict(state, protocol=KIND)
-    counters = counters.replace(rollouts_collected=counters.rollouts_collected + 1)
-    state.update(counters.to_state_dict(protocol=KIND))
+    progress = TargetBcProgress.from_state(state)
+    progress.record_collection(summary["W"])
+    progress.write_collection(state)
     state["decisions"] += int(summary["decisions"])
     if "episodes" in state and "episodes" in summary:
         state["episodes"] += int(summary["episodes"])
     if config.get("ppo", {}).get("reward_profile") in SIDE1_DRAW_REWARDS:
         rewarded = summary["positive_reward_episodes"] - summary["W"]
         state["rewarded_draws"] = state.get("rewarded_draws", 0) + rewarded
-    state["winless_streak"] = state["winless_streak"] + 1 if summary["W"] == 0 else 0
-    if state["winless_streak"] >= config["experiment"]["max_winless_rollouts"]:
+    if progress.winless_streak >= config["experiment"]["max_winless_rollouts"]:
         state["stop_reason"] = "no_sampling_wins"
         return False
     return True
 
 
 def record_optimization(state, metrics, config):
-    counters = TrainingCounters.from_dict(state, protocol=KIND)
+    progress = TargetBcProgress.from_state(state)
     accepted = int(metrics.get("optimizer_steps", 0))
     attempted = int(metrics.get("attempted_optimizer_steps", accepted))
-    counters = counters.replace(
-        rollouts_with_accepted_steps=counters.rollouts_with_accepted_steps
-        + (1 if accepted > 0 else 0),
-        adam_steps_attempted=counters.adam_steps_attempted + attempted,
-        adam_steps_accepted=counters.adam_steps_accepted + accepted,
-    )
-    state.update(counters.to_state_dict(protocol=KIND))
-    state["updates"] = int(state.get("updates", 0)) + 1
-    state["rejected_steps"] = (
-        counters.adam_steps_attempted - counters.adam_steps_accepted
-    )
-    state["zero_accepted_streak"] = (
-        0 if accepted else state["zero_accepted_streak"] + 1
-    )
-    if (
-        state["zero_accepted_streak"]
-        >= config["experiment"]["max_zero_accepted_rollouts"]
-    ):
+    progress.record_optimization(accepted=accepted, attempted=attempted)
+    progress.write_optimization(state)
+    if progress.zero_accepted_streak >= config["experiment"]["max_zero_accepted_rollouts"]:
         state["stop_reason"] = "no_accepted_updates"
 
 
@@ -391,3 +462,198 @@ def check_development_gain(state, config):
         and state["best"]["wins"] < threshold
     ):
         state["stop_reason"] = "no_development_gain"
+
+
+def mse_ev_gate(before, after, *, rule=MSE_WITH_EV_FLOOR):
+    ev_before, ev_after = before.get("explained_variance"), after.get("explained_variance")
+    mse_before, mse_after = before.get("mse"), after.get("mse")
+
+    def finite(value):
+        return type(value) in (int, float) and isfinite(value)
+
+    if rule in PRESERVED_CRITIC_RULES:
+        required = max(ev_before - 0.03, 0.35) if finite(ev_before) else None
+        relative = rule == RELATIVE_CRITIC_GATE
+        if relative and finite(ev_before):
+            required = ev_before - 0.03
+        max_mse = mse_before + 0.005 if finite(mse_before) else None
+        ev_ok = required is not None and finite(ev_after) and (
+            ev_after >= required or isclose(ev_after, required, rel_tol=0, abs_tol=1e-15)
+        )
+        return {"rule": rule, "required_ev": required, "maximum_mse": max_mse,
+                "mse_passed": max_mse is not None and finite(mse_after) and mse_after <= max_mse,
+                "ev_passed": ev_ok or (relative and before.get("constant_return_mean_mse") == 0
+                                       and after.get("constant_return_mean_mse") == 0)}
+    required = max(ev_before - 0.02, 0.48) if finite(ev_before) else None
+    return {
+        "rule": rule,
+        "required_ev": required,
+        "mse_improved": finite(mse_before) and finite(mse_after) and mse_after < mse_before,
+        "ev_passed": required is not None and finite(ev_after) and ev_after >= required,
+    }
+
+
+def pilot_update_checks(updates, minimum):
+    ppo = [row["ppo"] for row in updates]
+    steps = [item["optimizer_steps"] for item in ppo]
+    completed = [item.get("epochs_completed", 0) for item in ppo]
+    return {
+        "update_completeness_passed": min(completed) >= 1 and min(steps) >= minimum,
+        # A non-skipped update produces precheck metrics after replay validation.
+        "behavior_replay_passed": all(not item["PPO_skipped"] and item.get("pre_update_kl") is not None
+                                      for item in ppo),
+        "min_accepted_ppo_steps": minimum, "min_completed_ppo_epochs": 1,
+        "accepted_ppo_steps": steps, "completed_ppo_epochs": completed,
+    }
+
+
+def attention_pilot_gate(
+    ev1, ev2, ev3, rms, switches, qkv, value_rms, ppo, *, fit_epochs, expected_epochs, post_gelu_pilot,
+):
+    steps = [item["optimizer_steps"] for item in ppo]
+    kl_cutoffs = any(item["optimizer_steps"] < 30 and item["stop_reason"] in {"stop_kl", "rejected_full_kl"} for item in ppo)
+    overheat = (rms is not None and rms > 0.25) or kl_cutoffs
+    underheat = (None not in (rms, switches, qkv)
+                 and (rms < 0.015 or switches < 0.002 or qkv < 3e-4))
+    attention_ok = not (overheat or underheat) and None not in (rms, switches, qkv) and min(steps) >= 36
+    critic_ok = (None not in (ev1, ev2, ev3, value_rms) and ev3 >= 0.25 and ev1 - ev2 <= 0.30
+                 and ev3 >= ev2 - 0.05 and value_rms >= 0.01)
+    critic_change = {}
+    optimizer_change = {}
+    if not critic_ok and None not in (ev1, ev2, ev3):
+        if (ev2 >= 0.20 and ev3 < 0.15 and rms is not None and rms > 0.25 and kl_cutoffs):
+            pass
+        elif ev1 > 0.65 and ev2 < 0.15:
+            critic_change = {"epochs": 2, "lr": 5e-5}
+        elif ev1 < 0.35 and ev2 < 0.20:
+            critic_change = {"epochs": 6}
+        elif ev2 >= 0.20 and ev3 < 0.15:
+            optimizer_change["value"] = 1.5e-5
+    context_lr = None
+    if overheat:
+        context_lr = 2.5e-5
+    elif underheat:
+        context_lr = 7.5e-5 if critic_change and ev2 <= 0 and 0.008 <= rms < 0.015 else 1e-4
+    if context_lr is not None:
+        optimizer_change.update(action_context=context_lr, value_actions=context_lr)
+    full_fit = fit_epochs == expected_epochs
+    return {"passed": bool(attention_ok and critic_ok and full_fit), "attention_passed": attention_ok,
+            "critic_passed": critic_ok, "accepted_ppo_steps": steps,
+            "critic_epochs_completed": fit_epochs, "critic_fit_complete": full_fit,
+            "cpv2_contact_EV": {"post_R1": ev1, "pre_R2": ev2, "pre_R3": ev3},
+            **({"retry_overrides": {"critic": critic_change, "optimizer": {"group_lrs": optimizer_change}}}
+               if post_gelu_pilot else {})}
+
+
+def forecast_stage2_budget(rows, *, decisions, tokens, epochs):
+    first, second, third = rows
+    steady = (second, third)
+    steady_decisions = sum(row["decisions"] for row in steady)
+    steady_collection = sum(row["collection"]["collection_seconds"] for row in steady)
+    steady_ppo = sum(row["ppo"]["operation_without_compilation_seconds"] for row in steady)
+    attempted_steps = sum(row["ppo"]["attempted_optimizer_steps"] for row in steady)
+    if min(steady_collection, steady_ppo, steady_decisions, attempted_steps) <= 0:
+        raise ValueError("Pilot has no timed steady rollouts")
+    pilot_schedule = sum(ceil(row["decisions"] / tokens) * epochs for row in steady)
+    # Keep one full schedule in the projection even when KL stopped pilot epochs early.
+    # PPO wall time already includes KL. R3's extra critic measurement sits outside it.
+    nominal_ppo_steps = ceil(decisions / tokens) * epochs
+    rollout_count = ceil(decisions * len(steady) / steady_decisions)
+    planned_ppo_steps = ceil(rollout_count * pilot_schedule / len(steady))
+    seconds_per_step = steady_ppo / attempted_steps
+    projected_ppo = max(rollout_count * steady_ppo / len(steady), planned_ppo_steps * seconds_per_step)
+    projected_collection = decisions * steady_collection / steady_decisions
+    overhead = max(0, second["active_seconds"] - first["active_seconds"]
+                   - second["collection"]["collection_seconds"] - second["ppo"]["operation_seconds"])
+    startup = max(first["ppo"]["runtime_compilation_seconds"],
+                  first["active_seconds"] - (steady_collection + steady_ppo) / len(steady) - overhead)
+    startup += sum(row["ppo"]["runtime_compilation_seconds"] for row in steady)
+    forecast = startup + projected_collection + projected_ppo + overhead * rollout_count
+    active_seconds = ceil(1.10 * forecast / 300) * 300
+    return {
+        "steady_decisions": steady_decisions, "steady_attempted_ppo_steps": attempted_steps,
+        "startup_seconds": startup, "forecast_seconds": forecast, "active_seconds": active_seconds,
+        "nominal_ppo_steps": nominal_ppo_steps, "planned_ppo_steps": planned_ppo_steps,
+        "projected_collection_seconds": projected_collection, "projected_ppo_seconds": projected_ppo,
+        "steady_collection_seconds": steady_collection, "steady_ppo_seconds": steady_ppo,
+        "steady_kl_seconds": sum(row["ppo"]["kl_seconds"] for row in steady),
+    }
+
+
+
+def preserved_critic_gate(before, after, updates, *, rule, minimum, parity, changes, preparation, command):
+    gate = mse_ev_gate(before, after, rule=rule)
+    critic_ok = gate["mse_passed"] and gate["ev_passed"]
+    checks = pilot_update_checks(updates, minimum)
+    if parity is not None:
+        checks["first_rollout_identical"] = parity["identical"]
+        checks["first_rollout_paired"] = parity["paired"]
+        checks["first_rollout_passed"] = parity["identical"] == parity["paired"] and parity["paired"] > 0
+    if changes is not None:
+        checks["map_pool_parameter_changes"] = changes
+        checks["map_pool_updated"] = all(isfinite(change) and change > 0 for change in changes.values())
+    if preparation is not None:
+        checks["critic_warmup_passed"] = (
+            preparation["epochs_completed"] == 2 and preparation["behavior_parameters_unchanged"]
+        )
+    if command is not None:
+        checks["command_attention_passed"] = command["attention_rms"] >= 0.015 and command["argmax_switch_rate"] >= 0.002
+        checks["R3_post"] = command
+    passed = critic_ok and all(checks.get(name, True) for name in (
+        "map_pool_updated", "command_attention_passed", "update_completeness_passed",
+        "behavior_replay_passed", "critic_warmup_passed", "first_rollout_passed",
+    ))
+    return {"passed": passed, **checks, "critic_passed": critic_ok, "critic_gate": gate}
+
+
+def round_exchange_pilot_gate(
+    before, after, updates, *, rule, minimum, adaptation, fit_epochs, expected_epochs, comparison,
+):
+    gate = None
+    if rule == MSE_WITH_EV_FLOOR:
+        gate = mse_ev_gate(before, after)
+        critic_ok = gate["mse_improved"] and gate["ev_passed"]
+    else:
+        ev_before, ev_after = before["explained_variance"], after["explained_variance"]
+        critic_ok = (ev_before is not None and ev_after is not None and ev_after > ev_before
+                     and after["mse"] <= before["mse"])
+    ppo = [row["ppo"] for row in updates]
+    steps = [item["optimizer_steps"] for item in ppo]
+    if minimum is not None:
+        checks = pilot_update_checks(updates, minimum)
+        complete, replay_ok = checks["update_completeness_passed"], checks["behavior_replay_passed"]
+        critic_fit = fit_epochs == expected_epochs
+        return {
+            "passed": critic_ok and critic_fit and replay_ok and complete
+            and (adaptation is None or adaptation["actor_unchanged"]),
+            **checks, "critic_passed": critic_ok, "critic_fit_complete": critic_fit,
+            **({"critic_gate": gate, "R1_adaptation": adaptation} if gate is not None else {}),
+            "retry_for_update_completeness": not complete,
+        }
+    trained = all(steps) and all(not item["PPO_skipped"] for item in ppo)
+    return {"passed": bool(critic_ok and trained and comparison and comparison["passed"]),
+            "critic_passed": critic_ok, "accepted_ppo_steps": steps, "KL": comparison}
+
+
+def functional_pilot_report(extension):
+    return {
+        "cell_memory_v1": "cell-memory-pilot.json",
+        "move_reveal_v1": "reveal-pilot.json",
+        "enemy_trace_v1": "enemy-trace-pilot.json",
+        "map_pool_v2": "map-pool-pilot.json",
+    }.get(extension)
+
+
+def verify_stage2_pilot_profile(pilot, config):
+    experiment = config["experiment"]
+    keys = ("parent_sha256", "initial_value", "value_optimizer", "primary_cpv2")
+    if (experiment.get("primary_cpv2") != "cpv2.06" or experiment.get("pilot_only")
+            or not pilot["experiment"].get("pilot_only")
+            or any(experiment[key] != pilot["experiment"][key] for key in keys)
+            or stage2_timing_profile(pilot) != stage2_timing_profile(config)):
+        raise ValueError("Pilot settings differ from the M5 stage 2 profile")
+
+
+def verify_stage2_pilot_evidence(gpu, *, technical_pass, functional):
+    if "RTX 5090" not in gpu or (not technical_pass and not functional):
+        raise ValueError("M5 stage 2 requires a passed RTX 5090 pilot for its active budget")

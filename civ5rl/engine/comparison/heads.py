@@ -10,6 +10,7 @@ before reuse. No output of the trainable preview projection is cached.
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass
 from time import perf_counter
 
 import torch
@@ -18,19 +19,25 @@ from torch.nn import functional as F
 from civ5rl.core.distributions import masked_kl_terms
 from civ5rl.core.schema import ACTION_DIM, ATTACK_PREVIEW_DIM
 from civ5rl.engine.comparison import PREFERENCE_TEMPERATURE
-from civ5rl.engine.comparison.frozen_features import FEATURE_CACHE_VERSION as FEATURE_CACHE_VERSION
+from civ5rl.engine.comparison.control import ControlEvaluation
 from civ5rl.engine.comparison.frozen_features import FrozenFeatureCache, feature_positions
-from civ5rl.engine.comparison.policy import configure_heads as configure_heads
 from civ5rl.engine.comparison.policy import step_comparison_policy
 from civ5rl.engine.comparison.reference import target_logits
 
 MODE = "frozen_heads_step_kl"
 
 
+@dataclass(frozen=True)
+class PairEvaluation:
+    argmax: int
+    margin: float
+    weighted_loss: float
+
+
 def learning_metrics(pairs, original, baseline, current, anchors):
     """Summarize fixed-position post-update logits; ties are not preferences.
 
-    Each entry is (argmax, pair_margin, weighted_softplus). Pair margins/losses are
+    Pair margins and losses are
     stored per pair, not per position, so repeated targets retain multiplicity.
     Anchor changes describe spread, not correctness on those positions.
     """
@@ -50,17 +57,17 @@ def learning_metrics(pairs, original, baseline, current, anchors):
         n = len(rows)
         groups[label] = {
             "count": n,
-            "pair_loss": sum(b[2] for _, b in rows) / n if n else 0.0,
-            "preferred": sum(b[1] > 0 for _, b in rows),
-            "ties": sum(b[1] == 0 for _, b in rows),
-            "better_argmax": sum(b[0] == pairs[i]["better"] for i, (_, b) in zip(indices, rows)),
-            "preference_gained": sum(a[1] <= 0 < b[1] for a, b in rows),
-            "preference_lost": sum(a[1] > 0 >= b[1] for a, b in rows),
+            "pair_loss": sum(b.weighted_loss for _, b in rows) / n if n else 0.0,
+            "preferred": sum(b.margin > 0 for _, b in rows),
+            "ties": sum(b.margin == 0 for _, b in rows),
+            "better_argmax": sum(b.argmax == pairs[i]["better"] for i, (_, b) in zip(indices, rows)),
+            "preference_gained": sum(a.margin <= 0 < b.margin for a, b in rows),
+            "preference_lost": sum(a.margin > 0 >= b.margin for a, b in rows),
             "argmax_gained": sum(
-                a[0] != pairs[i]["better"] and b[0] == pairs[i]["better"] for i, (a, b) in zip(indices, rows)
+                a.argmax != pairs[i]["better"] and b.argmax == pairs[i]["better"] for i, (a, b) in zip(indices, rows)
             ),
             "argmax_lost": sum(
-                a[0] == pairs[i]["better"] and b[0] != pairs[i]["better"] for i, (a, b) in zip(indices, rows)
+                a.argmax == pairs[i]["better"] and b.argmax != pairs[i]["better"] for i, (a, b) in zip(indices, rows)
             ),
         }
     pair_keys = {(p["episode"], p["index"]) for p in pairs}
@@ -110,7 +117,7 @@ class HeadFeatures:
             for row, key in enumerate(keys):
                 count = self.count(key)
                 self.references[key] = logp[row, :count].clone()
-        _, self.baseline = self.measure(raw=True)
+        _, self.baseline = self._evaluate()
         self.parity = self.check_parity()
         print(
             f"Frozen FP32 features: {len(self.keys)} positions, {self.statistics['bytes'] / 1024**3:.2f} GiB",
@@ -194,7 +201,7 @@ class HeadFeatures:
         maximum = 0.0
         argmax_changes = 0
         for key in selected:
-            history, _ = self.histories.get(key[0])
+            history = self.histories.get(key[0])
             ordinary = target_logits(self.policy, history, key[1])
             cached = next(self.logits([key]))[1][0, : len(ordinary)]
             maximum = max(maximum, float((cached - ordinary).abs().max()))
@@ -209,7 +216,7 @@ class HeadFeatures:
         }
 
     @torch.no_grad()
-    def measure(self, raw=False):
+    def _evaluate(self):
         total = torch.zeros((), dtype=torch.float64, device=self.device)
         anchors = set(map(tuple, self.dataset["anchors"]))
         pair_lookup = defaultdict(list)
@@ -252,17 +259,16 @@ class HeadFeatures:
                 )
                 measured = torch.stack((margins, losses), -1).cpu().tolist()
                 for i, row, (margin, loss) in zip(indices, positions, measured):
-                    current["pairs"][i] = (choices[row], margin, loss)
+                    current["pairs"][i] = PairEvaluation(choices[row], margin, loss)
         kl = float(total / len(anchors))
-        if raw:
-            return kl, current
-        return kl, learning_metrics(
-            self.dataset["pairs"],
-            self.original,
-            self.baseline,
-            current,
-            self.dataset["anchors"],
+        return kl, current
+
+    def measure(self):
+        kl, current = self._evaluate()
+        learning = learning_metrics(
+            self.dataset["pairs"], self.original, self.baseline, current, self.dataset["anchors"]
         )
+        return ControlEvaluation(kl, learning)
 
     def update(self, optimizer, pairs, anchor_keys):
         optimizer.zero_grad(set_to_none=True)

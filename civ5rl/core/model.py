@@ -1,6 +1,7 @@
 """Hex message passing, army memory, and scores over public legal commands."""
 
 from numbers import Integral
+from typing import NamedTuple
 
 import numpy as np
 import torch
@@ -36,6 +37,13 @@ from civ5rl.core.variants import PolicyVariant, variant_spec
 GRU_GATES = 3
 REVEAL_PRIOR = 1723 / 25538
 MOVE_FEATURE = ACTION["kind"].start + KINDS.index("move")
+
+
+class SequenceFeatures(NamedTuple):
+    """Optional training features keyed by their meaning, not return order."""
+
+    actions: torch.Tensor | None = None
+    memory: torch.Tensor | None = None
 
 
 def erased_enemy_history(frames, cells):
@@ -985,21 +993,21 @@ class Policy(nn.Module):
     ):
         if self.variant_spec.cell_memory:
             x, h, last = self.cell_memory_features(batch, lengths, hidden, spatial_runner=spatial_runner)
-            if memory_only:
-                return last
-            logits, value = self.score_heads(batch, x, h, compute_value=compute_value)
-            return logits, value, last
-        self._check_sequences(len(batch["cells"]), lengths, hidden)
-        x, context_embedding = self.encode_spatial(
-            batch, return_cells=not memory_only, spatial_runner=spatial_runner
-        )
-        h, last = self.sequence_memory(context_embedding, lengths, hidden, return_sequence=not memory_only)
+        else:
+            self._check_sequences(len(batch["cells"]), lengths, hidden)
+            x, context_embedding = self.encode_spatial(
+                batch, return_cells=not memory_only, spatial_runner=spatial_runner
+            )
+            h, last = self.sequence_memory(context_embedding, lengths, hidden, return_sequence=not memory_only)
         if memory_only:
             return last
         logits, value, *features = self.score_heads(batch, x, h, compute_value=compute_value, return_actions=return_actions)
-        if return_memory:
-            return logits, value, last, h
-        return (logits, value, last, *features)
+        if return_actions or return_memory:
+            return logits, value, last, SequenceFeatures(
+                actions=features[0] if return_actions else None,
+                memory=h if return_memory else None,
+            )
+        return logits, value, last
 
     def cell_memory_features(self, batch, lengths, hidden, *, spatial_runner=None, mode=None, cells=None,
                              return_residual=False):
@@ -1106,7 +1114,7 @@ class Policy(nn.Module):
         return context_embedding
 
     def heads(self, batch, x, h, *, compute_value=True, return_value_features=False, return_actions=False,
-              ablate_command_units=False):
+              ablate_command_units=False, ablate_action_context=False):
         b, n, _ = x.shape
         offsets = torch.arange(b, device=x.device)[:, None] * n
         flat = x.reshape(b * n, self.hex_dim)
@@ -1137,12 +1145,12 @@ class Policy(nn.Module):
                     keys, valid = _public_keys(batch, x)
                 if self.variant_spec.action_units and not ablate_command_units:
                     residual = self.action_units(first, keys, valid, batch, self.unit_attention)
-                if self.variant_spec.action_context_pre_gelu:
+                if self.variant_spec.action_context_pre_gelu and not ablate_action_context:
                     first = self.action_attention(first, mask)
                 if self.variant_spec.action_units and not ablate_command_units:
                     first = first + residual
                 actions = self.action[1](first)
-                if self.variant_spec.action_context and not self.variant_spec.action_context_pre_gelu:
+                if self.variant_spec.action_context and not self.variant_spec.action_context_pre_gelu and not ablate_action_context:
                     actions = self.action_attention(actions, mask)
                 scores = self.action[2](actions)
             else:

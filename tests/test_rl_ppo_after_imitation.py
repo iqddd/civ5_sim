@@ -9,8 +9,9 @@ from unittest.mock import patch
 
 import numpy as np
 import torch
+from tests.ppo_backend_fixture import OnDemandCache, ScriptedBackend
 
-from civ5rl.engine.ppo.backend import measure_replay
+from civ5rl.engine.ppo.replay import measure_replay
 from civ5rl.engine.ppo.core import token_minibatches, update
 from civ5rl.engine.ppo.metrics import StepReplay
 from civ5rl.protocols.ppo_after_imitation import TrainingFactory, prepare_cases
@@ -115,7 +116,7 @@ class PPOAfterTests(unittest.TestCase):
             def forward_sequences(self, batch, lengths, hidden):
                 return batch["logits"], torch.zeros(sum(lengths)), None
 
-        class Cache:
+        class Cache(OnDemandCache):
             device = "cpu"
             has_behavior_distribution = False
             episodes = [{}]
@@ -123,7 +124,7 @@ class PPOAfterTests(unittest.TestCase):
             offsets = np.asarray([0, 3])
             action_counts = np.asarray([2, 1, 1])
 
-            def batch(self, spans):
+            def batch(self, spans, **kwargs):
                 return (
                     {
                         "logits": torch.tensor([[0.0, 0.0], [0.0, -1e9], [0.0, -1e9]]),
@@ -148,7 +149,7 @@ class PPOAfterTests(unittest.TestCase):
         cache.action_counts = np.ones(3, dtype=int)
         original = cache.batch
 
-        def forced(spans):
+        def forced(spans, **kwargs):
             batch, labels, lengths = original(spans)
             batch["action_mask"] = torch.tensor([[True, False]] * 3)
             batch["logits"] = torch.tensor([[0.0, -1e9]] * 3)
@@ -165,11 +166,12 @@ class PPOAfterTests(unittest.TestCase):
         ]
         clock = [0.0]
 
-        class Backend:
+        class Backend(ScriptedBackend):
             prefix_seconds = backward_seconds = 0.0
             instance = None
 
-            def __init__(self, policy, *args):
+            def __init__(self, policy, episodes, config, *args):
+                self.init_target_statistics(episodes, config)
                 self.policy = policy
                 self.steps = 0
                 self.kl_calls = 0

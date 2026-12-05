@@ -17,7 +17,7 @@ from civ5rl.diagnostic import (
     reference_win,
 )
 from civ5rl.diagnostic_metrics import decision_metrics, summarize_decisions
-from civ5rl.ppo import objective
+from civ5rl.engine.ppo.objective import objective
 from civ5rl.validation import validate_config
 
 from civ5rl.config import load_config

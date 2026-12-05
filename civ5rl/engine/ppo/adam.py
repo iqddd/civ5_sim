@@ -2,25 +2,13 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+from dataclasses import dataclass
+
 import torch
 
 GROUP_ORDER = ("shared_actor", "value", "attack_preview", "action_context", "value_actions", "action_units",
                "map_pool", "cell_memory", "memory_output", "map_history", "reveal", "enemy_trace")
-
-
-def adapts_value(config):
-    return config.get("experiment", {}).get("initial_value") in (
-        "adapt_parent_first_rollout", "warmup_parent_first_rollout",
-    )
-
-
-def uses_grouped_adam(config):
-    return adapts_value(config) or bool(config.get("experiment", {}).get("parent_optimizer_counters"))
-
-
-def separates_value_actions(config, variant_spec):
-    origins = config.get("experiment", {}).get("parent_optimizer_counters") or {}
-    return variant_spec.action_context and (adapts_value(config) or "value_actions" in origins)
 
 
 def parameter_group(name, *, separate_value_actions=False):
@@ -69,14 +57,20 @@ def group_names(variant_spec, *, separate_value_actions=False):
 
 
 def optimizer_for(policy, config, device):
-    optimizer_config = config["optimizer"]
+    return standard_adam(
+        policy, config["optimizer"],
+        fused=str(device).startswith("cuda"),
+    )
+
+
+def standard_adam(policy, optimizer_config, *, fused):
     return torch.optim.Adam(
         policy.parameters(),
         lr=optimizer_config["lr"],
         betas=tuple(optimizer_config["betas"]),
         eps=optimizer_config["eps"],
         weight_decay=optimizer_config["weight_decay"],
-        fused=str(device).startswith("cuda"),
+        fused=fused,
     )
 
 
@@ -99,52 +93,52 @@ def check_group_eps(config, groups):
             raise ValueError(f"Adam epsilon differs for {group.get('name')}")
 
 
-def grouped_optimizer(policy, config, device):
-    settings = config["optimizer"]
-    named = list(policy.named_parameters())
-    groups = []
-    separate = separates_value_actions(config, policy.variant_spec)
-    for name in group_names(policy.variant_spec, separate_value_actions=separate):
-        members = [(n, p) for n, p in named if parameter_group(n, separate_value_actions=separate) == name]
-        groups.append(
-            {
-                "params": [p for _, p in members],
-                "name": name,
-                "parameter_names": [n for n, _ in members],
-                "lr": group_lr(config, name),
-                "eps": group_eps(config, name),
-            }
-        )
+def _named_members(policy, *, separate_value_actions=False):
+    members = {name: [] for name in group_names(policy.variant_spec, separate_value_actions=separate_value_actions)}
+    for name, parameter in policy.named_parameters():
+        members[parameter_group(name, separate_value_actions=separate_value_actions)].append((name, parameter))
+    return members
+
+
+def named_parameter_lookup(policy, groups, *, separate_value_actions=False):
+    """Match serialized named groups to the policy's ordered parameters."""
+    members = _named_members(policy, separate_value_actions=separate_value_actions)
+    if [g.get("name") for g in groups] != list(members):
+        raise ValueError("Adam groups differ")
+    lookup = {}
+    for group in groups:
+        named = members[group["name"]]
+        if group.get("parameter_names") != [name for name, _ in named]:
+            raise ValueError("Adam parameter names differ")
+        for index, (_, parameter) in zip(group["params"], named, strict=True):
+            if index in lookup:
+                raise ValueError("Repeated Adam parameter")
+            lookup[index] = parameter
+    return lookup
+
+
+def named_adam(policy, settings, *, fused, separate_value_actions=False):
+    groups = [
+        {
+            "params": [p for _, p in members],
+            "name": name,
+            "parameter_names": [n for n, _ in members],
+            "lr": settings.get("group_lrs", {}).get(name, settings["lr"]),
+            "eps": settings.get("group_eps", {}).get(name, settings["eps"]),
+        }
+        for name, members in _named_members(policy, separate_value_actions=separate_value_actions).items()
+    ]
     return torch.optim.Adam(
         groups,
         lr=settings["lr"],
         betas=tuple(settings["betas"]),
         eps=settings["eps"],
         weight_decay=settings["weight_decay"],
-        fused=str(device).startswith("cuda"),
+        fused=fused,
     )
 
 
-def expected_counters(state, extra_ppo_steps=0):
-    accepted = int(state.get("optimizer_steps", 0)) + extra_ppo_steps
-    if "origin_Adam_counters" in state:
-        critic_steps = (
-            int(state.get("critic_progress", {}).get("steps", 0))
-            if state.get("value_optimizer") in ("reset_then_preserve", "warmup_then_preserve")
-            else 0
-        )
-        return {
-            name: count + accepted + (critic_steps if name in ("value", "value_actions") else 0)
-            for name, count in state["origin_Adam_counters"].items()
-        }
-    return {
-        "shared_actor": int(state.get("origin_Adam_counter", 0)) + accepted,
-        "value": int(state.get("critic_progress", {}).get("steps", 0)) + accepted,
-    }
-
-
-def check_counters(optimizer, state, extra_ppo_steps=0):
-    expected = expected_counters(state, extra_ppo_steps)
+def check_steps(optimizer, expected):
     names = [name for name in GROUP_ORDER if name in expected]
     if set(names) != set(expected):
         raise ValueError("Unknown Adam group in recorded origins")
@@ -157,3 +151,150 @@ def check_counters(optimizer, state, extra_ppo_steps=0):
             if (not item and count != 0) or (item and int(item["step"]) != count):
                 raise ValueError(f"Adam counter differs for {group['name']}: expected {count}")
     return expected
+
+
+@dataclass(frozen=True)
+class InheritedAdam:
+    """The already verified parent layout and its optimizer hyperparameters."""
+
+    source: dict
+    steps: int
+    group_steps: dict | None
+    lr: float
+    group_lrs: dict | None
+    new_parameters: frozenset[str]
+
+
+def check_named_layout(groups, expected):
+    if len(groups) != len(expected):
+        raise ValueError("Parent Adam group count differs")
+    for actual, group in zip(groups, expected, strict=True):
+        if any(actual.get(key) != group[key] for key in ("name", "parameter_names", "params")):
+            raise ValueError("Parent Adam parameter layout differs")
+
+
+def _check_inherited_moments(policy, optimizer, parent, source):
+    inherited = {p for name, p in policy.named_parameters() if name not in parent.new_parameters}
+    if set(optimizer.state) != inherited:
+        raise ValueError("Parent Adam must contain all model and critic parameters")
+    for group, serialized in zip(optimizer.param_groups, source["param_groups"], strict=True):
+        expected = parent.group_steps.get(group["name"], 0) if parent.group_steps else parent.steps
+        for parameter, index in zip(group["params"], serialized["params"], strict=True):
+            if parameter not in inherited:
+                continue
+            moments = optimizer.state[parameter]
+            raw = source["state"][index]
+            if float(moments["step"]) != expected:
+                raise ValueError("Parent Adam counters differ")
+            for name in ("exp_avg", "exp_avg_sq"):
+                tensor = moments[name]
+                if (raw[name].dtype != parameter.dtype or tensor.shape != parameter.shape
+                        or not torch.isfinite(tensor).all()
+                        or not torch.equal(tensor, raw[name].to(tensor.device))):
+                    raise ValueError(f"Invalid parent Adam {name}")
+
+
+VALUE_GROUP_NAMES = ("value", "value_actions")
+
+
+def value_groups(optimizer):
+    return [group for group in optimizer.param_groups if group.get("name") in VALUE_GROUP_NAMES]
+
+
+def initial_group_steps(origins, *, added=(), reset_value=False):
+    steps = dict(origins)
+    steps.update(dict.fromkeys(added, 0))
+    if reset_value:
+        for name in VALUE_GROUP_NAMES:
+            if name in steps:
+                steps[name] = 0
+    return steps
+
+
+def restore_group_moments(optimizer, groups, saved):
+    members = [(group, param) for group in groups for param in group["params"]]
+    for (group, parameter), item in zip(members, saved, strict=True):
+        optimizer.state.pop(parameter, None)
+        if item:
+            optimizer.state[parameter] = {
+                name: value.to(
+                    "cpu" if name == "step" and not (group.get("fused") or group.get("capturable"))
+                    else parameter.device
+                ) if isinstance(value, torch.Tensor) else value
+                for name, value in item.items()
+            }
+
+
+def reset_value_groups(optimizer):
+    for group in value_groups(optimizer):
+        for parameter in group["params"]:
+            optimizer.state.pop(parameter, None)
+    return optimizer
+
+
+def _split_legacy_adam(policy, settings, optimizer, *, fused, separate_value_actions):
+    grouped = named_adam(policy, settings, fused=fused, separate_value_actions=separate_value_actions)
+    options = {key: value for key, value in optimizer.param_groups[0].items() if key != "params"}
+    for group in grouped.param_groups:
+        group.update(options)
+        if group["name"] not in VALUE_GROUP_NAMES:
+            for parameter in group["params"]:
+                grouped.state[parameter] = optimizer.state[parameter]
+    return grouped
+
+
+def inherit_adam(
+    policy, settings, parent: InheritedAdam, *, fused, separate_value_actions=False, reset_value=False,
+):
+    """Validate parent state and apply child LR/reset.
+
+    Loading retains the saved implementation flags for inherited groups.
+    Only genuinely new groups (not renamed or reset parent parameters) use
+    the explicit fused setting of the new optimizer.
+    """
+    new_fused = bool(fused)
+    optimizer = (
+        named_adam(policy, settings, fused=new_fused, separate_value_actions=separate_value_actions)
+        if parent.group_steps else standard_adam(policy, settings, fused=new_fused)
+    )
+    source = parent.source
+    inherited_groups = source["param_groups"]
+    if parent.group_steps:
+        groups = optimizer.state_dict()["param_groups"]
+        existing = [g for g in groups if not set(g["parameter_names"]) <= parent.new_parameters]
+        if set(parent.group_steps) != {g["name"] for g in existing} or any(
+            type(step) is not int or step < 0 for step in parent.group_steps.values()
+        ):
+            raise ValueError("Invalid inherited Adam group counters")
+        check_named_layout(inherited_groups, existing)
+    if parent.new_parameters:
+        if not parent.group_steps:
+            raise ValueError("Adam extension requires named parent groups")
+        source = deepcopy(source)
+        extras = groups[len(inherited_groups):]
+        if {name for g in extras for name in g["parameter_names"]} != parent.new_parameters:
+            raise ValueError("Unexpected parameters in new Adam group")
+        source["param_groups"].extend(extras)
+    optimizer.load_state_dict(source)
+    check_group_eps({"optimizer": settings}, optimizer.param_groups)
+    _check_inherited_moments(policy, optimizer, parent, source)
+    if parent.group_lrs is not None and set(parent.group_lrs) != {g.get("name") for g in inherited_groups}:
+        raise ValueError("Parent Adam learning rates must name all inherited groups")
+    for group in optimizer.param_groups:
+        is_new = parent.new_parameters and set(group.get("parameter_names", ())) <= parent.new_parameters
+        name = group.get("name", "shared_actor")
+        if not is_new and group["lr"] != (parent.lr if parent.group_lrs is None else parent.group_lrs[name]):
+            raise ValueError(f"Parent Adam lr differs from experiment for {name}")
+        if group["weight_decay"] != settings["weight_decay"]:
+            raise ValueError("Parent Adam weight_decay differs from experiment")
+        if tuple(group["betas"]) != tuple(settings["betas"]):
+            raise ValueError("Parent Adam betas differ from experiment")
+        group["lr"] = settings.get("group_lrs", {}).get(name, settings["lr"])
+    if reset_value:
+        if parent.group_steps:
+            reset_value_groups(optimizer)
+        else:
+            optimizer = _split_legacy_adam(
+                policy, settings, optimizer, fused=new_fused, separate_value_actions=separate_value_actions,
+            )
+    return optimizer

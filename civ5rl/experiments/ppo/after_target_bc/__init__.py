@@ -30,14 +30,6 @@ def run(
     continue_dual_target: bool = False,
 ) -> None:
     out = Path(out)
-    validate_profile(config)
-    if max_updates is not None and (type(max_updates) is not int or max_updates < 1):
-        raise ValueError("max_updates must be a positive operational limit")
-    diagnostic = config["experiment"].get("diagnostic_training_only", False)
-    if diagnostic and phase in ("train", "run", "resume") and max_updates is None:
-        raise ValueError("Training-only diagnostics require a bounded update count")
-    if continue_dual_target and phase != "resume":
-        raise ValueError("Continuation after a dual target requires resume")
     if phase == "report":
         if not (out / "run.json").is_file() or not (out / "state.json").is_file():
             raise ValueError("A prepared run with saved state is required for reporting")
@@ -46,6 +38,14 @@ def run(
                 raise ValueError("Run configuration changed")
             report(config, out)
         return
+    validate_profile(config)
+    if max_updates is not None and (type(max_updates) is not int or max_updates < 1):
+        raise ValueError("max_updates must be a positive operational limit")
+    diagnostic = config["experiment"].get("diagnostic_training_only", False)
+    if diagnostic and phase in ("train", "run", "resume") and max_updates is None:
+        raise ValueError("Training-only diagnostics require a bounded update count")
+    if continue_dual_target and phase != "resume":
+        raise ValueError("Continuation after a dual target requires resume")
     out.mkdir(parents=True, exist_ok=True)
     if phase == "pause":
         (out / "pause.request").write_text("pause requested\n", encoding="utf-8")

@@ -8,9 +8,10 @@ from tempfile import TemporaryDirectory
 
 import torch
 
-from civ5rl.experiments.comparison import rollout_collection, rollout_fit
-from civ5rl.experiments.comparison.turn_collection import select_positions
-from civ5rl.experiments.comparison.turn_confirmation import paired_statistics
+from civ5rl.experiments.comparison.rollout import collection as rollout_collection
+from civ5rl.experiments.comparison.rollout import legacy_collection
+from civ5rl.protocols.comparison_turn import select_positions
+from civ5rl.reporting.reports.comparison.turn import paired_statistics
 from civ5rl.provenance.identity import policy_hash
 
 EXPECTED_POLICY_HASH = (
@@ -125,12 +126,11 @@ class ExperimentRefactoringInvariants(unittest.TestCase):
 
     def test_rollout_comparison_anchor_selection(self):
         config = {"namespace": "test-refactoring-anchors", "seed": 17}
-        modules = (rollout_fit, rollout_collection)
+        modules = (("rollout_fit", legacy_collection), ("rollout_collection", rollout_collection))
         with TemporaryDirectory() as directory:
             root = Path(directory)
             episodes = _source_histories(root)
-            for module in modules:
-                name = module.__name__.rsplit(".", 1)[-1]
+            for name, module in modules:
                 for source_order, sources in (
                     ("original", episodes),
                     ("sorted", sorted(episodes)),

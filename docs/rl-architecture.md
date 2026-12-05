@@ -29,7 +29,7 @@
 | `imitation` | Алгоритмы BC, кэши и пакетирование демонстраций | Сбор демонстраций, обучение и восстановление эпох |
 | `ppo` | Обновления политики, контроль KL, Adam и кодек роллаутов | Запуск от BC или PPO-чекпоинта, фазы сбора, критика и обновления |
 | `evaluation` | Оценочный runtime, пакетный инференс и проверка реплея | Обычные, парные, очные и ансамблевые оценки |
-| `comparison` | Попарное обучение и контроль KL | Доигрывания развилок и ходов, подготовка данных и обучение |
+| `comparison` | Воркеры, пакетный инференс, очереди доигрываний, функции потерь и контроль KL | Протоколы `rollout` и `turn`, контактные сравнения `contact` и пробы ценности `probes` |
 | `runtime` | Общая память, транзакции, бюджеты и телеметрия | — |
 | `checks`, `benchmarks`, `_shared` | — | Предстартовые проверки, замеры и общие помощники для блокировок, бюджетов и входных артефактов |
 
@@ -48,6 +48,9 @@ deploy.worker ──► tools/run_*.py                 отдельный про
 | Показательные матчи | `experiments.evaluation.showcase` вызывает `engine.evaluation.matches`. [Код](../civ5rl/experiments/evaluation/showcase.py) |
 | Ветка сохранённого реплея | `engine.evaluation.branching` проверяет префикс через `engine.evaluation.replay` и продолжает матч через `civ5sim.match`. [Код](../civ5rl/engine/evaluation/branching.py) |
 | Хранение `.storage` | Общая упаковка находится в `engine.runtime.archive`, хранилище оценок — в `engine.evaluation.storage`, транспортный интерфейс — в `deploy.archive`. [Хранилище оценок](../civ5rl/engine/evaluation/storage.py), [упаковка](../civ5rl/engine/runtime/archive.py) |
+| Сравнение команд | `experiments.comparison.rollout` собирает развилки и запускает fit; `protocols.comparison_rollout` задаёт отбор и парные метки, `engine.comparison.scheduler` исполняет общую очередь. |
+| Сравнение ходов | `experiments.comparison.turn` готовит отбор, независимое подтверждение и fit; `protocols.comparison_turn` задаёт позиции, варианты, повторы и идентификаторы; `reporting.reports.comparison.turn` строит отчёты. |
+| Контактные сравнения и пробы ценности | `experiments.comparison.contact` и `experiments.comparison.probes` используют оценочные воркеры и общий bootstrap по мирам из `protocols.comparison_stats`. |
 | Удалённое исполнение | `deploy.worker` выбирает скрипт CLI по типу запуска. [Воркер](../civ5rl/deploy/worker.py) |
 
 ### Инварианты при изменении кода
@@ -71,7 +74,8 @@ deploy.worker ──► tools/run_*.py                 отдельный про
 - **Прямые зависимости `core`.** За пределами самого `core` пакет импортирует
   из `civ5rl` только `provenance.common.choose`. [Выбор действия](../civ5rl/core/selection.py)
 - **Загрузка без `torch`.** `core.env`, `engine.collection.{collector,diagnostics,workers}`,
-  `engine.evaluation.{connection,proxy}` и `engine.runtime.{hardware,shared}`.
+  `engine.evaluation.{connection,proxy}`, `engine.comparison.worker`, правила отбора
+  в `protocols.comparison_{rollout,turn}` и `engine.runtime.{hardware,shared}`.
   Старые pickle читаются через алиасы прежних путей. Например, `civ5rl.observation` указывает
   на `civ5rl.core.observation`. [Тесты](../tests/test_rl_package_layout.py)
 
@@ -346,7 +350,7 @@ CPU workers, переключается между ними после кома�
 равен терминальному исходу её эпизода $R \in \{0, 1\}$, а сырое преимущество
 равно $A_t = R - V_{\text{old}}(s_t)$. При `gamma < 1` или `gae_lambda < 1`
 (`discounted_monte_carlo_with_gae`, функции `episode_returns` и
-`raw_gae_advantages` в `engine/ppo/core.py`) целью регрессии критика — как при
+`raw_gae_advantages` в `engine/ppo/targets.py`) целью регрессии критика — как при
 коротком прогреве `prepare_critic` на первом сборе, так и в основных PPO-шагах —
 служит точный дисконтированный терминальный возврат $G_t = \gamma^{T-1-t} R$,
 а преимущество актора вычисляется обратным проходом $\text{GAE}(\gamma, \lambda)$
@@ -405,6 +409,12 @@ loss = policy_loss + value_coef*value_loss - entropy_coef*mean(H_norm)
 Необязательный кеш может остаться на CPU; нехватка памяти обязательных
 резидентных входов завершает фазу ошибкой.
 
+В after-target-BC PPO `runtime.json` отдельно записывает допустимость
+`ppo_pinned_replay_eligible` и наблюдаемое использование `ppo_pinned_replay`.
+Второй флаг становится истинным только при использовании закреплённых
+CPU-входов для replay. Резидентный rollout исключает такой режим, а успешное
+размещение replay на GPU также оставляет этот флаг ложным.
+
 PPO выполняется единым циклом `engine/ppo/core.py` через `BatchedBackend` из
 `engine/ppo/backend.py`. Без batched-режима используются нерезидентные входы
 и одна последовательность на microbatch; это не отдельный ReferenceBackend.
@@ -415,7 +425,7 @@ PPO выполняется единым циклом `engine/ppo/core.py` чер
 Behavior replay проверяется до обновления. Остановка по approximate KL
 базового v1 и полный `KL(old||current)` с rollback model/Adam/RNG поздних
 протоколов (`step_acceptance="full_categorical_kl_rollback"`) — разные правила.
-Для контролируемого отката поддерживаются три режима
+В `engine/ppo/kl_gates.py` для контролируемого отката поддерживаются три режима
 `kl_measurement`:
 - `whole_rollout_after_optimizer_step` — полный `KL(old||current)` по свободным
   решениям всего rollout проверяется после каждого `optimizer.step()`.
@@ -574,6 +584,14 @@ PPO `shuffle`-потока). На вехах выполняются две ли�
 Адаптеры семейств BC/PPO и специализации опытов задают единицы работы и план фаз;
 неизвестный тип явно сообщает отсутствие ETA. Условная работа показывается отдельно.
 Поддержка алгоритмов расширяется через адаптеры, сохраняя общий расчёт, транспорт и CLI.
+
+PPO-сценарии используют общий цикл роллаутов и учёт активного времени в
+`experiments/ppo/session.py`. Конкретный сценарий задаёт, когда сохранять
+чекпойнт и проводить оценку. After-target-BC сохраняет фазы сбора, критика
+и PPO через `experiments/ppo/after_target_bc/boundary.py`, чтобы после
+возобновления продолжить с сохранённого роллаута без повторного сбора.
+Кандидатов оценивают через `experiments/evaluation/matches.py` и сопоставляют
+пары боёв через `experiments/evaluation/paired.py`.
 
 Наблюдатель читает записанные факты и публикует заменяемый производный срез.
 Изменения отображения не меняют сохранённые результаты. Версия кода для
@@ -743,7 +761,9 @@ CPv2.06 само по себе оставляет открытым выбор с
 расходуется одно случайное число; forced states обновляют память без расхода RNG.
 После передачи хода играет argmax с памятью своей ветки, без повторного reseed
 урона и с исходным пределом 60 раундов. История, GRU и состояние CP до развилки
-восстанавливаются из общего префикса; скрытое состояние не является входом модели.
+восстанавливаются из общего префикса. GRU ветви получает состояние **до** первого
+изменённого наблюдения и обрабатывает это наблюдение ровно один раз. Скрытое
+состояние боя не является входом модели.
 Все результаты сохраняются без фильтрации совпадений и адаптивного досбора.
 
 `rl01.temperature_turn_diagnostic` использует фиксированные позиции
@@ -935,8 +955,9 @@ Seeds продолжений привязаны к `(episode_id, decision_index,
 [конфиге](../configs/rl-c2p-rollout-comparison.json),
 [конфиге нового сбора](../configs/rl-c2p-rollout-comparison-v2-collection.json) и
 [ledger](experiment-ledger.md).
-Исполнение определено в [fit](../civ5rl/experiments/comparison/rollout_fit.py),
-[сборе](../civ5rl/experiments/comparison/rollout_collection.py),
-[очереди](../civ5rl/experiments/comparison/queue.py) и
-[обучении](../civ5rl/engine/comparison/training.py).
+Исполнение определено в [fit](../civ5rl/experiments/comparison/rollout/fit.py),
+[одноступенчатом сборе](../civ5rl/experiments/comparison/rollout/legacy_collection.py),
+[двухступенчатом сборе](../civ5rl/experiments/comparison/rollout/collection.py),
+[очереди](../civ5rl/engine/comparison/scheduler.py) и
+[обучении](../civ5rl/experiments/comparison/rollout/training.py).
 Команды — в [операциях](rl-operations.md#сравнительное-обучение-по-доигрываниям).

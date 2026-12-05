@@ -65,10 +65,14 @@ class ProxyAgent(ActionSelection):
         with measure(self.encoding_metrics, "public_encoding", side=self.metrics_side):
             return self.encoder.encode(observation, actions)
 
-    def act(self, observation, actions):
+    def finish_restored_prefix(self):
+        """End replay-only observations before a fresh policy decision."""
         if self.prefix_skip:
             raise ValueError("Restored public prefix is incomplete")
         self.prefix_restored = False
+
+    def act(self, observation, actions):
+        self.finish_restored_prefix()
         actions = ordered_actions(actions)
         encoded = self._encode(observation, actions)
         result = self.call("act", self.shared.write(0, encoded))
@@ -85,6 +89,16 @@ class ProxyAgent(ActionSelection):
         """Change selection only; preserve encoder, GRU and private RNG."""
         self.call("selection_mode", mode)
         self.mode = mode
+
+    def save_hidden(self, name):
+        """Save recurrent state in the executor without copying it to the worker."""
+        self.call("save_hidden", name)
+
+    def restore_hidden(self, state, *, mode=None, temperature=None):
+        """Restore a named executor snapshot or imported host array."""
+        self.call("restore_hidden", state, mode, temperature)
+        if mode is not None:
+            self.mode, self.temperature = mode, temperature
 
     def observe_step(self, observation, actions, forced_action):
         actions = ordered_actions(actions)

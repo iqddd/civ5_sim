@@ -25,6 +25,7 @@ import torch
 from civ5rl.core.context import context_from_spec
 from civ5rl.core.model import batch_inputs
 from civ5rl.core.observation import Encoded, ObservationEncoder
+from civ5rl.engine.comparison.cache import DerivedCache
 from civ5rl.engine.runtime.sequence import (
     DEFAULT_GPU_RESERVE_BYTES,
     DEFAULT_PINNED_REPLAY_BYTES,
@@ -33,13 +34,14 @@ from civ5rl.engine.runtime.sequence import (
 )
 from civ5rl.provenance.common import (
     ROOT,
-    atomic_output,
     file_sha256,
     read_json,
-    write_json,
 )
 from civ5sim import Action
 from civ5sim.engine import digest
+
+
+HistoryKey = tuple[int, int]
 
 
 class History(Sequence):
@@ -137,7 +139,7 @@ class Histories:
             encoder.remember_action(legal[row["chosen"]], row["observation"])
         return encoded
 
-    def _build(self, episode, identity, path):
+    def _build(self, episode, cache):
         started = perf_counter()
         encoded = self.encoded_rows(episode)
         spatial = batch_inputs(encoded, "cpu", spatial_only=True, compact_units=True)
@@ -148,22 +150,14 @@ class Histories:
         }
         offsets = torch.cat((counts.new_zeros(1), counts.cumsum(0)))
         units = (spatial["unit_indices"] >= 0).sum(-1)
-        with atomic_output(path) as temp, temp.open("wb") as stream:
-            torch.save(
-                {
-                    "identity": identity,
-                    "spatial": spatial,
-                    "actions": actions,
-                    "counts": counts,
-                    "offsets": offsets,
-                    "units": units,
-                },
-                stream,
-            )
-        write_json(path.with_suffix(".json"), {"identity": identity, "sha256": file_sha256(path)})
+        record = cache.publish(
+            {"spatial": spatial, "actions": actions, "counts": counts, "offsets": offsets, "units": units},
+            snapshot=False,
+        )
         self.counters["encoded_episodes"] += 1
         self.counters["encoded_decisions"] += len(encoded)
         self.counters["preparation_seconds"] += perf_counter() - started
+        return record
 
     def get(self, episode):
         if episode not in self.records:
@@ -174,20 +168,18 @@ class Histories:
                 "limit": self.limits.get(episode),
             }
             path = self.directory / f"{episode}-{digest(identity)}.pt"
-            receipt = path.with_suffix(".json")
-            if not path.exists() or not receipt.exists():
-                self._build(episode, identity, path)
-            saved = read_json(receipt)
-            if saved["identity"] != identity or saved["sha256"] != file_sha256(path):
-                raise ValueError("Prepared public history changed")
-            record = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
-            if record["identity"] != identity:
-                raise ValueError("Prepared public history identity changed")
+            cache = DerivedCache(
+                path, identity, receipt_error="Prepared public history changed",
+                identity_error="Prepared public history identity changed", weights_only=True, mmap=True,
+            )
+            record = cache.read()
+            if record is None:
+                record = self._build(episode, cache)
             self.records[episode] = record
             self.counters["prepared_loads"] += 1
         else:
             self.counters["prepared_hits"] += 1
-        return History(self, episode, 0, len(self.records[episode]["counts"])), None
+        return History(self, episode, 0, len(self.records[episode]["counts"]))
 
     def item(self, episode, index):
         record = self.records[episode]

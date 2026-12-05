@@ -4,6 +4,7 @@ from collections import Counter
 
 import numpy as np
 
+from civ5rl.protocols.comparison_stats import equal_position_bootstrap
 from civ5rl.provenance.common import seed_for
 
 TEMPERATURES = (0.5, 0.75, 1.0)
@@ -30,11 +31,11 @@ def held_out_wins(wins):
 
 def paired_delta(values, worlds, *, seed):
     values = np.asarray(values, dtype=float)
-    clusters, inverse = np.unique(worlds, return_inverse=True)
-    sizes = np.bincount(inverse)
-    sums = np.bincount(inverse, weights=values.reshape(len(values), -1).mean(axis=1))
-    trials = np.random.default_rng(seed).integers(len(clusters), size=(10000, len(clusters)))
-    ci95 = np.quantile(100 * sums[trials].sum(axis=1) / sizes[trials].sum(axis=1), (0.025, 0.975))
+    draws, _ = equal_position_bootstrap(
+        values.reshape(len(values), -1).mean(axis=1), worlds,
+        seed=seed, multiplier=100, binned=True,
+    )
+    ci95 = np.quantile(draws, (0.025, 0.975))
     return dict(delta_pp=float(100 * values.mean()), ci95=ci95.tolist(),
                 gains=int((values > 0).sum()), losses=int((values < 0).sum()))
 

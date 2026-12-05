@@ -14,16 +14,16 @@ from torch.nn import functional as F
 
 from civ5rl.core.distributions import masked_kl_rows
 from civ5rl.core.model import batch_inputs
-from civ5rl.engine.comparison import PREFERENCE_TEMPERATURE
-from civ5rl.engine.comparison.policy import step_comparison_policy
+from civ5rl.engine.comparison import BPTT_WINDOW_LENGTH, PREFERENCE_TEMPERATURE
+from civ5rl.engine.comparison.policy import fp32_policy, step_comparison_policy
 from civ5rl.engine.comparison.reference import (
     HISTORY_BATCH,
     DeviceReferences,
     encode_histories,
     history_groups,
+    grouped_rows,
     reference_logits_batches,
 )
-from civ5rl.engine.evaluation.runtime import evaluation_precision
 
 
 def pair_loss(logits, better, worse, weight):
@@ -46,33 +46,29 @@ def prefix_states(policy, entries):
     device = next(policy.parameters()).device
     zero = torch.zeros(1, 1, policy.hidden_size, device=device)
     for key, history in entries:
-        boundary = max(0, key[1] + 1 - 128)
+        boundary = max(0, key[1] + 1 - BPTT_WINDOW_LENGTH)
         if not boundary:
             result[key] = zero
             continue
         item = episodes.setdefault(key[0], {"history": history, "targets": []})
         item["targets"].append((key, boundary))
-    groups = {}
-    for episode, item in episodes.items():
-        item["episode"] = episode
-        groups.setdefault(len(item["history"][0].cells), []).append(item)
-    for group in groups.values():
-        for first in range(0, len(group), HISTORY_BATCH):
-            part = group[first : first + HISTORY_BATCH]
-            sequences = [p["history"][: max(b for _, b in p["targets"])] for p in part]
-            _, context = encode_histories(policy, sequences)
-            lengths = [len(seq) for seq in sequences]
-            h, _ = policy.sequence_memory(context, lengths)
-            keys = []
-            indices = []
-            offset = 0
-            for item, length in zip(part, lengths):
-                for key, boundary in item["targets"]:
-                    keys.append(key)
-                    indices.append(offset + boundary - 1)
-                offset += length
-            selected = h.index_select(0, torch.tensor(indices, device=device))
-            result.update((key, selected[i : i + 1].unsqueeze(0)) for i, key in enumerate(keys))
+    for part in grouped_rows(
+        episodes.values(), lambda row: len(row["history"][0].cells), HISTORY_BATCH, flush_full=False
+    ):
+        sequences = [p["history"][: max(b for _, b in p["targets"])] for p in part]
+        _, context = encode_histories(policy, sequences)
+        lengths = [len(seq) for seq in sequences]
+        h, _ = policy.sequence_memory(context, lengths)
+        keys = []
+        indices = []
+        offset = 0
+        for item, length in zip(part, lengths):
+            for key, boundary in item["targets"]:
+                keys.append(key)
+                indices.append(offset + boundary - 1)
+            offset += length
+        selected = h.index_select(0, torch.tensor(indices, device=device))
+        result.update((key, selected[i : i + 1].unsqueeze(0)) for i, key in enumerate(keys))
     return result
 
 
@@ -112,7 +108,7 @@ def batched_target_logits(policy, entries, *, gradient=True, padded=False, prefi
     """Independent current-weight histories; detach each one's own BPTT boundary."""
     keys, histories = zip(*entries)
     indices = [key[1] for key in keys]
-    boundaries = [max(0, i + 1 - 128) if gradient else 0 for i in indices]
+    boundaries = [max(0, i + 1 - BPTT_WINDOW_LENGTH) if gradient else 0 for i in indices]
     hidden = None
     if gradient:
         if prefixes is None:
@@ -147,24 +143,19 @@ def full_kl(policy, histories, anchors, references):
     multiplicity = {}
     for key in map(tuple, anchors):
         multiplicity[key] = multiplicity.get(key, 0) + 1
-    previous_amp, previous_batch = policy.amp_enabled, policy.spatial_batch_size
-    policy.enable_amp(False)
-    try:
+    with fp32_policy(policy):
         total = torch.zeros((), device=device, dtype=torch.float64)
-        with evaluation_precision():
-            for part, logits in reference_logits_batches(policy, histories, anchors):
-                keys = [key for key, _ in part]
-                parent, probabilities = references.gather(keys, logits.shape[1])
-                values = control_runner(logits.is_cuda)(logits, parent, probabilities)
-                counts = torch.tensor(
-                    [multiplicity[key] for key in keys],
-                    device=device,
-                    dtype=torch.float64,
-                )
-                total += (values * counts).sum()
+        for part, logits in reference_logits_batches(policy, histories, anchors):
+            keys = [key for key, _ in part]
+            parent, probabilities = references.gather(keys, logits.shape[1])
+            values = control_runner(logits.is_cuda)(logits, parent, probabilities)
+            counts = torch.tensor(
+                [multiplicity[key] for key in keys],
+                device=device,
+                dtype=torch.float64,
+            )
+            total += (values * counts).sum()
         return float(total / len(anchors))
-    finally:
-        policy.enable_amp(previous_amp, spatial_batch_size=previous_batch)
 
 
 def logical_step(policy, optimizer, histories, pairs, anchor_keys, references):
@@ -183,7 +174,7 @@ def logical_step(policy, optimizer, histories, pairs, anchor_keys, references):
     for key in map(tuple, anchor_keys):
         anchor_counts[key] = anchor_counts.get(key, 0) + 1
     keys = list(dict.fromkeys([*pair_rows, *anchor_counts]))
-    prefixes = prefix_states(policy, [(key, histories.get(key[0])[0]) for key in keys])
+    prefixes = prefix_states(policy, [(key, histories.get(key[0])) for key in keys])
     if not isinstance(references, DeviceReferences):
         references = DeviceReferences(references, pair_total.device)
     if any(key not in references for key in anchor_counts):

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from time import perf_counter
 
 from civ5rl.engine.runtime.transactions import AdamSnapshot
@@ -19,9 +19,22 @@ from civ5rl.engine.runtime.transactions import AdamSnapshot
 MODE = "full_corpus_step_kl"
 
 
+@dataclass(frozen=True)
+class ControlEvaluation:
+    """Full-control KL and optional objective-specific learning diagnostics."""
+
+    kl: float
+    learning: dict | None = None
+
+
+def optional_checkpoint_field():
+    """Omit values absent from the legacy checkpoint unless they are set."""
+    return field(default=None, metadata={"omit_none": True})
+
+
 @dataclass
-class ComparisonTrainingState:
-    """Progress shared by epoch and per-step fitting; checkpoint payloads are dictionaries."""
+class FitState:
+    """Common verified checkpoint fields, serialized without a wrapper."""
 
     steps: int = 0
     epoch: int = 0
@@ -29,94 +42,106 @@ class ComparisonTrainingState:
     seconds: float = 0.0
     anchor_order: list[int] = field(default_factory=list)
     anchor_cursor: int = 0
-    order: list[int] | None = None
-    last_kl: float | None = None
     stop_reason: str | None = None
     attempted_final_kl: float | None = None
-    mode: str | None = None
-    attempts: int = 0
-    rejected_attempts: int = 0
-    lr: float | None = None
-    pending: dict | None = None
-    history: list[dict] = field(default_factory=list)
-    last_full_kl: float = 0.0
-    metadata: dict = field(default_factory=dict)
+    identity: dict | None = optional_checkpoint_field()
+    model: dict | None = optional_checkpoint_field()
+    optimizer: dict | None = optional_checkpoint_field()
+    rng: dict | None = optional_checkpoint_field()
+    input_cache: dict | None = optional_checkpoint_field()
 
     @classmethod
     def from_checkpoint_dict(cls, data):
-        payload = dict(data)
-        progress = {
-            item.name: payload.pop(item.name)
-            for item in fields(cls)
-            if item.name != "metadata" and item.name in payload
-        }
-        return cls(**progress, metadata=payload)
+        return cls(**data)
 
     def to_checkpoint_dict(self):
-        # Epoch and full-corpus checkpoints keep their respective key sets.
-        progress = {
-            "steps": self.steps,
-            "epoch": self.epoch,
-            "cursor": self.cursor,
-            "seconds": self.seconds,
-            "anchor_order": self.anchor_order,
-            "anchor_cursor": self.anchor_cursor,
+        return {
+            item.name: value
+            for item in fields(self)
+            if (value := getattr(self, item.name)) is not None or not item.metadata.get("omit_none")
         }
-        if self.mode is not None:
-            progress.update(
-                mode=self.mode,
-                attempts=self.attempts,
-                rejected_attempts=self.rejected_attempts,
-                lr=self.lr,
-                pending=self.pending,
-                history=self.history,
-                last_full_kl=self.last_full_kl,
-            )
-        if self.order is not None:
-            progress["order"] = self.order
-        if self.last_kl is not None:
-            progress["last_kl"] = self.last_kl
-        if self.mode is not None or self.stop_reason is not None:
-            progress.update(stop_reason=self.stop_reason, attempted_final_kl=self.attempted_final_kl)
-        return {**progress, **self.metadata}
 
-    def begin_attempt(self):
-        if self.pending is None:
-            self.pending = {
-                "attempt": self.attempts + 1,
-                "step": self.steps + 1,
-                "retry": 0,
-                "lr": self.lr,
-                "anchor_cursor": self.anchor_cursor,
-                "entered": False,
-            }
-        if not self.pending["entered"]:
-            self.attempts += 1
-            self.pending["entered"] = True
-        return self.pending
 
-    def record_accepted(self, pending, count, kl):
-        self.steps += 1
-        self.anchor_cursor += count
-        self.lr = pending["lr"]
-        self.last_full_kl = kl
+@dataclass
+class EpochFitState(FitState):
+    order: list[int] = field(default_factory=list)
+    last_kl: float | None = optional_checkpoint_field()
+    shuffle: tuple | None = optional_checkpoint_field()
 
-    def record_rejected(self):
-        self.rejected_attempts += 1
+    def to_checkpoint_dict(self):
+        payload = super().to_checkpoint_dict()
+        if self.stop_reason is None:
+            del payload["stop_reason"], payload["attempted_final_kl"]
+        return payload
 
     def record_epoch_step(self, count):
         self.cursor += count
         self.steps += 1
 
 
-def initial_state(anchors, options, seed):
+@dataclass(frozen=True)
+class PendingAttempt:
+    attempt: int
+    step: int
+    retry: int
+    lr: float
+    anchor_cursor: int
+    entered: bool = False
+
+    def retry_as(self, attempt):
+        return replace(self, attempt=attempt, retry=self.retry + 1, lr=self.lr / 2, entered=False)
+
+
+@dataclass
+class StepFitState(FitState):
+    mode: str = MODE
+    attempts: int = 0
+    rejected_attempts: int = 0
+    lr: float | None = None
+    pending: PendingAttempt | None = None
+    history: list[dict] = field(default_factory=list)
+    last_full_kl: float = 0.0
+    learning: dict | None = optional_checkpoint_field()
+
+    @classmethod
+    def from_checkpoint_dict(cls, data):
+        pending = data.get("pending")
+        return cls(**(data | {"pending": PendingAttempt(**pending) if pending is not None else None}))
+
+    def to_checkpoint_dict(self):
+        payload = super().to_checkpoint_dict()
+        if self.pending is not None:
+            payload["pending"] = asdict(self.pending)
+        return payload
+
+    def begin_attempt(self):
+        if self.pending is None:
+            if self.lr is None:
+                raise ValueError("Missing learning rate for comparison update")
+            self.pending = PendingAttempt(self.attempts + 1, self.steps + 1, 0, self.lr, self.anchor_cursor)
+        if not self.pending.entered:
+            self.attempts += 1
+            self.pending = replace(self.pending, entered=True)
+        return self.pending
+
+    def record_accepted(self, pending, count, kl):
+        self.steps += 1
+        self.anchor_cursor += count
+        self.lr = pending.lr
+        self.last_full_kl = kl
+
+    def record_rejected(self):
+        self.rejected_attempts += 1
+
+
+def initial_state(anchors, options, seed, *, state_type=StepFitState):
     order = list(range(len(anchors)))
     random.Random(seed).shuffle(order)
-    return ComparisonTrainingState(mode=MODE, anchor_order=order, lr=options["initial_lr"])
+    return state_type(anchor_order=order, lr=options["initial_lr"])
 
 
-def run_updates(policy, optimizer, state, anchors, options, budget, save, update, measure):
-    """Apply bounded updates; callbacks execute the existing loss and full KL.
+def run_updates(policy, optimizer, state, anchors, options, budget, save, objective):
+    """Apply bounded updates using the prepared objective.
 
     save() snapshots the current verified weights, optimizer and RNG. It is
     called before touching Adam and after the accept/restore decision. A
@@ -126,10 +151,10 @@ def run_updates(policy, optimizer, state, anchors, options, budget, save, update
         return
     while state.steps < options["max_accepted_steps"]:
         if budget.expired():
-            if state.pending is not None and state.pending["entered"]:
+            if state.pending is not None and state.pending.entered:
                 state.history.append(
                     dict(
-                        **state.pending,
+                        **asdict(state.pending),
                         accepted=False,
                         outcome="interrupted_time_limit",
                         seconds=0.0,
@@ -140,7 +165,7 @@ def run_updates(policy, optimizer, state, anchors, options, budget, save, update
             break
         pending = state.begin_attempt()
         count = options["anchors_per_step"]
-        start = pending["anchor_cursor"]
+        start = pending.anchor_cursor
         if options.get("cycle_anchors"):
             if count > len(anchors):
                 raise ValueError("A step cannot repeat anchors")
@@ -154,14 +179,14 @@ def run_updates(policy, optimizer, state, anchors, options, budget, save, update
         started = perf_counter()
         save()
         for group in optimizer.param_groups:
-            group["lr"] = pending["lr"]
+            group["lr"] = pending.lr
         try:
             step_started = perf_counter()
-            metrics = update(selected)
+            metrics = objective.update(selected)
             step_seconds = perf_counter() - step_started
             kl_started = perf_counter()
-            measured = measure()
-            kl, learning = measured if isinstance(measured, tuple) else (measured, None)
+            measured = objective.measure()
+            kl, learning = measured.kl, measured.learning
             kl_seconds = perf_counter() - kl_started
             if not math.isfinite(kl):
                 raise FloatingPointError("Non-finite full KL after Adam attempt")
@@ -178,7 +203,7 @@ def run_updates(policy, optimizer, state, anchors, options, budget, save, update
             snapshot.restore()
             state.record_rejected()
         record = dict(
-            **pending,
+            **asdict(pending),
             accepted=accepted,
             outcome="accepted" if accepted else "kl_rejected",
             full_kl=kl,
@@ -190,23 +215,17 @@ def run_updates(policy, optimizer, state, anchors, options, budget, save, update
         )
         if accepted and learning is not None:
             record["learning"] = learning
-            state.metadata["learning"] = learning
+            state.learning = learning
         state.history.append(record)
         state.pending = None
         if not accepted:
-            if pending["retry"] >= options["max_retries"]:
+            if pending.retry >= options["max_retries"]:
                 state.stop_reason = "retry_limit"
             elif budget.expired():
                 state.stop_reason = "time_limit"
             else:
                 # Reserve the retry ID only when entering it, after checking time.
-                state.pending = dict(
-                    pending,
-                    attempt=state.attempts + 1,
-                    retry=pending["retry"] + 1,
-                    lr=pending["lr"] / 2,
-                    entered=False,
-                )
+                state.pending = pending.retry_as(state.attempts + 1)
         save()
         if state.stop_reason:
             break

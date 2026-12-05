@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -337,3 +337,31 @@ class TrainingCounters:
     def replace(self, **kwargs: Any) -> TrainingCounters:
         """Return a copy with specified fields updated."""
         return replace(self, **kwargs)
+
+    def apply_to_state(
+        self,
+        state: MutableMapping[str, Any],
+        *,
+        protocol: str,
+        accepted_rollout_number: int | None = None,
+    ) -> None:
+        """Publish aliases without replacing a saved ordinary-PPO checkpoint index."""
+        fields = self.to_state_dict(protocol=protocol)
+        if _normalize_protocol(protocol) == "ppo_after_imitation":
+            if accepted_rollout_number is not None:
+                fields["updates"] = accepted_rollout_number
+            elif "updates" in state:
+                fields.pop("updates", None)
+        state.update(fields)
+
+    def record_rollout(self) -> TrainingCounters:
+        return replace(self, rollouts_collected=self.rollouts_collected + 1)
+
+    def record_optimization(self, *, accepted: int, attempted: int) -> TrainingCounters:
+        """Add one optimization result, including a rejected or skipped result."""
+        return replace(
+            self,
+            rollouts_with_accepted_steps=self.rollouts_with_accepted_steps + int(accepted > 0),
+            adam_steps_attempted=self.adam_steps_attempted + attempted,
+            adam_steps_accepted=self.adam_steps_accepted + accepted,
+        )

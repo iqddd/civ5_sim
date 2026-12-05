@@ -113,7 +113,7 @@ class TurnHistories:
 
     def __init__(self, out, sources, roots, branches, anchors, device="cuda"):
         self.storage = TurnStorage(out, sources, roots, branches, anchors, device)
-        self.branches, self.records, self.targets = branches, {}, {}
+        self.branches, self.records = branches, {}
 
     def _make_record(self, episode):
         self.storage.get(episode)
@@ -133,7 +133,7 @@ class TurnHistories:
     def get(self, episode):
         if episode not in self.records:
             self.records[episode] = self._make_record(episode)
-        return History(self, episode, 0, len(self.records[episode]["counts"])), None
+        return History(self, episode, 0, len(self.records[episode]["counts"]))
 
     def item(self, episode, index):
         if episode in self.branches:
@@ -198,11 +198,10 @@ class TurnHistories:
 
         result = []
         for episode, rows in ((first_episode, first_rows), (second_episode, second_rows)):
-            keys = []
+            targets = {}
             for index, row in enumerate(rows[common:], start=common):
                 if len(row["actions"]) > 1:
                     key = (episode, self.branches[episode]["prefix"] + index)
-                    self.targets[key] = row["chosen"]
-                    keys.append(key)
-            result.append(keys)
+                    targets[key] = row["chosen"]
+            result.append(targets)
         return result

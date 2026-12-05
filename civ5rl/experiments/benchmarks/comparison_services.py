@@ -16,7 +16,7 @@ from civ5rl.engine.evaluation.executor import evaluation_precision
 from civ5rl.engine.evaluation.proxy import _remote_task
 from civ5rl.engine.evaluation.session import started_pool_workers
 from civ5rl.engine.runtime.shared import pool
-from civ5rl.experiments.comparison.queue import CollectionExecutor
+from civ5rl.engine.comparison.executor import CollectionExecutor
 from civ5rl.provenance.common import configure
 
 

@@ -2,7 +2,8 @@ import numpy as np
 import torch
 
 from civ5rl.core.env import _terminal_reward
-from civ5rl.engine.ppo.objective import episode_equal_weights, objective, returns_and_targets
+from civ5rl.engine.ppo.targets import episode_equal_weights, returns_and_targets
+from civ5rl.engine.ppo.objective import objective
 
 
 def test_episode_weights_survive_sequence_and_microbatch_boundaries():

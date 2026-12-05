@@ -99,12 +99,14 @@ class PersistedActiveSessionClock:
         out: Path,
         *,
         timer: Callable[[], float] = perf_counter,
+        fixed_limit: float | None = None,
     ) -> None:
         self.state = state
         self.out = out
         self._timer = timer
-        self.started: float | None = timer()
-        self.budget = ActiveBudget(out, state)
+        self.started: float | None = timer() if fixed_limit is None else None
+        self.fixed_limit = fixed_limit
+        self.budget = ActiveBudget(out, state) if fixed_limit is None else None
 
     def sync(self) -> None:
         if self.started is not None:
@@ -123,8 +125,15 @@ class PersistedActiveSessionClock:
     def resume(self) -> None:
         self.started = self._timer()
 
+    def discard_interval(self) -> None:
+        """Stop the clock without charging the current interval."""
+        self.started = None
+
     def limit(self, config: Mapping[str, object] | None = None) -> float:
+        if self.fixed_limit is not None:
+            return self.fixed_limit
         # The historical argument remains accepted; operational limits come from the run record.
+        assert self.budget is not None
         limit: float = self.budget.limit()
         return limit
 

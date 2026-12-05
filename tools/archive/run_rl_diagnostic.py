@@ -118,7 +118,7 @@ def run_seed(base_config, dataset, directory, seed, device="cuda", resume=False)
         next_state_one,
     )
     from civ5rl.model import Policy
-    from civ5rl.ppo import update
+    from civ5rl.engine.ppo.core import update
     from civ5rl.resources import ResourceMonitor
     from civ5rl.validation import validate_config
 
@@ -405,7 +405,7 @@ def run_seed(base_config, dataset, directory, seed, device="cuda", resume=False)
                     )
                     start = perf_counter()
                     if d1:
-                        from civ5rl.ppo import schedule
+                        from civ5rl.engine.ppo.core import schedule
 
                         state["rollout_schedule"] = {
                             "d1_decisions": state["d1_decisions"],

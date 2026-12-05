@@ -12,24 +12,22 @@ from test_rl import context, scenario
 from civ5rl.config import load_config
 from civ5rl.core.model import Policy, batch_inputs
 from civ5rl.engine.ppo.adam import optimizer_for
-from civ5rl.engine.ppo.backend import BatchedBackend, RolloutCache
-from civ5rl.engine.ppo.core import (
-    encode_episode,
-    episode_returns,
-    raw_gae_advantages,
-    targets,
-    update,
-)
+from civ5rl.engine.ppo.backend import BatchedBackend
+from civ5rl.engine.ppo.cache import RolloutCache
+from civ5rl.engine.ppo.core import update
+from civ5rl.engine.ppo.critic import behavior_digest, prepare_critic
+from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.engine.ppo.metrics import StepReplay
+from civ5rl.engine.ppo.targets import episode_returns, raw_gae_advantages, targets
 from civ5rl.engine.runtime.control import TrainingCounters
 from civ5rl.experiments.imitation.helpers import assert_equal
 from civ5rl.experiments.ppo.after_imitation import train as ordinary_ppo_train
 from civ5rl.experiments.ppo.after_target_bc import run
 from civ5rl.experiments.ppo.after_target_bc.boundary import heal_interrupted_update
-from civ5rl.experiments.ppo.critic import behavior_digest, prepare_critic
 from civ5rl.protocols.ppo_after_imitation import KIND as ORDINARY_PPO_KIND
 from civ5rl.protocols.ppo_after_target_bc import (
     KIND,
+    TargetBcProgress,
     check_development_gain,
     compute_time_budget_check,
     record_collection,
@@ -154,6 +152,9 @@ class TargetBCPPOTests(unittest.TestCase):
         self.assertEqual(state["zero_accepted_streak"], 2)
         self.assertEqual(state["updates"], 0)
         self.assertEqual(state["stop_reason"], "no_sampling_wins")
+        progress = TargetBcProgress.from_state(state)
+        self.assertTrue(progress.limit_reached(5, diagnostic=True))
+        self.assertFalse(progress.limit_reached(1, diagnostic=False))
         state["stop_reason"] = None
         record_optimization(
             state,
@@ -165,6 +166,7 @@ class TargetBCPPOTests(unittest.TestCase):
             self.config,
         )
         self.assertEqual(state["stop_reason"], "no_accepted_updates")
+        self.assertTrue(TargetBcProgress.from_state(state).limit_reached(1, diagnostic=False))
 
     def test_two_development_points_required_and_one_win_allows_continuation(self):
         state = dict(
@@ -364,7 +366,7 @@ class TargetBCPPOTests(unittest.TestCase):
                 ),
                 patch("civ5rl.experiments.ppo.after_imitation.Collector", FakeCollector),
                 patch(
-                    "civ5rl.experiments.ppo.after_imitation.update",
+                    "civ5rl.experiments.ppo.optimization.update",
                     side_effect=fake_update,
                 ),
                 patch("civ5rl.experiments.checks.ppo_after_imitation.warmup"),

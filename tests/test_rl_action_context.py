@@ -6,7 +6,6 @@ import torch
 from civ5rl.core.model import Policy
 from civ5rl.core.preview import load_parent_model
 from civ5rl.core.schema import ACTION_DIM, ATTACK_PREVIEW_DIM, HEX_DIM, HIDDEN_SIZE
-from civ5rl.experiments.ppo.after_target_bc.diagnostic import _logits_without_attention
 from civ5rl.provenance.identity import policy_hash
 
 
@@ -65,10 +64,10 @@ class ActionContextTests(unittest.TestCase):
             self.assertTrue(torch.equal(values, baseline_values))
             self.assertTrue(torch.isfinite(values).all())
 
-            with patch.object(policy.action_attention, "forward", side_effect=lambda first, _: first) as ablate:
+            with patch.object(policy.action_attention, "forward", side_effect=lambda first, _: first):
                 ablated, _ = policy.heads(batch, cells, hidden)
-            first, _ = ablate.call_args.args
-            self.assertTrue(torch.equal(ablated, _logits_without_attention(policy, first, mask)))
+            explicit, _ = policy.heads(batch, cells, hidden, ablate_action_context=True)
+            self.assertTrue(torch.equal(ablated, explicit))
             self.assertFalse(torch.equal(ablated[mask], logits[mask]))
 
     def test_unit_heads_ignore_unoccupied_cells_and_empty_key_sets(self):

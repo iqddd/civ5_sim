@@ -119,7 +119,7 @@ def main():
             parser.error("hidden enemy probe uses resume for the local workflow")
         return run(config, (args.out or ROOT / config["output"]).resolve())
     if kind == "rl01.position_value":
-        from civ5rl.experiments.comparison.position_value import run
+        from civ5rl.experiments.comparison.probes.position_value import run
 
         if args.phase == "precheck":
             _check_output(parser, args, config)
@@ -149,7 +149,7 @@ def main():
         if args.history_microbatch is not None and args.history_microbatch < 1:
             parser.error("history microbatch must be positive")
         from civ5rl.experiments.checks.turn_fit import smoke
-        from civ5rl.experiments.comparison import turn_fit
+        from civ5rl.experiments.comparison.turn import fit as turn_fit
 
         return _launch(
             parser,
@@ -172,7 +172,7 @@ def main():
             parser.error("temperature diagnostic accepts --workers only")
         if args.phase == "precheck":
             _check_output(parser, args, config)
-        from civ5rl.experiments.comparison.temperature_turn import run
+        from civ5rl.experiments.comparison.contact.temperature import run
 
         return run(args.phase, config, (args.out or ROOT / config["output"]).resolve(), args.workers)
 
@@ -181,7 +181,7 @@ def main():
             parser.error("contact ranker accepts --workers only")
         if args.phase == "precheck":
             _check_output(parser, args, config)
-        from civ5rl.experiments.comparison.contact_ranker import run
+        from civ5rl.experiments.comparison.contact.ranker import run
 
         return run(args.phase, config, (args.out or ROOT / config["output"]).resolve(), args.workers)
 
@@ -195,10 +195,7 @@ def main():
         if args.runtime_config is not None or runtime_options.keys() - {"workers"}:
             parser.error("whole-turn runtime accepts --workers only")
         if protocol in ("m4_contact_cpv2", "m4_contact_cpv2_single_action"):
-            from civ5rl.experiments.comparison import (
-                contact_diagnostic,
-                contact_single_action,
-            )
+            from civ5rl.experiments.comparison.contact import diagnostic, single_action
 
             if args.phase == "precheck":
                 _check_output(parser, args, config)
@@ -207,9 +204,9 @@ def main():
                     "single-action replay uses the saved contact positions; use collect"
                 )
             runner = (
-                contact_diagnostic
+                diagnostic
                 if protocol == "m4_contact_cpv2"
-                else contact_single_action
+                else single_action
             )
             return runner.run(
                 args.phase,
@@ -218,7 +215,7 @@ def main():
                 args.workers,
             )
         from civ5rl.experiments.checks.turn_collection import smoke
-        from civ5rl.experiments.comparison import turn_collection
+        from civ5rl.experiments.comparison.turn import collection as turn_collection
 
         return _launch(
             parser, args, turn_collection, None, check=smoke, workers=args.workers
@@ -231,7 +228,7 @@ def main():
                 "collection runtime options do not apply to action-value fitting"
             )
         from civ5rl.experiments.checks.action_value import smoke
-        from civ5rl.experiments.comparison import action_value
+        from civ5rl.experiments.comparison.probes import action_value
 
         return _launch(
             parser, args, action_value, None, check=smoke, check_requires_cuda=True
@@ -239,7 +236,7 @@ def main():
     if kind == "rl01.rollout_comparison_collection":
         if args.phase not in ("prepare", "collect", "resume"):
             parser.error("collection-only runs support prepare, collect and resume")
-        from civ5rl.experiments.comparison import rollout_collection
+        from civ5rl.experiments.comparison.rollout import collection as rollout_collection
 
         runtime = {}
         if args.runtime_config:
@@ -254,7 +251,7 @@ def main():
         parser.error(
             "collection runtime options apply only to rl01.rollout_comparison_collection"
         )
-    from civ5rl.experiments.comparison import rollout_fit
+    from civ5rl.experiments.comparison.rollout import fit as rollout_fit
 
     if args.phase == "precheck":
         from civ5rl.experiments.checks.comparison import precheck

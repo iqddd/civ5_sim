@@ -20,7 +20,7 @@ from tools.archive._training_control import TrainingControl
 from civ5rl.evaluation import save_training_replay
 from civ5rl.model import Policy, batch_inputs
 from civ5rl.observation import ObservationEncoder
-from civ5rl.ppo import schedule, update
+from civ5rl.engine.ppo.core import schedule, update
 from civ5rl.resources import ResourceMonitor
 from civ5rl.validation import validate_config
 
@@ -458,7 +458,7 @@ def run_seed(config, dataset, directory, device="cuda", resume=False):
                     outcomes, _ = summarize(episodes)
                     before = deepcopy(policy.state_dict())
                     if state["update"] == 0 and outcomes["wins"] == 0:
-                        from civ5rl.ppo_fast import BatchedBackend
+                        from civ5rl.engine.ppo.backend import BatchedBackend
 
                         backend = BatchedBackend(
                             policy, episodes, config, device, monitor

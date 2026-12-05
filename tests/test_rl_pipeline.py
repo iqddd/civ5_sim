@@ -12,7 +12,7 @@ from civ5rl.common import configure
 from civ5rl.corpus import context_for
 from civ5rl.model import Policy
 from civ5rl.observation import ObservationEncoder, ordered_actions
-from civ5rl.ppo import encode_episode
+from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.shared import EncodedSlots
 from test_rl import scenario
 

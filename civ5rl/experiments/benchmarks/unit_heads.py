@@ -7,7 +7,9 @@ import torch
 
 from civ5rl.core.agent import RLAgent
 from civ5rl.core.model import batch_inputs
-from civ5rl.engine.ppo.objective import encode_episode, episode_returns, objective, raw_gae_advantages
+from civ5rl.engine.ppo.encoding import encode_episode
+from civ5rl.engine.ppo.targets import episode_returns, raw_gae_advantages
+from civ5rl.engine.ppo.objective import objective
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.experiments.head_probes import CONFIG, OUT, episodes, load_config, load_model, make_cases
 from civ5rl.provenance.common import write_json

@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import perf_counter
+from typing import Any, Generic, Literal, NamedTuple, TypeVar
 
 import torch
 
 from civ5rl.core.model import Policy, batch_inputs
-from civ5rl.core.observation import ordered_actions
+from civ5rl.core.observation import Encoded, ordered_actions
 from civ5rl.engine.evaluation.state import RecurrentStates
+from civ5sim import Action
 
 
 @dataclass
@@ -23,6 +25,43 @@ class AgentSession:
     temperature: float
     collect_selection_metrics: bool
     members: list[AgentMember]
+    saved_hidden: dict[str, torch.Tensor | None] = field(default_factory=dict, kw_only=True)
+
+    def save_hidden(self, name):
+        """Own an independent copy of the active member's recurrent state."""
+        if len(self.members) != 1:
+            raise ValueError("Recurrent snapshots require a single policy")
+        hidden = self.members[0].hidden
+        self.saved_hidden[name] = None if hidden is None else hidden.clone()
+
+    def restore_hidden(self, state, *, device):
+        """Stage a saved state or host array for the next recurrent gather."""
+        if len(self.members) != 1:
+            raise ValueError("Recurrent snapshots require a single policy")
+        if isinstance(state, str):
+            if state not in self.saved_hidden:
+                raise ValueError(f"No saved recurrent state named {state!r}")
+            hidden = self.saved_hidden[state]
+        else:
+            hidden = None if state is None else torch.from_numpy(state).to(device)
+        self.members[0].hidden = hidden
+
+
+AgentT = TypeVar("AgentT")
+
+
+class EncodedInferenceRequest(NamedTuple, Generic[AgentT]):
+    agent: AgentT
+    command: Literal["act", "observe", "anchor"]
+    encoded: Encoded
+
+
+class PublicInferenceRequest(NamedTuple):
+    agent: Any
+    command: Literal["act", "observe"]
+    observation: dict[str, Any]
+    actions: list[Action]
+    forced: Action | None = None
 
 
 class BatchedInference:

@@ -15,21 +15,16 @@ import torch
 
 from civ5rl.deploy.archive import pack
 from civ5rl.engine.comparison.storage import restore_tree
-from civ5rl.engine.comparison.training import (
-    Histories,
-    configure_policy,
-    epoch_fit_options,
-    fit,
-    full_kl,
-    logical_step,
-    pair_loss,
-    prepare_references,
-    target_logits,
-)
+from civ5rl.engine.comparison.inputs import Histories
+from civ5rl.engine.comparison.policy import configure_policy, make_optimizer
+from civ5rl.experiments.comparison.rollout.training import epoch_fit_options, fit
+from civ5rl.engine.comparison.objectives import full_kl, logical_step, pair_loss
+from civ5rl.engine.comparison.reference import prepare_references, target_logits
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.engine.runtime.transactions import AdamSnapshot, atomic_torch_save
 from civ5rl.experiments.checks.comparison_control import continuation_smoke, smoke
-from civ5rl.experiments.comparison.rollout_fit import collect, prepare
+from civ5rl.experiments.comparison.rollout.fit import prepare
+from civ5rl.experiments.comparison.rollout.legacy_collection import collect
 from civ5rl.experiments.imitation.helpers import assert_equal
 from civ5rl.provenance.common import configure, file_sha256, read_json, write_json
 from civ5rl.provenance.rng import capture_rng, restore_rng
@@ -103,7 +98,7 @@ def precheck(cfg, out):
     if not candidates:
         raise RuntimeError("Smoke requires a free training decision")
     episode, target = next(((e, i) for e, i in candidates if i >= 127), max(candidates, key=lambda k: k[1]))
-    history, _ = histories.get(episode)
+    history = histories.get(episode)
     rows = histories.raw(episode)
     row = rows[target]
     # Explicitly artificial preference, never inserted into dataset.json/labels.
@@ -120,12 +115,7 @@ def precheck(cfg, out):
     started = perf_counter()
     references = prepare_references(policy, histories, anchors, out / "smoke-references-128.pt")
     reference_seconds = perf_counter() - started
-    optimizer = torch.optim.Adam(
-        [p for p in policy.parameters() if p.requires_grad],
-        lr=options["initial_lr"],
-        betas=(0.9, 0.999),
-        eps=1e-5,
-    )
+    optimizer = make_optimizer(policy, options["initial_lr"])
 
     def difference():
         with torch.no_grad():

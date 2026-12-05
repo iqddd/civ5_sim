@@ -1,5 +1,9 @@
 """Selection and stopping rules for the CPv2 / CP / u0 continuation."""
 
+from collections import Counter
+from dataclasses import dataclass
+from typing import Any, TypedDict
+
 DEV_TARGET = 384
 ADDITIONAL_TARGET = 192
 EARLY_TARGET = 392
@@ -199,3 +203,79 @@ def initial_promotion(cpv2_comparison, cp_comparison, entry, *, legacy_cpv2_comp
 def allows_continuation(entry):
     cpv2, cp, balance = results(entry)
     return 188 <= min(cpv2, cp) < ADDITIONAL_TARGET and balance >= 0
+
+
+class DualTargetBoundary(TypedDict):
+    milestone: int
+    checkpoint: str
+
+
+@dataclass
+class DevelopmentLedger:
+    """Three-opponent milestones and the saved early-stop continuation anchor."""
+
+    points: dict[str, dict[str, Any]]
+    boundary: DualTargetBoundary | None
+    continuation: DualTargetBoundary | None
+
+    @classmethod
+    def from_state(cls, state):
+        return cls(
+            dict(state.get("three_opponent_points", {})),
+            state.get("dual_target_boundary"),
+            state.get("dual_target_continuation"),
+        )
+
+    def mark_dual_target(self, checkpoint):
+        self.boundary = {"milestone": max(map(int, self.points)), "checkpoint": checkpoint}
+
+    def continue_from(self, boundary: DualTargetBoundary):
+        self.continuation = boundary
+
+    def apply_to_state(self, state):
+        state["three_opponent_points"] = self.points
+        if self.boundary is not None:
+            state["dual_target_boundary"] = self.boundary
+        if self.continuation is not None:
+            state["dual_target_continuation"] = self.continuation
+
+
+def paired_slices(baseline, candidate, *, include_side_0=False, cases=None):
+    slices = {}
+    series = [("cp", None), ("cpv2", "cpv2")]
+    if "legacy_cpv2" in baseline:
+        series.append(("legacy_cpv2", "legacy_cpv2"))
+    placements = {c["case_hash"]: c["placement"] for c in cases} if cases is not None else None
+    for opponent, section in series:
+        before = (baseline[section] if section else baseline)["case_outcomes"]
+        after = (candidate[section] if section else candidate)["case_outcomes"]
+        if before.keys() != after.keys() or any(row[:2] != after[key][:2] for key, row in before.items()):
+            raise ValueError("Evaluation slices require exactly paired cases")
+        slices[opponent] = {}
+        groups = [("side_1", 1, None), ("army_5_7", None, (5, 7)), ("side_1_army_5_7", 1, (5, 7))]
+        if include_side_0:
+            groups.insert(0, ("side_0", 0, None))
+        if placements is not None:
+            groups.extend((str(size), None, (size, size)) for size in range(5, 14))
+        for label, side, sizes in groups:
+            pairs = [(old, after[key][2]) for key, (learner_side, size, old) in before.items()
+                     if (side is None or learner_side == side) and (sizes is None or sizes[0] <= size <= sizes[1])]
+            slices[opponent][label] = _transition_counts(pairs)
+        if placements is not None:
+            if placements.keys() != before.keys():
+                raise ValueError("Placement slices require exactly paired cases")
+            for placement in ("contact", "separated"):
+                pairs = [(row[2], after[key][2]) for key, row in before.items() if placements[key] == placement]
+                slices[opponent][placement] = _transition_counts(pairs)
+    return slices
+
+
+def _transition_counts(pairs):
+    counts = Counter(pairs)
+    baseline_wdl = Counter(old for old, _ in pairs)
+    candidate_wdl = Counter(new for _, new in pairs)
+    return {
+        "baseline": {key: baseline_wdl[key] for key in "WDL"},
+        "candidate": {key: candidate_wdl[key] for key in "WDL"},
+        "transitions": {f"{a}{b}": counts[a, b] for a in "WDL" for b in "WDL" if a != b},
+    }

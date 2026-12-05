@@ -1,53 +1,10 @@
-"""Last publicly seen enemy cells used only as labels for recurrent PPO."""
-
-from dataclasses import dataclass
+"""Tensor targets and gradient diagnostics for the PPO enemy trace head."""
 
 import numpy as np
 import torch
 
-from civ5rl.core.context import context_from_spec
-from civ5rl.core.observation import ObservationEncoder
-from civ5rl.core.schema import MAX_MAP_AXIS, MAX_MAP_CELLS
-
-
-@dataclass(frozen=True)
-class TraceAnchor:
-    step: int
-    tiles: tuple[int, ...]
-    writes: tuple[int, ...]
-
-
-def trace_anchors(spec, observations, *, after_reply=False):
-    """Keep the first eligible own decision per half-turn, including forced commands."""
-    encoder = ObservationEncoder(context_from_spec(spec))
-    sightings, cleared = {}, {}
-    sampled_turn = None
-    anchors = []
-    for step, obs in enumerate(observations):
-        turn = obs["turn"]
-        if obs["side"] != encoder.side or obs["active_side"] != encoder.side:
-            raise ValueError("Trace history includes another side's decision")
-        clock = (turn + encoder.side) // 2
-        enemy = [u for u in obs["units"] if u["side"] != encoder.side]
-        encoder.update_enemy_contacts(enemy, obs["visibility"], turn, clock)
-        encoder.last_turn = turn
-        for u in enemy:
-            sightings[u["id"]] = (clock, step, u["tile"])
-        missing = encoder.seen_enemies.keys() - encoder.contacts.keys()
-        cleared = {uid: cleared.get(uid, clock) for uid in missing}
-        if turn == sampled_turn:
-            continue
-        traces = [sightings[uid] for uid in sorted(missing)
-                  if clock - sightings[uid][0] <= 4 and (not after_reply or clock > cleared[uid])]
-        if traces:
-            anchors.append(TraceAnchor(step, tuple(sorted({tile for _, _, tile in traces})),
-                                       tuple(write for _, write, _ in traces)))
-            sampled_turn = turn
-    return anchors
-
-
-def map_columns(width, height):
-    return (np.arange(height)[:, None] * MAX_MAP_AXIS + np.arange(width)).ravel()
+from civ5rl.core.schema import MAX_MAP_CELLS
+from civ5rl.protocols import enemy_trace as trace_protocol
 
 
 class TraceTargets:
@@ -58,10 +15,10 @@ class TraceTargets:
         self.offsets = []
         for ep in episodes:
             board = ep["spec"]["scenario"]["map"]
-            columns = map_columns(board["width"], board["height"])
+            columns = trace_protocol.map_columns(board["width"], board["height"])
             valid = np.zeros(MAX_MAP_CELLS, bool)
             valid[columns] = True
-            anchors = trace_anchors(ep["spec"], ep["observations"])
+            anchors = trace_protocol.trace_anchors(ep["spec"], ep["observations"])
             steps.append(np.asarray([a.step for a in anchors], dtype=np.int64))
             self.offsets.append(len(targets))
             for a in anchors:
@@ -98,14 +55,31 @@ class GRUGradientRatio:
         self.parameters = tuple(memory.parameters())
         self.sums = [None, None]
 
+    def _add(self, index, loss):
+        grad = torch.autograd.grad(loss, self.parameters, retain_graph=True)
+        if self.sums[index] is None:
+            self.sums[index] = list(grad)
+        else:
+            torch._foreach_add_(self.sums[index], grad)
+
     def add(self, ppo, trace):
-        for i, loss in enumerate((ppo, trace)):
-            grad = torch.autograd.grad(loss, self.parameters, retain_graph=True)
-            if self.sums[i] is None:
-                self.sums[i] = list(grad)
-            else:
-                torch._foreach_add_(self.sums[i], grad)
+        self._add(0, ppo)
+        self._add(1, trace)
+
+    def add_trace(self, trace):
+        # The optimizer path already computes the combined gradient.
+        if self.sums[1] is None:
+            self.sums[1] = [torch.zeros_like(p) for p in self.parameters]
+        self._add(1, trace)
+
+    @staticmethod
+    def _norm(values):
+        return torch.linalg.vector_norm(torch.stack([t.norm() for t in values])).item()
 
     def norms(self):
-        return [torch.linalg.vector_norm(torch.stack([t.norm() for t in values])).item()
-                for values in self.sums]
+        return [self._norm(values) for values in self.sums]
+
+    def norms_from_total(self):
+        trace = self.sums[1]
+        ppo = [p.grad.detach() - t for p, t in zip(self.parameters, trace, strict=True)]
+        return self._norm(ppo), self._norm(trace)

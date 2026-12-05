@@ -9,8 +9,11 @@ import torch
 from civ5rl.core.model import Policy, batch_inputs
 from civ5rl.core.preview import load_parent_model
 from civ5rl.engine.ppo.core import token_minibatches
-from civ5rl.engine.ppo.enemy_trace import GRUGradientRatio, TraceTargets, trace_anchors
-from civ5rl.engine.ppo.objective import encode_episode, objective, returns_and_targets
+from civ5rl.engine.ppo.enemy_trace import GRUGradientRatio, TraceTargets
+from civ5rl.protocols.enemy_trace import trace_anchors
+from civ5rl.engine.ppo.encoding import encode_episode
+from civ5rl.engine.ppo.objective import objective
+from civ5rl.engine.ppo.targets import returns_and_targets
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.engine.runtime.sequence import Span
 from civ5rl.provenance.common import ROOT, file_sha256, write_json

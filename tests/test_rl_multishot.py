@@ -104,7 +104,7 @@ class MultishotTests(unittest.TestCase):
 
     def test_honest_multi_step_controls_terminal_labels_and_recurrent_memory(self):
         from civ5rl.collector import Collector
-        from civ5rl.ppo_fast import RolloutCache
+        from civ5rl.engine.ppo.cache import RolloutCache
 
         dataset = self.require_archived_inputs("initial_checkpoint")
         spec = bound_cases(dataset[STAGE]["dev"])[0]
@@ -266,7 +266,7 @@ class MultishotTests(unittest.TestCase):
                 return_value=(passive, 2, {"collection_seconds": 0}),
             ),
             patch(
-                "civ5rl.ppo_fast.BatchedBackend",
+                "civ5rl.engine.ppo.backend.BatchedBackend",
                 **{"return_value.replay": {"full_kl": 0.0}},
             ),
             patch(

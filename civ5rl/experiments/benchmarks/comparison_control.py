@@ -10,22 +10,19 @@ import tempfile
 from pathlib import Path
 from time import perf_counter
 
-import torch
 from torch.profiler import ProfilerActivity, profile
 
 from civ5rl.engine.comparison.control import initial_state
-from civ5rl.engine.comparison.heads import HeadFeatures, configure_heads
+from civ5rl.engine.comparison.heads import HeadFeatures
+from civ5rl.engine.comparison.policy import configure_heads, make_optimizer
 from civ5rl.engine.comparison.storage import restore_tree
-from civ5rl.engine.comparison.training import (
-    Histories,
-    configure_policy,
-    full_kl,
-    logical_step,
-    prepare_references,
-)
+from civ5rl.engine.comparison.inputs import Histories
+from civ5rl.engine.comparison.policy import configure_policy, make_optimizer
+from civ5rl.engine.comparison.objectives import full_kl, logical_step
+from civ5rl.engine.comparison.reference import prepare_references
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.engine.runtime.transactions import AdamSnapshot, atomic_torch_save
-from civ5rl.experiments.comparison.rollout_fit import load_config
+from civ5rl.experiments.comparison.rollout.fit import load_config
 from civ5rl.provenance.checkpoint import verify_frozen_passport
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, seed_for, write_json
 from civ5rl.provenance.rng import capture_rng
@@ -61,13 +58,7 @@ def benchmark(args, parser):
             policy = configure_heads(cfg["parents"][0])
         else:
             policy = configure_policy(cfg["parents"][0])
-        optimizer = torch.optim.Adam(
-            [p for p in policy.parameters() if p.requires_grad],
-            lr=options["initial_lr"],
-            betas=(0.9, 0.999),
-            eps=1e-5,
-            weight_decay=0,
-        )
+        optimizer = make_optimizer(policy, options["initial_lr"])
         keys = [(p["episode"], p["index"]) for p in data["pairs"]] + [tuple(k) for k in data["anchors"]]
         limits = {}
         for episode, index in keys:
@@ -98,7 +89,8 @@ def benchmark(args, parser):
                 step = perf_counter() - begin
                 begin = perf_counter()
                 if head_only:
-                    kl, learning = features.measure()
+                    measured = features.measure()
+                    kl, learning = measured.kl, measured.learning
                 else:
                     kl = full_kl(policy, histories, data["anchors"], refs["fp32"])
                 control = perf_counter() - begin

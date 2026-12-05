@@ -9,7 +9,8 @@ class TurnFitMathTests(unittest.TestCase):
         from civ5rl.core.model import Policy, batch_inputs
         from civ5rl.core.observation import ObservationEncoder, ordered_actions
         from civ5rl.engine.comparison.inputs import History
-        from civ5rl.engine.comparison.training import DeviceReferences, categorical_kl, target_logits
+        from civ5rl.engine.comparison.objectives import categorical_kl
+        from civ5rl.engine.comparison.reference import DeviceReferences, target_logits
         from civ5rl.engine.comparison.turn_training import logical_step, pack_batch
         from civ5rl.protocols.memory import flat_map
         from civ5rl.provenance.common import configure
@@ -30,7 +31,7 @@ class TurnFitMathTests(unittest.TestCase):
 
         class Histories:
             def get(self, episode):
-                return History(self, episode, 0, len(encoded[episode])), None
+                return History(self, episode, 0, len(encoded[episode]))
 
             def item(self, episode, index):
                 return encoded[episode][index]
@@ -54,7 +55,7 @@ class TurnFitMathTests(unittest.TestCase):
                 for episode, index in anchors
             ]).mean()
         optimizer = torch.optim.Adam(policy.parameters(), lr=0.)
-        batch = pack_batch([[]], 'cpu')
+        batch = pack_batch([[]], 'cpu', targets={})
         metrics = logical_step(policy, optimizer, histories, batch, anchors, torch.empty(0),
                                DeviceReferences(references, 'cpu'), microbatch=2)
         self.assertGreater(float(expected), 0.)
@@ -89,10 +90,12 @@ class TurnFitMathTests(unittest.TestCase):
 
     def test_trie_and_selection_matrix_match_direct_bptt_and_collect_prefixes(self):
         from copy import deepcopy
+        from tempfile import TemporaryDirectory
+        from civ5rl.experiments.comparison.turn.training import parent_references
         from civ5rl.core.model import Policy, batch_inputs
         from civ5rl.core.observation import ObservationEncoder, ordered_actions
         from civ5rl.engine.comparison.inputs import History
-        from civ5rl.engine.comparison.training import DeviceReferences, target_logits
+        from civ5rl.engine.comparison.reference import target_logits
         from civ5rl.engine.comparison.turn_training import (
             AnchorSubset, TurnPreference, control_kl, current_chosen, hidden_states_at, logical_step, pack_batch,
         )
@@ -134,10 +137,9 @@ class TurnFitMathTests(unittest.TestCase):
         class MockHistories:
             def __init__(self):
                 self.branches = branches
-                self.targets = targets
 
             def get(self, episode):
-                return History(self, episode, 0, len(encoded[episode])), None
+                return History(self, episode, 0, len(encoded[episode]))
 
             def item(self, episode, index):
                 return encoded[episode][index]
@@ -158,27 +160,36 @@ class TurnFitMathTests(unittest.TestCase):
                 float((target_logits(policy_ref, encoded[ep], idx) / .5).log_softmax(-1)[targets[ep, idx]])
                 for ep, idx in sorted(targets)
             ])
-        refs = DeviceReferences(ref_dist, 'cpu')
-        ctrl_refs = DeviceReferences(ref_dist, 'cpu', control=True)
+        with TemporaryDirectory() as out:
+            args = (policy_trie, histories, {"anchors": anchors}, sorted(targets), targets, out,
+                    {"parent_sha256": ["cpu-synthetic-parent"]})
+            # Exercise cold parent inference and the reloaded cache.
+            chosen, refs, ctrl_refs = parent_references(*args, branch_steps=branch_steps)
+            cached, _, _ = parent_references(*args, branch_steps=branch_steps)
+            for key, value in chosen.items():
+                torch.testing.assert_close(cached[key], value, atol=0, rtol=0)
+            torch.testing.assert_close(torch.stack([chosen[key] for key in sorted(targets)]), parent_chosen,
+                                       atol=1e-6, rtol=0)
+            torch.testing.assert_close(refs[(0, 130)], ref_dist[(0, 130)], atol=1e-6, rtol=0)
 
         # Verify current_chosen trie parity
-        trie_chosen = current_chosen(policy_trie, histories, sorted(targets), branch_steps=branch_steps)
+        trie_chosen = current_chosen(policy_trie, histories, sorted(targets), targets, branch_steps=branch_steps)
         self.assertTrue(torch.allclose(trie_chosen, parent_chosen, rtol=0, atol=1e-6))
 
         # Verify control_kl prefix collection matches hidden_states_at
         collected = {}
-        kl, _ = control_kl(
+        measured = control_kl(
             policy_trie, histories, anchors, ctrl_refs,
             anchor_subset=AnchorSubset(frozenset()),
             collect_prefixes=anchors, collected_prefixes=collected,
         )
-        self.assertAlmostEqual(kl, 0., places=6)
+        self.assertAlmostEqual(measured.kl, 0., places=6)
         direct_h = hidden_states_at(policy_trie, histories, [(0, 2)])[(0, 2)]
         self.assertTrue(torch.allclose(collected[(0, 130)], direct_h, rtol=0, atol=1e-5))
 
         # Verify logical_step gradient parity vs direct target_logits(..., gradient=True)
         prefs = [[TurnPreference([(10, 2), (10, 3)], [(11, 2), (11, 3)], 1, 4)]]
-        batch = pack_batch(prefs, 'cpu', histories=histories, branch_steps=branch_steps)
+        batch = pack_batch(prefs, 'cpu', targets=targets, histories=histories, branch_steps=branch_steps)
         opt_trie = torch.optim.SGD(policy_trie.parameters(), lr=0.)
         logical_step(policy_trie, opt_trie, histories, batch, anchors, parent_chosen, refs)
 
@@ -191,6 +202,15 @@ class TurnFitMathTests(unittest.TestCase):
         kl_logits = target_logits(policy_ref, encoded[0], 130, gradient=True)
         loss_ref = loss_ref + (refs[(0, 130)].exp() * (refs[(0, 130)] - (kl_logits / .5).log_softmax(-1))).sum()
         loss_ref.backward()
+        fallback = pack_batch(prefs, 'cpu', targets=targets, branch_steps=branch_steps)
+        self.assertFalse(fallback.positions)
+        policy_fallback = deepcopy(policy_trie)
+        opt_fallback = torch.optim.SGD(policy_fallback.parameters(), lr=0.)
+        logical_step(policy_fallback, opt_fallback, histories, fallback, anchors, parent_chosen, refs)
+        for p1, p2 in zip(policy_fallback.parameters(), policy_ref.parameters()):
+            if p1.grad is None and p2.grad is None:
+                continue
+            torch.testing.assert_close(p1.grad, p2.grad, rtol=1e-5, atol=1e-6)
         for p1, p2 in zip(policy_trie.parameters(), policy_ref.parameters()):
             if p1.grad is None and p2.grad is None:
                 continue

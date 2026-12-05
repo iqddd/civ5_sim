@@ -4,7 +4,7 @@ import numpy as np
 
 from civ5rl.experiments.hidden_enemy_metrics import bootstrap_weights
 from civ5rl.experiments.memory_capacity_metrics import ARMS, FORMS
-from civ5rl.experiments.position_value_metrics import interval
+from civ5rl.protocols.position_value_metrics import interval
 
 
 def target_slice(row):

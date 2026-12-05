@@ -2,6 +2,7 @@
 
 import tempfile
 import unittest
+from unittest import mock
 from copy import deepcopy
 from dataclasses import fields
 from pathlib import Path
@@ -11,15 +12,24 @@ import torch
 from civ5rl.common import configure, read_json, seed_for
 from civ5rl.corpus import ScenarioFactory, context_for, validate_corpus
 from civ5rl.core.schema import GLOBAL, TILE
-from civ5rl.engine.ppo.objective import encode_episode
+from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.env import DecisionEnv
 from civ5rl.evaluation import require_split
 from civ5rl.memory import _history, flat_map
 from civ5rl.model import Policy, batch_inputs, distribution_stats
 from civ5rl.observation import ObservationEncoder, distance, ordered_actions
-from civ5rl.ppo import objective, prefix_hidden, targets
+from civ5rl.engine.ppo.objective import objective
+from civ5rl.engine.ppo.targets import targets
 
 from civ5sim import Action, Battle, MatchConfig, run_match
+
+
+@torch.no_grad()
+def prefix_hidden(policy, encoded, end, device):
+    """Independent full-sequence oracle for the chunked prefix implementation."""
+    if not end or not policy.is_recurrent:
+        return None
+    return policy(batch_inputs(encoded[:end], device), sequence=True)[2]
 
 
 def scenario():
@@ -198,8 +208,6 @@ class RLTests(unittest.TestCase):
         self.assertTrue(torch.isneginf(padded[0, 1:]).all())
 
     def _short_rollout(self, policy):
-        from civ5rl.ppo import encode_episode
-
         s = scenario()
         with Battle(s) as battle:
             observation = battle.observe(0)
@@ -265,8 +273,6 @@ class RLTests(unittest.TestCase):
     def test_ppo_backend_matches_serial_gradients_and_adam_step(self):
         # A mismatch here would silently change learning despite successful replay.
         from civ5rl.engine.ppo.backend import BatchedBackend
-        from civ5rl.engine.ppo.core import encode_episode
-
         original = Policy("C")
         episodes = self._short_rollout(original)
         spans = [(0, 1, 5), (1, 0, 3), (2, 1, 2)]
@@ -331,7 +337,8 @@ class RLTests(unittest.TestCase):
 
     def test_cached_replay_uses_current_weights_on_every_pass(self):
         # A silently empty replay plan would invalidate later KL measurements.
-        from civ5rl.engine.ppo.backend import RolloutCache, measure_replay
+        from civ5rl.engine.ppo.cache import RolloutCache
+        from civ5rl.engine.ppo.replay import measure_replay
 
         with torch.random.fork_rng(devices=[]):
             for cpu_labels in (False, True):
@@ -351,10 +358,12 @@ class RLTests(unittest.TestCase):
                 self.assertGreater(updated["max_logp_error"], first["max_logp_error"])
 
     @unittest.skipUnless(torch.cuda.is_available(), "Pinned replay requires CUDA")
+    @mock.patch("civ5rl.engine.ppo.replay_plan.DEFAULT_PREFIX_BLOCK_SIZE", 2)
     def test_pinned_cpu_replay_recomputes_after_weight_updates(self):
         # A stale hidden/output cache silently invalidates the KL rollback gate.
-        from civ5rl.engine.ppo.backend import RolloutCache, measure_replay
-        from civ5rl.engine.ppo.core import encode_episode
+        from civ5rl.engine.ppo.cache import RolloutCache
+        from civ5rl.engine.ppo.replay import measure_replay
+        from civ5rl.engine.ppo.encoding import encode_episode
         from civ5rl.engine.ppo.storage import load_rollout, save_rollout
 
         policy = Policy("C")
@@ -374,12 +383,29 @@ class RLTests(unittest.TestCase):
         first = measure_replay(policy, cached, 2, full_distribution=True)
         self.assertEqual(cached.replay_mode, "host")
         self.assertGreater(cached.pinned_replay_bytes, 0)
+        self.assertEqual(cached.pinned_replay_hits, 0)
+        plan = cached.prepare_replay_plan(2)
+        slots = [part.slots for _, parts in plan.groups for part in parts if part.slots is not None]
+        self.assertTrue(slots)
+        self.assertTrue(all(slot.is_pinned() for slot in slots))
+        # One single-episode part is reused by this new grouping; its other
+        # parts are freshly pinned in the same pass and must not count as hits.
+        measure_replay(policy, cached, 1, full_distribution=True)
+        self.assertEqual(cached.pinned_replay_hits, 1)
+        # Replanning back reuses all host entries, including continuation slots.
+        measure_replay(policy, cached, 2, full_distribution=True)
+        self.assertEqual(cached.pinned_replay_hits, 1 + sum(len(parts) for _, parts in plan.groups))
+        reused_plan = cached.prepare_replay_plan(2)
+        cached_slots = [part.slots for _, parts in reused_plan.groups for part in parts if part.slots is not None]
+        self.assertEqual([x.data_ptr() for x in cached_slots], [x.data_ptr() for x in slots])
+        self.assertTrue(all(slot.is_pinned() for slot in cached_slots))
         with torch.no_grad():
             policy.action[-1].weight.add_(0.1)
         actual = measure_replay(policy, cached, 2, full_distribution=True)
         expected = measure_replay(policy, reference, 2, full_distribution=True)
         self.assertEqual(actual, expected)
         self.assertGreater(actual["full_kl"], first["full_kl"])
+        self.assertEqual(measure_replay(policy, cached, 2, full_distribution=True), expected)
         self.assertGreater(cached.pinned_replay_hits, 0)
         partial = RolloutCache(episodes, "C", "cuda", resident=False, cpu_labels=True)
         partial.enable_pinned_replay(limit_bytes=cached.pinned_replay_bytes // 2)
@@ -393,7 +419,8 @@ class RLTests(unittest.TestCase):
         self.assertEqual(measure_replay(policy, cached, 2, full_distribution=True), expected)
 
     def test_batched_gru_has_no_cross_episode_or_padding_effect(self):
-        from civ5rl.ppo_fast import RolloutCache, prefixes
+        from civ5rl.engine.ppo.cache import RolloutCache
+        from civ5rl.engine.runtime.sequence import prefixes
 
         policy = Policy()
         episodes = self._short_rollout(policy)
@@ -403,8 +430,6 @@ class RLTests(unittest.TestCase):
         batch, _, lengths = cache.batch(spans)
         logits, values, last = policy.forward_sequences(batch, lengths, h)
         offset = 0
-        from civ5rl.engine.ppo.core import encode_episode
-
         standalone = [encode_episode(episode, "C") for episode in episodes]
         for i, (ep, start, stop) in enumerate(spans):
             prefix = prefix_hidden(policy, standalone[ep], start, "cpu")
@@ -547,7 +572,7 @@ class RLTests(unittest.TestCase):
         self.assertAlmostEqual(np.concatenate(adv).std(), 1, places=6)
 
     def test_precision_specific_replay_checks_reject_systematic_drift(self):
-        from civ5rl.ppo_fast import validate_behavior_replay
+        from civ5rl.engine.ppo.replay import validate_behavior_replay
 
         self.assertEqual(
             validate_behavior_replay(2.8e-8, 0.0016, amp_enabled=True, numerics={}),
@@ -562,7 +587,7 @@ class RLTests(unittest.TestCase):
             validate_behavior_replay(0, 0.006, amp_enabled=True, numerics={})
 
     def test_full_distribution_audit_measures_mass_and_rejects_real_drift(self):
-        from civ5rl.ppo_fast import categorical_distance, validate_behavior_replay
+        from civ5rl.engine.ppo.replay import categorical_distance, validate_behavior_replay
 
         p = torch.tensor([[0.999, 0.001, 0], [1, 0, 0]], dtype=torch.float64)
         q = torch.tensor([[0.99900685, 0.00099315, 0], [1, 0, 0]], dtype=torch.float64)
@@ -597,14 +622,28 @@ class RLTests(unittest.TestCase):
             validate_behavior_replay(0, 0, amp_enabled=True, numerics=limits)
 
     def test_behavior_distribution_cannot_replace_chosen_probability(self):
-        from civ5rl.ppo_fast import RolloutCache
+        from civ5rl.engine.ppo.cache import RolloutCache
 
         policy = Policy()
         episodes = self._short_rollout(policy)
         for ep in episodes:
             ep["old_log_probs"] = [np.full(len(a), -np.log(len(a)), np.float32) for a in ep["actions"]]
-        with self.assertRaisesRegex(ValueError, "chosen logp"):
-            RolloutCache(episodes, "C", "cpu")
+        placements = [(False, False), (False, True), (True, False)]
+        for resident, cpu_labels in placements:
+            with self.subTest(resident=resident, cpu_labels=cpu_labels):
+                with self.assertRaisesRegex(ValueError, "chosen logp"):
+                    RolloutCache(episodes, "C", "cpu", resident=resident, cpu_labels=cpu_labels)
+
+        for ep in episodes:
+            ep["old_logp"] = [float(row[0]) for row in ep["old_log_probs"]]
+        expected = torch.tensor(
+            np.log(np.exp(episodes[0]["old_log_probs"][0], dtype=np.float64).sum()),
+            dtype=torch.float64,
+        )
+        for resident, cpu_labels in placements:
+            cache = RolloutCache(episodes, "C", "cpu", resident=resident, cpu_labels=cpu_labels)
+            normalizers = cache.labels["behavior_log_normalizer"]
+            torch.testing.assert_close(normalizers, expected.expand_as(normalizers), atol=1e-14, rtol=0)
 
     def test_audit_migration_rejects_learning_model_and_environment_changes(self):
         from civ5rl.migration import validate_audit_migration
@@ -664,7 +703,7 @@ class RLTests(unittest.TestCase):
 
     def test_side1_draw_reward_uses_final_live_units(self):
         from civ5rl.core.env import SIDE1_NONLEAD_DRAW_REWARD, learner_outcome
-        from civ5rl.engine.ppo.objective import episode_returns
+        from civ5rl.engine.ppo.targets import episode_returns
 
         for counts in ((2, 2), (2, 1), (1, 2), (0, 0), (2, 0), (0, 2)):
             for side in (0, 1):

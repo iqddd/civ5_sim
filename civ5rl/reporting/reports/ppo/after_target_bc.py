@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from civ5rl.engine.ppo.adam import expected_counters, uses_grouped_adam
+from civ5rl.protocols.ppo_after_target_bc import expected_counters, uses_grouped_adam
 from civ5rl.provenance.common import read_json
 from civ5rl.provenance.jsonl import read_jsonl
 from civ5rl.reporting.core.fmt import fmt_wdl

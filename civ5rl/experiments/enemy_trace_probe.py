@@ -9,12 +9,12 @@ import torch
 from civ5rl.core.context import context_from_spec
 from civ5rl.core.observation import ObservationEncoder, public_decision_actions
 from civ5rl.core.schema import MAX_MAP_CELLS
-from civ5rl.engine.ppo.enemy_trace import map_columns, trace_anchors
-from civ5rl.engine.ppo.objective import encode_episode
+from civ5rl.protocols.enemy_trace import map_columns, trace_anchors
+from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.experiments.hidden_enemy_corpus import geometry
 from civ5rl.experiments.map_pool_diagnostics import load_policy, paired_estimate, read_states
-from civ5rl.experiments.ppo.after_target_bc.diagnostic import pilot_report
+from civ5rl.reporting.reports.ppo.pilot import pilot_report
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5sim import Action, Battle
 

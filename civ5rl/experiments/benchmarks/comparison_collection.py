@@ -30,12 +30,14 @@ from civ5rl.engine.runtime.storage import pack_verified
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.experiments.benchmarks.comparison_measurement import timed_match
 from civ5rl.experiments.benchmarks.comparison_services import ProcessInferenceExecutor
-from civ5rl.experiments.comparison.match import match_task
-from civ5rl.experiments.comparison.queue import CollectionExecutor, Scheduler, two_stage_label
-from civ5rl.experiments.comparison.rollout_collection import KIND as COLLECTION_KIND
-from civ5rl.experiments.comparison.rollout_collection import load_config
-from civ5rl.experiments.comparison.rollout_fit import KIND as FIT_KIND
-from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, seed_for, write_json
+from civ5rl.engine.comparison.worker import MatchTask, match_task
+from civ5rl.engine.comparison.executor import CollectionExecutor
+from civ5rl.engine.comparison.scheduler import Scheduler
+from civ5rl.protocols.comparison_rollout import ALTERNATIVES, REPETITIONS, future_seed, two_stage_label
+from civ5rl.experiments.comparison.rollout.collection import KIND as COLLECTION_KIND
+from civ5rl.experiments.comparison.rollout.collection import load_config
+from civ5rl.experiments.comparison.rollout.fit import KIND as FIT_KIND
+from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.reporting.reports.comparison.benchmarks import write_collection_report
 
 
@@ -61,7 +63,7 @@ class SavedForkProtocol:
             raise ValueError("Unsupported saved comparison protocol")
         self.seed_key = "index" if saved["kind"] == COLLECTION_KIND else "id"
         self.seed = saved["config"]["seed"]
-        self.namespace = saved["config"]["namespace"] + "_futures"
+        self.namespace = saved["config"]["namespace"]
         self.parent = None
         self.cases = {}
         self.saved_labels = saved_labels
@@ -86,19 +88,14 @@ class SavedForkProtocol:
         return self.out / f"{record['id']}" / f"{repetition}-{alternative}"
 
     def continuation_task(self, record, repetition, alternative):
-        seed = (
-            seed_for(
-                self.seed, record["episode"], record[self.seed_key], repetition, namespace=self.namespace
-            )
-            or 1
-        )
+        seed = future_seed(self.seed, record["episode"], record[self.seed_key], repetition, self.namespace)
         branch = {
             "source": str(self.scratch / "sources" / str(record["episode"])),
             "command": record["command"],
             "seed": seed,
             "action": record["actions"][alternative],
         }
-        return (
+        return MatchTask(
             self.config,
             self.case(record["episode"]),
             str(self.folder(record, repetition, alternative)),
@@ -216,7 +213,7 @@ def measure_workers(
         started = perf_counter()
         for episode in source_cases:
             case = read_json(scratch / "sources" / str(episode) / "case.json")
-            task = (protocol.config, case, str(matches / "sources" / str(episode)), cfg["parents"][0], None)
+            task = MatchTask(protocol.config, case, str(matches / "sources" / str(episode)), cfg["parents"][0], None)
             futures.append(executor.submit(timed_match, task, "source"))
         for future, client in futures:
             source_seconds.append(future.result())
@@ -272,7 +269,7 @@ def measure_barrier(cfg, source, scratch, out, workers, records, warmup_record, 
     protocol.parent = cfg["parents"][0]
 
     def tasks(record):
-        return [protocol.continuation_task(record, j, a) for j in range(8) for a in (0, 1)]
+        return [protocol.continuation_task(record, j, a) for j in REPETITIONS for a in ALTERNATIVES]
 
     runtime = EvaluationRuntime("cuda", workers, cfg["max_batch"], cfg["wait_seconds"])
     monitor.mark(f"barrier-W{workers}-startup")

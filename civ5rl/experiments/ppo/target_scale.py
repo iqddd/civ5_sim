@@ -12,22 +12,27 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any
 
+import numpy as np
 import psutil
 import torch
 
 from civ5rl.core.model import batch_inputs
 from civ5rl.engine.collection.collector import Collector
-from civ5rl.engine.evaluation.replay import verify_replay
 from civ5rl.engine.ppo.backend import BatchedBackend
-from civ5rl.engine.ppo.core import encode_episode, token_minibatches
+from civ5rl.engine.ppo.core import token_minibatches
+from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.engine.ppo.storage import load_rollout, save_rollout
 from civ5rl.engine.runtime.control import RunLock, TrainingCounters, assert_not_closed
 from civ5rl.experiments._shared.lifecycle import record_experiment_errors
 from civ5rl.experiments.evaluation.matches import evaluate_target_scale as evaluate
+from civ5rl.experiments.evaluation.paired import paired_confirmation
 from civ5rl.experiments.imitation.helpers import assert_equal, isolated_rng
-from civ5rl.experiments.ppo import scale_up as shared
+from civ5rl.experiments.ppo.inherited import InheritedRun, train_inherited
+from civ5rl.experiments.ppo.policy import load_parent
+from civ5rl.experiments.ppo.session import PpoSession
 from civ5rl.protocols.corpus import validate_corpus
 from civ5rl.protocols.ppo_target_scale import (
+    BINS,
     KIND,
     SIZES,
     InvalidDataset,
@@ -44,20 +49,31 @@ from civ5rl.provenance.common import (
     seed_for,
     write_json,
 )
-from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
-from civ5rl.protocols.evaluation_outcomes import collect_paired_outcomes, select_outcome_representatives
+from civ5rl.provenance.ppo import verify_target_scale_results
 from civ5rl.reporting.reports.ppo.target_scale import report, write_invalid_dataset_report
 from civ5sim.engine import UNIT_TYPES, digest
+
+GIB = 1024**3
+CALIBRATION_VRAM_HEADROOM = 2 * GIB
+CALIBRATION_RAM_HEADROOM = 4 * GIB
+CAPACITY_CASE_START = 900_000
+MIXED_CASE_START = 910_000
+LARGEST_ARMY_BIN = len(BINS) - 1
+CALIBRATION_ARMY_SIZE = BINS[LARGEST_ARMY_BIN][1]
+PROBE_MAX_GRADIENT_NORM = 0.5
+DEVELOPMENT_COST_MULTIPLIER = 9
+MATH_CHECK_SPANS = ((0, 2, 7), (1, 1, 11))
 
 
 def math_check(config, out, rollout):
     """Compare CPU-backed and resident PPO on a supplied public fixture."""
-    episodes = load_rollout(rollout)[:2]
-    if len(episodes) != 2 or any(
-        len(episode["chosen"]) < length for episode, length in zip(episodes, (7, 11), strict=True)
+    lengths = [stop for _, _, stop in MATH_CHECK_SPANS]
+    episodes = load_rollout(rollout)[:len(lengths)]
+    if len(episodes) != len(lengths) or any(
+        len(episode["chosen"]) < length for episode, length in zip(episodes, lengths, strict=True)
     ):
-        raise ValueError("Math check needs two episodes of at least seven and eleven decisions")
-    for ep, length in zip(episodes, (7, 11)):
+        raise ValueError(f"Math check requires episode lengths of at least {lengths} decisions")
+    for ep, length in zip(episodes, lengths, strict=True):
         for key in (
             "observations",
             "actions",
@@ -75,7 +91,7 @@ def math_check(config, out, rollout):
     # Re-label the public fixture with this parent's own FP32 distributions;
     # the historical rollout was collected by a different policy.
     configure(config.get("seed", 17), "cpu")
-    reference, _ = shared.load_parent(config)
+    reference, _ = load_parent(config)
     with torch.no_grad():
         for episode in episodes:
             inputs = encode_episode(episode, reference.variant)
@@ -90,19 +106,18 @@ def math_check(config, out, rollout):
             episode["old_value"] = values.numpy().tolist()
     del reference
     outputs = []
+    count = sum(stop - start for _, start, stop in MATH_CHECK_SPANS)
     for streamed in (False, True):
         configure(config.get("seed", 17), "cpu")
-        policy, optimizer = shared.load_parent(config)
+        policy, optimizer = load_parent(config)
         options = deepcopy(config)
         options["performance"].update(cpu_rollout_labels=streamed, resident_rollout=not streamed)
         backend = BatchedBackend(policy, episodes, options, "cpu")
         replay = backend.precheck()
-        spans = [(0, 2, 7), (1, 1, 11)]
-        count = sum(b - a for _, a, b in spans)
         optimizer.zero_grad(set_to_none=True)
-        backend.backward(spans, count, 0)
+        backend.backward(MATH_CHECK_SPANS, count, 0)
         gradients = {name: parameter.grad.clone() for name, parameter in policy.named_parameters()}
-        backend.record_gradient(torch.nn.utils.clip_grad_norm_(policy.parameters(), 0.5))
+        backend.record_gradient(torch.nn.utils.clip_grad_norm_(policy.parameters(), PROBE_MAX_GRADIENT_NORM))
         optimizer.step()
         stats = backend.statistics(count)[0]
         outputs.append((policy.state_dict(), optimizer.state_dict(), gradients, stats, replay))
@@ -113,7 +128,7 @@ def math_check(config, out, rollout):
         {
             "loss_gradients_Adam_equal": True,
             "valid_tokens": count,
-            "nonzero_GRU_prefixes": [2, 1],
+            "nonzero_GRU_prefixes": [start for _, start, _ in MATH_CHECK_SPANS],
             "cpu_ragged_labels": True,
             "stats": outputs[1][3],
         },
@@ -172,7 +187,7 @@ def prepare(config, out):
                     "ppo_target_scale_capacity_v1",
                     split=entry["split"],
                     crop=options.index(entry),
-                    n=13,
+                    n=CALIBRATION_ARMY_SIZE,
                 )
             except InvalidDataset:
                 write_json(out / "capacity-checks.json", capacity)
@@ -239,6 +254,14 @@ class _CalibrationProbe:
     backend: BatchedBackend | None = None
     collector: Collector | None = None
 
+    def release(self, *, keep_rollout=False):
+        self.backend = self.policy = self.optimizer = None
+        if not keep_rollout:
+            self.episodes = None
+            self.collector = None
+        gc.collect()
+        torch.cuda.empty_cache()
+
 
 def _probe_collection_capacity(
     config: dict[str, Any],
@@ -249,7 +272,7 @@ def _probe_collection_capacity(
     probe: _CalibrationProbe,
 ) -> tuple[int, dict[str, Any]]:
     configure(config.get("seed", 17), device)
-    probe.policy, probe.optimizer = shared.load_parent(config, device)
+    probe.policy, probe.optimizer = load_parent(config, device)
     torch.cuda.reset_peak_memory_stats()
     trusted = case_manifest(specs, source=KIND, split="train", namespace="ppo_target_scale_memory_v1")
     with Collector(config, factory, device, out / "preparation-errors") as probe.collector:
@@ -262,9 +285,9 @@ def _probe_collection_capacity(
         )
     free, total = torch.cuda.mem_get_info()
     collection_peak = torch.cuda.max_memory_reserved() + max(0, total - free - torch.cuda.memory_reserved())
-    if total - collection_peak < 2 * 1024**3:
+    if total - collection_peak < CALIBRATION_VRAM_HEADROOM:
         raise MemoryError("Less than 2 GiB VRAM reserve during collection")
-    if psutil.virtual_memory().available < 4 * 1024**3:
+    if psutil.virtual_memory().available < CALIBRATION_RAM_HEADROOM:
         raise MemoryError("Less than 4 GiB available RAM after collection")
     save_rollout(probe.episodes, out / "preparation-rollout", 1)
     return collection_peak, timings
@@ -296,7 +319,9 @@ def _probe_microbatch_vram(
     )
     probe.optimizer.zero_grad(set_to_none=True)
     probe.backend.backward(batch, sum(end - start for _, start, end in batch), 0)
-    torch.nn.utils.clip_grad_norm_(probe.policy.parameters(), 0.5, error_if_nonfinite=True)
+    torch.nn.utils.clip_grad_norm_(
+        probe.policy.parameters(), PROBE_MAX_GRADIENT_NORM, error_if_nonfinite=True,
+    )
     probe.optimizer.step()
     kl = probe.backend.kl()
     probe.backend = None
@@ -329,10 +354,10 @@ def _verify_mixed_rollout_replay(
 ) -> None:
     mixed = [
         factory.case(
-            910000 + index,
+            MIXED_CASE_START + index,
             plan["base"]["worlds"]["training"][index % len(plan["base"]["worlds"]["training"])],
-            (10, 12, 16)[index % 3],
-            index % 3,
+            SIZES[index % len(SIZES)],
+            index % len(BINS),
             index % 2,
             index % 2,
             "ppo_target_scale_mixed_v1",
@@ -381,30 +406,26 @@ def calibrate(config: dict[str, Any], plan: dict[str, Any], out: Path, device: s
         factory = TargetFactory(config, plan["base"])
         specs = [
             factory.case(
-                900000 + index,
+                CAPACITY_CASE_START + index,
                 plan["base"]["worlds"]["training"][index % len(plan["base"]["worlds"]["training"])],
-                16,
-                2,
+                max(SIZES),
+                LARGEST_ARMY_BIN,
                 index % 2,
                 index % 2,
                 "ppo_target_scale_memory_v1",
-                n=13,
+                n=CALIBRATION_ARMY_SIZE,
             )
             for index in range(envs)
         ]
-        probe.episodes = None
         try:
             collection_peak, timings = _probe_collection_capacity(config, out, device, factory, specs, probe)
             for microbatch in _calibration_sizes(requested_microbatch):
                 config["ppo"]["sequences_per_microbatch"] = microbatch
                 config["performance"]["kl_sequences_per_batch"] = microbatch
-                del probe.policy, probe.optimizer
-                gc.collect()
-                torch.cuda.empty_cache()
+                probe.release(keep_rollout=True)
                 configure(config.get("seed", 17), device)
-                probe.policy, probe.optimizer = shared.load_parent(config, device)
+                probe.policy, probe.optimizer = load_parent(config, device)
                 torch.cuda.reset_peak_memory_stats()
-                probe.backend = None
                 try:
                     result = _probe_microbatch_vram(
                         config,
@@ -417,45 +438,37 @@ def calibrate(config: dict[str, Any], plan: dict[str, Any], out: Path, device: s
                     )
                     attempts.append(result)
                     write_json(out / "memory-calibration.json", attempts)
-                    if result["total_vram"] - result["peak_reserved_bytes"] < 2 * 1024**3:
+                    if result["total_vram"] - result["peak_reserved_bytes"] < CALIBRATION_VRAM_HEADROOM:
                         raise torch.OutOfMemoryError("Less than 2 GiB VRAM reserve")
-                    if result["available_ram"] < 4 * 1024**3:
+                    if result["available_ram"] < CALIBRATION_RAM_HEADROOM:
                         raise MemoryError("Less than 4 GiB RAM reserve")
-                    # Mixed-size public history uses unmodified parent weights.
-                    del probe.policy, probe.optimizer, probe.episodes
-                    gc.collect()
-                    torch.cuda.empty_cache()
-                    configure(config.get("seed", 17), device)
-                    probe.policy, probe.optimizer = shared.load_parent(config, device)
-                    _verify_mixed_rollout_replay(config, plan, out, device, factory, probe, envs)
-                    del probe.policy, probe.optimizer, probe.episodes
-                    gc.collect()
-                    torch.cuda.empty_cache()
-                    write_json(out / "resolved-config.json", config)
-                    print(
-                        f"Memory configuration fixed: {envs} envs, microbatch {microbatch}",
-                        flush=True,
-                    )
-                    return config
                 except torch.OutOfMemoryError as error:
-                    del probe.backend
                     attempts.append({"envs": envs, "microbatch": microbatch, "OOM": str(error)})
                     write_json(out / "memory-calibration.json", attempts)
-                    gc.collect()
-                    torch.cuda.empty_cache()
-            raise MemoryError("Backward does not fit with microbatch 1")
+                else:
+                    break
+            else:
+                raise MemoryError("Backward does not fit with microbatch 1")
+            # Verify mixed-size history on the unmodified parent. If this
+            # collection does not fit, retry with fewer environments.
+            probe.release()
+            configure(config.get("seed", 17), device)
+            probe.policy, probe.optimizer = load_parent(config, device)
+            _verify_mixed_rollout_replay(config, plan, out, device, factory, probe, envs)
+            write_json(out / "resolved-config.json", config)
+            print(f"Memory configuration fixed: {envs} envs, microbatch {microbatch}", flush=True)
+            return config
         except (torch.OutOfMemoryError, MemoryError) as error:
             attempts.append({"envs": envs, "collection_or_RAM_error": str(error)})
             write_json(out / "memory-calibration.json", attempts)
-            probe.episodes = None
-            gc.collect()
-            torch.cuda.empty_cache()
+        finally:
+            probe.release()
     raise MemoryError(f"Target-scale workload does not fit {workers} envs / microbatch 1")
 
 
 def initialize(config, plan, out):
     configure(config.get("seed", 17), "cpu")
-    policy, optimizer = shared.load_parent(config)
+    policy, optimizer = load_parent(config)
     experiment = config["experiment"]
     parent_adam_counter = experiment["parent_optimizer_steps"]
     record = {
@@ -530,12 +543,44 @@ def development(config, plan, out, state, shuffle):
             out / "evaluation-cost.json",
             {
                 "baseline_wall_seconds": result["seconds"],
-                "estimated_target_evaluation_seconds": result["seconds"] * 9,
+                "estimated_target_evaluation_seconds": result["seconds"] * DEVELOPMENT_COST_MULTIPLIER,
                 "slices": result["slices"],
                 "uncertainty": "Trajectory length and army composition change CPU planning cost",
             },
         )
     report(config, out)
+
+
+def _verify_resume(session: PpoSession) -> None:
+    out, state, policy, optimizer = session.out, session.state, session.policy, session.optimizer
+    loaded = torch.load(out / state["latest"], map_location="cpu", weights_only=False)
+    assert_equal(policy.state_dict(), loaded["model"])
+    assert_equal(optimizer.state_dict(), loaded["optimizer"])
+    assert_equal(random.getstate(), loaded["python_rng"])
+    assert_equal(np.random.get_state(), loaded["numpy_rng"])
+    assert_equal(torch.get_rng_state(), loaded["torch_rng"])
+    assert_equal(session.shuffle.getstate(), loaded["shuffle_rng"])
+    if str(session.device).startswith("cuda") and loaded["cuda_rng"]:
+        assert_equal(torch.cuda.get_rng_state_all(), loaded["cuda_rng"])
+    write_json(out / "resume-verification.json", {
+        "checkpoint": state["latest"],
+        "model_Adam_RNG_equal": True,
+        "Adam_counters": sorted({int(item["step"]) for item in optimizer.state.values()}),
+        "decisions": state["decisions"],
+        "next_episode": state["next_episode"],
+        "device": str(session.device),
+    })
+
+
+def train(config, plan, out, device):
+    return train_inherited(
+        config, plan, out, device,
+        InheritedRun(
+            factory_type=TargetFactory, evaluate=development,
+            warmup_directory="mixed-preparation-rollout", verify_restore=_verify_resume,
+            observe_resumed_step=True,
+        ),
+    )
 
 
 def finish(config, plan, out):
@@ -545,51 +590,15 @@ def finish(config, plan, out):
     write_json(out / "selected.json", state["best"])
     baseline = evaluate(config, plan, out, "checkpoints/initial.pt", "confirmation")
     candidate = evaluate(config, plan, out, state["best"]["path"], "confirmation")
-    same = baseline["policy_hash"] == candidate["policy_hash"]
-
-    def outcomes(evaluation):
-        directory = out / evaluation["runs"]["argmax"]["cp"]["directory"]
-        results, cases, _ = collect_paired_outcomes(directory, sort=False)
-        return results, cases
-
-    before, cases = outcomes(baseline)
-    after, paired = outcomes(candidate)
-    if cases != paired:
-        raise ValueError("Unpaired target validation")
-    comparison = (
-        None
-        if same
-        else paired_world_bootstrap(
-            before, after, samples=10000, seed=20261103, cases=cases, cases_per_world=16
-        )
+    confirmation = paired_confirmation(
+        out, baseline, candidate, check_duplicates=False, sort=False,
+        pairing_error="Unpaired target validation",
     )
-    write_json(
-        out / "confirmation.json",
-        {
-            "baseline": baseline,
-            "candidate": candidate,
-            "comparison": comparison,
-            "baseline_selected": same,
-        },
-    )
+    write_json(out / "confirmation.json", confirmation)
     small_before = evaluate(config, plan, out, "checkpoints/initial.pt", "small_control")
     small_after = evaluate(config, plan, out, state["best"]["path"], "small_control")
     write_json(out / "small-control.json", {"baseline": small_before, "candidate": small_after})
-    directory = out / candidate["runs"]["argmax"]["cp"]["directory"]
-    chosen = select_outcome_representatives(directory)
-    saved = torch.load(out / state["best"]["path"], map_location="cpu", weights_only=False)
-    counters = {int(v["step"]) for v in saved["optimizer"]["state"].values()}
-    saved_state = saved["state"]
-    expected_counter = saved_state["origin_Adam_counter"] + saved_state["optimizer_steps"]
-    if counters != {expected_counter}:
-        raise ValueError(f"Selected Adam counters differ: {counters} != {expected_counter}")
-    write_json(
-        out / "verification.json",
-        {
-            "selected_Adam_counter": next(iter(counters)),
-            "replays": {kind: verify_replay(path) for kind, path in chosen.items()},
-        },
-    )
+    verify_target_scale_results(out, state["best"]["path"], candidate)
 
 
 def run(phase, config, out, device):
@@ -647,14 +656,7 @@ def run(phase, config, out, device):
                 plan = read_json(out / "manifest.json")
                 if phase in ("train", "run", "resume"):
                     write_json(out / "status.json", {"status": "training"})
-                    shared.train(
-                        config,
-                        plan,
-                        out,
-                        device,
-                        factory_type=TargetFactory,
-                        development_fn=development,
-                    )
+                    train(config, plan, out, device)
                     if read_json(out / "status.json")["status"] == "paused":
                         report(config, out)
                         return

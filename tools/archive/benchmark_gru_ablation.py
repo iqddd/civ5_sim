@@ -20,7 +20,7 @@ from civ5rl.engine.imitation.pipeline import (
     ResidentDemonstrations,
     backward_minibatch_async,
 )
-from civ5rl.engine.ppo.backend import prefixes
+from civ5rl.engine.runtime.sequence import prefixes
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.experiments.imitation.helpers import adam
 from civ5rl.protocols.imitation import load_episode

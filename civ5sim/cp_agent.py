@@ -54,6 +54,22 @@ class CPAgent:
             raise ValueError(f"{self.deprecated_version} is deprecated. Use cpv2.05 or cpv2.06.")
         self.config = SearchConfig() if config is None else config
 
+    # The native planner and map geometry keep their lifetime within the agent.
+    _BRANCH_STATIC = frozenset(("planner", "map", "_neighbors", "config"))
+
+    def capture_branch_state(self):
+        """Copy match-local planning memory, excluding reusable native resources."""
+        return deepcopy({name: value for name, value in vars(self).items() if name not in self._BRANCH_STATIC})
+
+    def restore_branch_state(self, state):
+        """Restore an independent copy into an agent already reset for this match."""
+        if self._BRANCH_STATIC.intersection(state):
+            raise ValueError("Planning state must not replace native resources")
+        for name in set(vars(self)) - self._BRANCH_STATIC - state.keys():
+            delattr(self, name)
+        for name, value in deepcopy(state).items():
+            setattr(self, name, value)
+
     def config_for_army(self, army):
         """Return the planning configuration for a match with this own roster."""
         return self.config

@@ -1,8 +1,8 @@
 """Silent math/selection failures would invalidate counterfactual labels."""
 import unittest
 import torch
-from civ5rl.experiments.comparison.executor import preference,select_forks
-from civ5rl.engine.comparison.training import pair_loss,categorical_kl
+from civ5rl.protocols.comparison_rollout import preference,select_forks
+from civ5rl.engine.comparison.objectives import pair_loss, categorical_kl
 
 class ComparisonTests(unittest.TestCase):
     def test_finalized_prefix_collection_imports_and_restores_training_histories(self):
@@ -14,11 +14,11 @@ class ComparisonTests(unittest.TestCase):
         from types import SimpleNamespace
         from civ5rl.provenance.common import ROOT,read_json,write_json,file_sha256
         from civ5rl.provenance.checkpoint import passport
-        from civ5rl.experiments.comparison.rollout_collection import finalize_collection
-        from civ5rl.experiments.comparison.rollout_fit import prepare_collection_input
+        from civ5rl.experiments.comparison.rollout.collection import finalize_collection
+        from civ5rl.experiments.comparison.rollout.fit import prepare_collection_input
         from civ5rl.engine.comparison.storage import restore_tree
         from civ5rl.engine.comparison.inputs import Histories
-        from civ5rl.experiments.comparison.prefix import SourcePrefixes
+        from civ5rl.engine.comparison.prefix import SourcePrefixes
         from civ5rl.engine.evaluation.executor import EvaluationRuntime
         from civ5rl.core.model import Policy
         from tests.test_combat import scenario,unit
@@ -58,7 +58,7 @@ class ComparisonTests(unittest.TestCase):
             data=read_json(destination/'dataset.json')
             self.assertEqual(len(data['pairs']),1)
             histories=Histories(destination,source_hashes=data['source_hashes'])
-            encoded,_=histories.get(episode)
+            encoded=histories.get(episode)
             self.assertEqual(len(encoded),1)
             self.assertEqual(len(encoded[0].sources),len(actions))
 
@@ -74,7 +74,7 @@ class ComparisonTests(unittest.TestCase):
         from civ5rl.core.observation import ObservationEncoder,ordered_actions
         from civ5rl.engine.evaluation.executor import EvaluationRuntime
         from civ5rl.engine.evaluation.proxy import ProxyAgent
-        from civ5rl.experiments.comparison.prefix import SourcePrefixes
+        from civ5rl.engine.comparison.prefix import SourcePrefixes
         from civ5rl.provenance.common import configure,write_json
         from civ5rl.protocols.memory import flat_map
         from civ5sim import Battle,Action
@@ -102,17 +102,21 @@ class ComparisonTests(unittest.TestCase):
             checkpoint=source/'weights';checkpoint.write_bytes(b'fixed-parent')
             runtime=EvaluationRuntime('cpu').resolve()
             prefixes=SourcePrefixes(policy,checkpoint,runtime)
-            restored,count=prefixes.restore(source,4)
+            restored,count=prefixes.restore_after(source,4)
             self.assertEqual(count,3)
             torch.testing.assert_close(restored,frames[-1],atol=2e-6,rtol=1e-5)
             self.assertEqual(prefixes.prefills,1)
             prefixes.capture(source,frames)
             fresh=SourcePrefixes(policy,checkpoint,runtime)
-            captured,_=fresh.restore(source,4)
+            captured,_=fresh.restore_after(source,4)
             self.assertTrue(torch.equal(captured,frames[-1]));self.assertEqual(fresh.prefills,0)
             with torch.inference_mode():captured.add_(1)
-            again,_=fresh.restore(source,4)
+            again,_=fresh.restore_after(source,4)
             self.assertTrue(torch.equal(again,frames[-1]))
+            before, before_count = fresh.restore_before(source, 4)
+            self.assertEqual(before_count, 2)
+            torch.testing.assert_close(before, frames[-2])
+            self.assertEqual(fresh.restore_before(source, 0), (None, 0))
             # No connection exists: processing the prefix must stay local.
             proxy=ProxyAgent(None,'argmax');proxy.reset_public_state(context,'C2P');proxy.prefix_skip=count
             reference=ObservationEncoder(context,'C2P')
@@ -126,13 +130,13 @@ class ComparisonTests(unittest.TestCase):
             np.testing.assert_array_equal(proxy.encoder.last_visible,reference.last_visible)
             self.assertEqual(proxy.encoder.contacts,reference.contacts)
             write_json(source/'history.json',rows[:-1])
-            with self.assertRaisesRegex(ValueError,'history changed'):fresh.restore(source,4)
+            with self.assertRaisesRegex(ValueError,'history changed'):fresh.restore_after(source,4)
 
     def test_vector_losses_preserve_padding_multiplicity_and_fp64_control(self):
         # Zero padding probabilities must never multiply an infinite log-delta;
         # repeats and independent pair/anchor means must retain their weights.
-        from civ5rl.engine.comparison.training import preference_and_kl,full_kl_rows
-        from civ5rl.engine.comparison.training import DeviceReferences
+        from civ5rl.engine.comparison.objectives import preference_and_kl, full_kl_rows
+        from civ5rl.engine.comparison.reference import DeviceReferences
         lengths=[1,3,5]
         teacher={i:(torch.linspace(-.7,.6,n)/.5).log_softmax(-1) for i,n in enumerate(lengths)}
         raw=torch.tensor([[.2,0,0,0,0],[.3,-.6,.2,0,0],[-.5,.1,.7,-.4,.3]])
@@ -211,7 +215,7 @@ class ComparisonTests(unittest.TestCase):
         from civ5rl.core.model import batch_inputs
         from civ5rl.engine.comparison.inputs import Histories
         from civ5rl.protocols.memory import flat_map
-        from civ5rl.provenance.common import write_json,read_json
+        from civ5rl.provenance.common import write_json
         from civ5sim import Battle,Action
         from tests.test_combat import scenario,unit
         s=scenario(unit(x=0,y=0),unit(side=1,x=1,y=1),terrain=flat_map(2))
@@ -235,18 +239,18 @@ class ComparisonTests(unittest.TestCase):
             store.prepare([(e,1) for e in range(10)])
             for _ in range(2):
                 for episode in range(10):
-                    history,raw=store.get(episode)
-                    self.assertIsNone(raw);self.assertEqual(len(history),2)
+                    history=store.get(episode)
+                    self.assertEqual(len(history),2)
                     for a,b in zip(history,expected):
                         for name in vars(b):
                             import numpy as np
                             np.testing.assert_array_equal(getattr(a,name),getattr(b,name))
-            history,_=store.get(0)
+            history=store.get(0)
             for device in ('cpu',*(['cuda'] if torch.cuda.is_available() else [])):
                 for gpu,pinned in ((0,0),(1024**2,0),(0,1024**2)):
                     packed=Histories(out,limits={0:2},device=device,gpu_bytes=gpu,pinned_bytes=pinned)
                     packed.prepare([(0,1)])
-                    view,_=packed.get(0)
+                    view=packed.get(0)
                     actual=packed.spatial_inputs([view[:1],view[1:]],device)
                     reference=batch_inputs(expected,device,spatial_only=True,compact_units=True)
                     for key in reference:torch.testing.assert_close(actual[key],reference[key],rtol=0,atol=0)
@@ -257,7 +261,7 @@ class ComparisonTests(unittest.TestCase):
             changed=deepcopy(rows)
             for row in changed[:2]:row['observation']['turn']=42
             write_json(out/'sources/0/history.json',changed)
-            fresh=Histories(out,limits={0:2});altered,_=fresh.get(0)
+            fresh=Histories(out,limits={0:2});altered=fresh.get(0)
             self.assertFalse(torch.equal(torch.from_numpy(altered[0].globals),torch.from_numpy(history[0].globals)))
     def test_batched_histories_keep_prefix_boundaries_and_preference_weights(self):
         # Wrong GRU grouping, padding, or loss multiplicity can silently train on
@@ -266,7 +270,8 @@ class ComparisonTests(unittest.TestCase):
         from dataclasses import replace
         from civ5rl.core.model import Policy
         from civ5rl.core.observation import ObservationEncoder,ordered_actions
-        from civ5rl.engine.comparison.training import target_logits,logical_step,reference_distributions
+        from civ5rl.engine.comparison.objectives import logical_step
+        from civ5rl.engine.comparison.reference import target_logits, reference_distributions
         from civ5rl.provenance.common import configure
         from civ5rl.protocols.memory import flat_map
         from civ5sim import Battle
@@ -281,7 +286,7 @@ class ComparisonTests(unittest.TestCase):
         first=[replace(item,previous=item.previous+i*.001) for i in range(130)]
         second=[replace(item,previous=item.previous-i*.003) for i in range(3)]
         class Histories:
-            def get(self,e):return ({1:first,2:second}[e],None)
+            def get(self,e):return {1:first,2:second}[e]
         histories=Histories()
         a=Policy('C2P');a.configure_execution(inverse_routing=True,action_routing=True,maximum_routing=True,attention_backend='compact_fp32')
         b=deepcopy(a)
@@ -291,16 +296,16 @@ class ComparisonTests(unittest.TestCase):
         refs=reference_distributions(a,histories,anchors)
         with torch.no_grad():
             for key in set(anchors):
-                h,_=histories.get(key[0]);z=target_logits(a,h,key[1])
+                h=histories.get(key[0]);z=target_logits(a,h,key[1])
                 torch.testing.assert_close(refs[key],(z/.5).log_softmax(-1),atol=2e-6,rtol=2e-5)
         # Nonzero KL as well as preference gradients; one position appears three times.
         with torch.no_grad():a.action[-1].weight[0,0].add_(.01);b.load_state_dict(a.state_dict())
         for row in pairs:
-            h,_=histories.get(row['episode'])
+            h=histories.get(row['episode'])
             z=target_logits(a,h,row['index'],gradient=True)
             (pair_loss(z,row['better'],row['worse'],row['weight'])/len(pairs)).backward()
         for key in anchors:
-            h,_=histories.get(key[0]);z=target_logits(a,h,key[1],gradient=True)
+            h=histories.get(key[0]);z=target_logits(a,h,key[1],gradient=True)
             (categorical_kl(refs[key],z)/len(anchors)).backward()
         torch.nn.utils.clip_grad_norm_([p for p in a.parameters() if p.requires_grad],.5)
         optimizer=torch.optim.Adam(b.parameters(),lr=0.)
@@ -310,7 +315,7 @@ class ComparisonTests(unittest.TestCase):
         if torch.cuda.is_available():
             # Calling CoalescedSpatial directly must retain the executor's BF16
             # autocast boundary. A missing boundary silently changes precision.
-            from civ5rl.engine.comparison.training import _encode_histories
+            from civ5rl.engine.comparison.reference import encode_histories
             from civ5rl.core.model import batch_inputs
             p=deepcopy(b).cuda();q=deepcopy(b).cuda()
             for model in (p,q):
@@ -318,7 +323,7 @@ class ComparisonTests(unittest.TestCase):
                 model.spatial_cell_padding=16
             sequences=[first[:16],second]
             inputs=batch_inputs([item for seq in sequences for item in seq],'cuda',spatial_only=True,compact_units=True)
-            expected=p.encode_spatial(inputs);actual=_encode_histories(q,sequences)
+            expected=p.encode_spatial(inputs);actual=encode_histories(q,sequences)
             for x,y in zip(expected,actual):torch.testing.assert_close(y,x,atol=2e-6,rtol=2e-5)
             sum(x.square().mean() for x in expected).backward()
             sum(x.square().mean() for x in actual).backward()
@@ -328,8 +333,8 @@ class ComparisonTests(unittest.TestCase):
     def test_collection_recovers_dataset_publication(self):
         import tempfile
         from pathlib import Path
-        from civ5rl.provenance.common import write_json,read_json
-        from civ5rl.experiments.comparison.rollout_fit import _collect
+        from civ5rl.provenance.common import read_json, write_json
+        from civ5rl.experiments.comparison.rollout.legacy_collection import _collect
         class Budget:
             def elapsed(self):return 7205.
         with tempfile.TemporaryDirectory() as temporary:
@@ -382,7 +387,7 @@ class ComparisonTests(unittest.TestCase):
 
     def test_two_stage_label_matches_one_stage_preference(self):
         import random
-        from civ5rl.experiments.comparison.queue import two_stage_label
+        from civ5rl.protocols.comparison_rollout import two_stage_label
         rng = random.Random(17)
         for _ in range(200):
             winners = {(r, a): rng.choice([0, 1, None]) for r in range(8) for a in (0, 1)}
@@ -402,11 +407,11 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual(two['deltas'], one['deltas'])
 
     def test_selective_proposal_inference_isolates_second_policy(self):
-        from types import SimpleNamespace
         from dataclasses import replace
         from civ5rl.core.model import Policy
         from civ5rl.core.observation import ObservationEncoder, ordered_actions
-        from civ5rl.experiments.comparison.queue import SelectiveProposalInference
+        from civ5rl.engine.comparison.executor import CollectionSession, SelectiveProposalInference
+        from civ5rl.engine.evaluation.inference import AgentMember, EncodedInferenceRequest
         from civ5rl.protocols.memory import flat_map
         from civ5sim import Battle
         from tests.test_combat import scenario, unit
@@ -429,14 +434,14 @@ class ComparisonTests(unittest.TestCase):
         infer = SelectiveProposalInference([p1, p2], 'cpu')
 
         def make_agent(proposal):
-            return SimpleNamespace(
+            return CollectionSession(
                 mode='argmax', temperature=0.5, collect_selection_metrics=False, proposal=proposal,
-                members=[SimpleNamespace(hidden=None), SimpleNamespace(hidden=None)],
+                members=[AgentMember(), AgentMember()],
             )
 
         src = make_agent(True)
         cont = make_agent(False)
-        out = infer.infer_encoded([(src, 'act', encoded), (cont, 'act', encoded_b)])
+        out = infer.infer_encoded([EncodedInferenceRequest(src, 'act', encoded), EncodedInferenceRequest(cont, 'act', encoded_b)])
         self.assertIn('events', out[0])
         self.assertNotIn('events', out[1])
         self.assertIsNotNone(src.members[0].hidden)
@@ -447,8 +452,8 @@ class ComparisonTests(unittest.TestCase):
         # Compare u171/u107 hidden states against isolated single-request runs.
         src_ref = make_agent(True)
         cont_ref = make_agent(False)
-        out_src = infer.infer_encoded([(src_ref, 'act', encoded)])
-        out_cont = infer.infer_encoded([(cont_ref, 'act', encoded_b)])
+        out_src = infer.infer_encoded([EncodedInferenceRequest(src_ref, 'act', encoded)])
+        out_cont = infer.infer_encoded([EncodedInferenceRequest(cont_ref, 'act', encoded_b)])
         self.assertEqual(out[0], out_src[0])
         self.assertEqual(out[1], out_cont[0])
         torch.testing.assert_close(src.members[0].hidden, src_ref.members[0].hidden)

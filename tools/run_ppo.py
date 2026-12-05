@@ -28,7 +28,11 @@ def main(argv=None):
                                           "flank-queue-select", "flank-queue-choices", "flank-queue-battles"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--max-updates", type=int)
+    parser.add_argument(
+        "--max-updates",
+        type=int,
+        help="After target BC: pause at this absolute PPO update count (rollout count for training-only diagnostics)",
+    )
     parser.add_argument("--out", type=Path)
     parser.add_argument("--flank-split", choices=("development", "independent"), default="development")
     parser.add_argument("--describe-partial", action="store_true")
@@ -123,17 +127,17 @@ def main(argv=None):
         print(json.dumps(result, indent=2, allow_nan=False))
         return
     if args.phase == "map-history-battles":
-        from civ5rl.experiments.map_history_battles import diagnostic_series
+        from civ5rl.experiments.map_history.battles import diagnostic_series
         result = diagnostic_series(config, args.out or ROOT / config["output"],
                                    device=args.evaluation_device or "auto", workers=args.evaluation_workers)
         print(json.dumps(result, indent=2))
         return
     if args.phase == "map-history-precheck":
-        from civ5rl.experiments.map_history_probe import precheck
+        from civ5rl.experiments.map_history.probe import precheck
         print(json.dumps(precheck(config), indent=2))
         return
     if args.phase == "map-history-worlds":
-        from civ5rl.experiments.map_history_worlds import prepare
+        from civ5rl.experiments.map_history.worlds import prepare
         if args.game is None:
             parser.error("map-history-worlds requires --game")
         print(json.dumps(prepare(config, args.game), indent=2))
@@ -193,11 +197,13 @@ def main(argv=None):
     name = modules[kind]
     if name != "after_imitation":
         protocol = importlib.import_module("civ5rl.protocols.ppo_" + name)
-        config = protocol.load_config(ROOT / args.config)
+        if not (name == "after_target_bc" and args.phase == "report"):
+            config = protocol.load_config(ROOT / args.config)
     if args.phase in ("prepare-carrier", "pilot-report", "pilot-budget"):
         if not config.get("experiment", {}).get("three_opponent_evaluation") or args.out is None:
             parser.error("CPv2 pilot tools require the CPv2 configuration and --out")
-        from civ5rl.experiments.ppo.after_target_bc.diagnostic import pilot_report, prepare_carrier, stage2_budget
+        from civ5rl.experiments.benchmarks.ppo_carrier import prepare_carrier
+        from civ5rl.reporting.reports.ppo.pilot import pilot_report, stage2_budget
 
         if args.phase == "prepare-carrier":
             result = prepare_carrier(config, args.out)

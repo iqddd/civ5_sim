@@ -9,10 +9,10 @@ import torch
 
 from civ5rl.core.model import batch_inputs
 from civ5rl.engine.ppo.adam import check_group_eps
-from civ5rl.engine.ppo.objective import encode_episode
+from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.experiments.map_pool_diagnostics import load_policy
-from civ5rl.experiments.ppo.after_target_bc.diagnostic import pilot_report
+from civ5rl.reporting.reports.ppo.pilot import pilot_report
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.identity import policy_hash
 from civ5rl.provenance.jsonl import read_jsonl

@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 import torch
 
-from civ5rl.engine.comparison.control import ComparisonTrainingState, initial_state, run_updates
+from civ5rl.engine.comparison.control import ControlEvaluation, StepFitState, initial_state, run_updates as run_controlled_updates
 from civ5rl.engine.runtime.transactions import cpu_snapshot
 from civ5rl.provenance.rng import capture_rng, restore_rng
 
@@ -16,6 +16,18 @@ class Budget:
 
     def expired(self):
         return self.ended
+
+
+def run_updates(policy, optimizer, state, anchors, options, budget, save, update, measure):
+    class Objective:
+        def update(self, selected):
+            return update(selected)
+
+        def measure(self):
+            value = measure()
+            return value if isinstance(value, ControlEvaluation) else ControlEvaluation(value)
+
+    run_controlled_updates(policy, optimizer, state, anchors, options, budget, save, Objective())
 
 
 class ControlTests(unittest.TestCase):
@@ -74,7 +86,7 @@ class ControlTests(unittest.TestCase):
         # logits; a plausible but misnormalized loss can silently spoil a run.
         from civ5rl.core.model import Policy
         from civ5rl.engine.comparison.heads import HeadFeatures
-        from civ5rl.engine.comparison.training import categorical_kl,pair_loss
+        from civ5rl.engine.comparison.objectives import categorical_kl, pair_loss
         torch.manual_seed(11)
         policy=Policy('C2P')
         for name,p in policy.named_parameters():p.requires_grad_(name.startswith(('action.','attack_preview.')))
@@ -113,20 +125,20 @@ class ControlTests(unittest.TestCase):
         def update(selected):
             opt.zero_grad();(-model.weight.sum()).backward();opt.step();return {}
         def measure():
-            return (0. if state.steps==0 else .02), {'preferred':state.attempts}
+            return ControlEvaluation(0. if state.steps==0 else .02, {'preferred':state.attempts})
         run_updates(model,opt,state,anchors,options,Budget(),lambda:None,update,measure)
-        self.assertEqual(state.metadata['learning'],{'preferred':1})
+        self.assertEqual(state.learning,{'preferred':1})
         self.assertEqual(state.history[0]['learning'],{'preferred':1})
         self.assertNotIn('learning',state.history[1])
 
     def test_learning_distinguishes_pair_preference_argmax_and_parent_confirmation(self):
         # Better than the paired action need not mean best among all legal ones.
-        from civ5rl.engine.comparison.heads import learning_metrics
+        from civ5rl.engine.comparison.heads import PairEvaluation, learning_metrics
         pairs=[dict(episode=1,index=i,better=1 if i!=1 else 0) for i in range(3)]
         original={(1,i):0 for i in range(3)}
-        baseline=dict(pairs=[(0,-.5,.7),(0,.2,.3),(0,0.,.4)],
+        baseline=dict(pairs=[PairEvaluation(0,-.5,.7),PairEvaluation(0,.2,.3),PairEvaluation(0,0.,.4)],
                       choices={(1,0):0,(2,0):0})
-        current=dict(pairs=[(2,.5,.2),(1,-.2,.5),(0,0.,.4)],
+        current=dict(pairs=[PairEvaluation(2,.5,.2),PairEvaluation(1,-.2,.5),PairEvaluation(0,0.,.4)],
                      choices={(1,0):2,(2,0):1})
         result=learning_metrics(pairs,original,baseline,current,[(1,0),(2,0)])
         alternative=result['pairs']['alternative']
@@ -212,7 +224,7 @@ class ControlTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'lost process'):
             run_updates(model,opt,state,anchors,options,Budget(),save,interrupted,lambda:0.)
         model.load_state_dict(saved['model']);opt.load_state_dict(saved['optimizer']);restore_rng(saved['rng'])
-        state=ComparisonTrainingState.from_checkpoint_dict(saved['state'])
+        state=StepFitState.from_checkpoint_dict(saved['state'])
         def resumed(selected):
             nonlocal calls
             calls+=1;randomness.append(float(torch.rand(())))

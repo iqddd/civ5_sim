@@ -10,7 +10,8 @@ from time import perf_counter
 import numpy as np
 import torch
 
-from civ5rl.engine.ppo.backend import RolloutCache, measure_replay, ppo_replay_forward
+from civ5rl.engine.ppo.cache import RolloutCache
+from civ5rl.engine.ppo.replay import measure_replay, ppo_replay_forward
 from civ5rl.engine.ppo.core import update
 from civ5rl.engine.ppo.storage import save_rollout
 from civ5rl.engine.runtime import is_int_at_least

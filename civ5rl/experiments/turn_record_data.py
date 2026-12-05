@@ -8,8 +8,8 @@ import torch
 from civ5rl.core.context import context_from_spec
 from civ5rl.core.model import batch_inputs
 from civ5rl.core.observation import ObservationEncoder, public_decision_actions
-from civ5rl.engine.ppo.enemy_trace import map_columns
-from civ5rl.engine.ppo.objective import encode_episode
+from civ5rl.protocols.enemy_trace import map_columns
+from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.provenance.common import ROOT, file_sha256, read_json
 from civ5sim import Action, Battle

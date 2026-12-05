@@ -164,7 +164,8 @@ def episodes(task, config):
 @torch.no_grad()
 def cache(task, parent, child, config):
     from civ5rl.core.model import _public_keys, batch_inputs
-    from civ5rl.engine.ppo.objective import encode_episode, episode_returns
+    from civ5rl.engine.ppo.encoding import encode_episode
+    from civ5rl.engine.ppo.targets import episode_returns
 
     data = {s: [] for s in ("train", "validation", "test")}
     for split, ep in episodes(task, config):

@@ -14,9 +14,11 @@ from time import perf_counter
 import numpy as np
 import torch
 
-from civ5rl.engine.ppo.adam import grouped_optimizer, optimizer_for, uses_grouped_adam
+from civ5rl.engine.ppo.adam import optimizer_for
+from civ5rl.protocols.ppo_after_target_bc import grouped_optimizer, uses_grouped_adam
 from civ5rl.engine.ppo.backend import BatchedBackend, spatial_training_graphs_requested
-from civ5rl.engine.ppo.core import encode_episode, update
+from civ5rl.engine.ppo.encoding import encode_episode
+from civ5rl.engine.ppo.core import update
 from civ5rl.engine.ppo.metrics import ADAPTIVE_KL, StepReplay
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.engine.runtime.telemetry import CompilationClock

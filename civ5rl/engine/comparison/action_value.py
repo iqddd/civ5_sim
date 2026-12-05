@@ -7,51 +7,15 @@ first four paired futures, avoiding the collection's outcome-dependent extension
 
 from __future__ import annotations
 
-import hashlib
-
 import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional as F
 
 from civ5rl.core.schema import ACTION_INPUT_DIM, ATTACK_PREVIEW_DIM, HEX_DIM
-from civ5rl.engine.runtime import is_int_at_least
+from civ5rl.protocols.comparison_stats import equal_world_bootstrap, world_means
 
 HEAD_WIDTHS = (ACTION_INPUT_DIM + ATTACK_PREVIEW_DIM, 128, 1)
-DEFAULT_WORLD_COUNTS = (33, 12, 12)
-SPLIT_NAMESPACE = "c2p_action_value_split_v1"
-
-
-def validate_world_counts(counts):
-    if (
-        not isinstance(counts, (list, tuple))
-        or len(counts) != 3
-        or any(not is_int_at_least(count) for count in counts)
-    ):
-        raise ValueError("Expected three positive world counts")
-
-
-def split_worlds(worlds, *, seed=17, world_counts=None):
-    """Hash-sort unique worlds independently of input order and split by count."""
-    worlds = set(worlds)
-    if not is_int_at_least(seed, 0):
-        raise ValueError("World split seed must be a nonnegative integer")
-    if world_counts is None:
-        held_out = max(1, round(len(worlds) * DEFAULT_WORLD_COUNTS[1] / sum(DEFAULT_WORLD_COUNTS)))
-        world_counts = (len(worlds) - 2 * held_out, held_out, held_out)
-    validate_world_counts(world_counts)
-    if sum(world_counts) != len(worlds):
-        raise ValueError("World counts must cover the distinct training worlds")
-    ordered = sorted(
-        worlds,
-        key=lambda w: hashlib.sha256(f"{SPLIT_NAMESPACE}|{seed}|{w}".encode()).hexdigest(),
-    )
-    training, selection, _ = world_counts
-    return {
-        "training": ordered[:training],
-        "selection": ordered[training : training + selection],
-        "confirmation": ordered[training + selection :],
-    }
 
 
 def make_head(device="cuda"):
@@ -117,7 +81,7 @@ def world_scores(logits, first_wins, worlds):
     # from floating-point saturation. True logit ties retain the parent action.
     choose = (logits[:, 1] > logits[:, 0]).astype(np.int64)
     values = np.column_stack((rates[np.arange(len(rates)), choose], rates))
-    return np.stack([values[np.asarray(worlds) == w].mean(0) for w in sorted(set(worlds))])
+    return world_means(values, worlds)[0]
 
 
 def utility(scores):
@@ -146,8 +110,7 @@ def summarize(logits, first_wins, worlds, *, scores=None):
 
 def bootstrap(scores, samples=10000, seed=20261103):
     scores = np.asarray(scores, dtype=np.float64)
-    indices = np.random.Generator(np.random.PCG64(seed)).integers(0, len(scores), (samples, len(scores)))
-    means = scores[indices].mean(1)
+    means = equal_world_bootstrap(scores, samples=samples, seed=seed)
     draws = means[:, 0] - np.maximum(means[:, 1], means[:, 2])
     low, high = np.quantile(draws, [0.025, 0.975])
     g = utility(scores)

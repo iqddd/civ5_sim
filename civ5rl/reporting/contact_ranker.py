@@ -5,6 +5,7 @@ from collections import Counter
 import numpy as np
 
 from civ5rl.core.env import learner_outcome
+from civ5rl.protocols.comparison_stats import equal_world_bootstrap
 
 
 def confirmation_stats(records, rates, mask, probabilities, choices):
@@ -58,8 +59,7 @@ def development_stats(pairs):
     if len(base) != 512:
         raise ValueError("Expected 512 paired matches per Development opponent")
     worlds = np.array([np.mean(group) for group in by_world.values()])
-    draws = np.random.default_rng(20261103).integers(len(worlds), size=(10_000, len(worlds)))
-    ci95 = np.quantile(worlds[draws].mean(1), [0.025, 0.975]).tolist()
+    ci95 = np.quantile(equal_world_bootstrap(worlds), [0.025, 0.975]).tolist()
     active = sum(x["eligible"] for x in head)
     return dict(
         wdl={

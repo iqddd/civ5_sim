@@ -1,8 +1,9 @@
 import unittest
 
 import torch
+from tests.ppo_backend_fixture import ScriptedBackend
 from civ5rl.engine.ppo.metrics import StepReplay
-from civ5rl.ppo import update
+from civ5rl.engine.ppo.core import update
 
 
 class ReverseRng:
@@ -14,10 +15,11 @@ class ReverseRng:
         order.reverse()
 
 
-class FakeBackend:
+class FakeBackend(ScriptedBackend):
     instance = None
 
     def __init__(self, policy, episodes, config, device, monitor):
+        self.init_target_statistics(episodes, config)
         FakeBackend.instance = self
         self.policy = policy
         self.prefix_seconds = self.backward_seconds = 0.0

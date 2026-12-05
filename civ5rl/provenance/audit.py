@@ -202,9 +202,9 @@ def verify_ppo_ledger(directory, *, offsets=None):
         "stop_kl": threshold,
         "pending_decisions": state.get("decisions", 0) - totals["decisions"],
     }
-    from civ5rl.engine.ppo.adam import uses_grouped_adam
+    from civ5rl.protocols.ppo_after_target_bc import uses_grouped_adam
     if uses_grouped_adam(config):
-        from civ5rl.engine.ppo.adam import expected_counters
+        from civ5rl.protocols.ppo_after_target_bc import expected_counters
         expected = expected_counters(state)
         if state.get("Adam_counters") != expected:
             raise ValueError("Grouped Adam counters differ from preparation + PPO")
@@ -361,22 +361,17 @@ def verify_checkpoint_chain(directory, *, adam_offset=0, parent_checkpoint=None)
             from civ5rl.engine.ppo.adam import check_group_eps
             check_group_eps(value["config"], groups)
         ids = [index for group in groups for index in group["params"]]
-        from civ5rl.engine.ppo.adam import uses_grouped_adam
+        from civ5rl.protocols.ppo_after_target_bc import uses_grouped_adam
         adapting = uses_grouped_adam(value.get("config", {}))
         if adapting:
-            named = dict(policy.named_parameters())
-            from civ5rl.engine.ppo.adam import group_names, parameter_group, separates_value_actions
+            from civ5rl.engine.ppo.adam import named_parameter_lookup
+            from civ5rl.protocols.ppo_after_target_bc import separates_value_actions
+
             separate = separates_value_actions(value.get("config", {}), policy.variant_spec)
-            if [g.get("name") for g in groups] != group_names(policy.variant_spec, separate_value_actions=separate):
-                raise ValueError(f"Adam groups differ: {path}")
-            lookup = {}
-            for group in groups:
-                expected_names = [n for n in named if parameter_group(n, separate_value_actions=separate) == group["name"]]
-                if group.get("parameter_names") != expected_names:
-                    raise ValueError(f"Adam parameter names differ: {path}")
-                lookup.update(zip(group["params"], [named[n] for n in expected_names], strict=True))
-            if len(ids) != len(set(ids)) or len(lookup) != len(named):
-                raise ValueError(f"Incomplete or repeated Adam parameters: {path}")
+            try:
+                lookup = named_parameter_lookup(policy, groups, separate_value_actions=separate)
+            except ValueError as exc:
+                raise ValueError(f"{exc}: {path}") from exc
         elif len(groups) != 1 or ids not in (
             list(range(len(parameters))),
             non_value_ids,
@@ -449,7 +444,7 @@ def verify_checkpoint_chain(directory, *, adam_offset=0, parent_checkpoint=None)
             else None
         )
         if adapting:
-            from civ5rl.engine.ppo.adam import check_counters, expected_counters
+            from civ5rl.protocols.ppo_after_target_bc import check_counters, expected_counters
             check_counters(optimizer, state)
             if state.get("Adam_counters") != expected_counters(state):
                 raise ValueError(f"Grouped Adam state counters differ: {path}")
@@ -1129,7 +1124,7 @@ def _audit_stable(directory):
 
         return audit(directory, comparison_plan)
     if comparison_kind == "rl01.position_value":
-        from civ5rl.experiments.comparison.position_value import audit
+        from civ5rl.provenance.position_value import audit
 
         return audit(directory, comparison_plan)
     if comparison_kind == "rl01.frozen_critic_probe":

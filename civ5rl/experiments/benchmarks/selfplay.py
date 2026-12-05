@@ -16,7 +16,7 @@ import torch
 from civ5rl.engine.collection.collector import Collector
 from civ5rl.engine.collection.opponents import OpponentPool, select_opponent
 from civ5rl.engine.ppo import core
-from civ5rl.engine.ppo.adam import grouped_optimizer
+from civ5rl.protocols.ppo_after_target_bc import grouped_optimizer
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.engine.runtime.telemetry import CompilationClock, ResourceMonitor
 from civ5rl.experiments.benchmarks.profiling import summarize_kineto_trace

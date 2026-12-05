@@ -27,7 +27,7 @@ def source(config):
 
 
 def prepare(config, out, device, game):
-    from civ5rl.experiments.map_history_worlds import prepare as prepare_worlds
+    from civ5rl.experiments.map_history.worlds import prepare as prepare_worlds
 
     parent, corpus = source(config)
     probe = config["experiment"]["map_history_probe"]

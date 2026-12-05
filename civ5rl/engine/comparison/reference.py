@@ -8,10 +8,10 @@ from time import perf_counter
 import torch
 
 from civ5rl.core.model import batch_inputs
-from civ5rl.engine.comparison import PREFERENCE_TEMPERATURE
+from civ5rl.engine.comparison import BPTT_WINDOW_LENGTH, PREFERENCE_TEMPERATURE, SPATIAL_BLOCK
+from civ5rl.engine.comparison.cache import DerivedCache
 from civ5rl.engine.comparison.inputs import History
 from civ5rl.engine.evaluation.runtime import evaluation_precision
-from civ5rl.engine.runtime.transactions import atomic_torch_save
 
 HISTORY_BATCH = 8
 
@@ -62,10 +62,10 @@ def runtime_references(saved, device):
     }
 
 
-def target_logits(policy, history, index, *, gradient=False, block=32):
+def target_logits(policy, history, index, *, gradient=False, block=SPATIAL_BLOCK):
     """Whole current-weight prefix; only final <=128 decisions retain a graph."""
     device = next(policy.parameters()).device
-    boundary = max(0, index + 1 - 128) if gradient else index + 1
+    boundary = max(0, index + 1 - BPTT_WINDOW_LENGTH) if gradient else index + 1
     hidden = None
     with torch.no_grad():
         for start in range(0, boundary, block):
@@ -88,45 +88,61 @@ def target_logits(policy, history, index, *, gradient=False, block=32):
     return logits[0, : len(history[index].sources)]
 
 
+def grouped_rows(rows, cell_count, size, *, flush_full=True, sort_key=None):
+    """Group rows by map size, preserving their order within each group."""
+    groups = {}
+    for row in rows:
+        key = cell_count(row)
+        entries = groups.setdefault(key, [])
+        entries.append(row)
+        if flush_full and len(entries) == size:
+            yield entries
+            groups[key] = []
+    for entries in groups.values():
+        if sort_key is not None:
+            entries.sort(key=sort_key)
+        for start in range(0, len(entries), size):
+            yield entries[start : start + size]
+
+
 def history_groups(histories, keys, size=HISTORY_BATCH):
-    # Maps with different cell counts need not pad one another to the largest map.
-    grouped = {}
-    for key in sorted(dict.fromkeys(map(tuple, keys))):
-        history, _ = histories.get(key[0])
-        cells = len(history[0].cells)
-        entries = grouped.setdefault(cells, [])
-        entries.append((key, history))
-        if len(entries) == size:
-            yield entries
-            grouped[cells] = []
-    for entries in grouped.values():
-        if entries:
-            yield entries
+    keys = sorted(dict.fromkeys(map(tuple, keys)))
+    entries = ((key, histories.get(key[0])) for key in keys)
+    yield from grouped_rows(entries, lambda row: len(row[1][0].cells), size)
+
+
+def spatial_history_inputs(sequences, device, attention_backend):
+    compact = attention_backend == "compact_fp32"
+    first = sequences[0]
+    if isinstance(first, History) and all(
+        isinstance(seq, History) and seq.owner is first.owner for seq in sequences
+    ):
+        inputs = first.owner.spatial_inputs(sequences, device)
+        if not compact:
+            inputs.pop("unit_indices", None)
+        return inputs
+    return batch_inputs(
+        [item for sequence in sequences for item in sequence],
+        device,
+        spatial_only=True,
+        compact_units=compact,
+    )
+
+
+def encode_history_blocks(policy, inputs, chunk=SPATIAL_BLOCK):
+    for start in range(0, len(inputs["cells"]), chunk):
+        yield start, policy.encode_spatial({k: v[start : start + chunk] for k, v in inputs.items()})
 
 
 def encode_histories(policy, sequences):
     device = next(policy.parameters()).device
-    if all(isinstance(seq, History) and seq.owner is sequences[0].owner for seq in sequences):
-        inputs = sequences[0].owner.spatial_inputs(sequences, device)
-        if policy.attention_backend != "compact_fp32":
-            inputs.pop("unit_indices")
-    else:
-        items = [item for sequence in sequences for item in sequence]
-        inputs = batch_inputs(
-            items,
-            device,
-            spatial_only=True,
-            compact_units=policy.attention_backend == "compact_fp32",
-        )
+    inputs = spatial_history_inputs(sequences, device, policy.attention_backend)
     if torch.is_grad_enabled() and policy.spatial_batch_size:
         # Use the executor so cell padding and precision match the ordinary path.
         return policy.encode_spatial(inputs, coalesced=True)
     # FP32 full-KL has no mixed-padding setting. Keep its spatial activations
     # bounded too: an entire group of histories is not one attention matrix.
-    encoded = [
-        policy.encode_spatial({k: v[start : start + 32] for k, v in inputs.items()})
-        for start in range(0, len(inputs["cells"]), 32)
-    ]
+    encoded = [row for _, row in encode_history_blocks(policy, inputs)]
     return tuple(torch.cat([row[i] for row in encoded], 0) for i in (0, 1))
 
 
@@ -177,6 +193,16 @@ def reference_distributions(policy, histories, anchors, *, logits_batches=refere
     return result
 
 
+def reference_runtime_identity(device, attention_backend, *, cpu_gpu=None, cuda_device=None):
+    """Common runtime fields, retaining each cache format's CPU marker."""
+    device = torch.device(device)
+    return {
+        "torch": str(torch.__version__),
+        "gpu": torch.cuda.get_device_name(cuda_device) if device.type == "cuda" else cpu_gpu,
+        "attention_backend": attention_backend,
+    }
+
+
 def prepare_references(parent, histories, anchors, path, *, budget=None):
     started = perf_counter()
     histories.prepare(anchors, device=next(parent.parameters()).device, budget=budget)
@@ -190,27 +216,26 @@ def prepare_references(parent, histories, anchors, path, *, budget=None):
         "anchors": [list(k) for k in anchors],
         "histories": sources,
         "implementation_version": 1,
+        **reference_runtime_identity(next(parent.parameters()).device, parent.attention_backend),
+        # Legacy rollout caches store the torch version object rather than str.
         "torch": torch.__version__,
-        "gpu": torch.cuda.get_device_name() if next(parent.parameters()).is_cuda else None,
         "modes": ["deterministic_fp32_no_tf32", "mixed_bf16_spatial_fp32_gru"],
         "temperature": PREFERENCE_TEMPERATURE,
-        "block": 32,
-        "attention_backend": parent.attention_backend,
+        "block": SPATIAL_BLOCK,
         "history_batch": HISTORY_BATCH,
     }
-    if path.exists():
-        saved = torch.load(path, map_location="cpu", weights_only=False)
-        saved_identity = saved.get("identity", {})
-        # Older reference caches used source-file hashes. Source movement does
-        # not change their tensor semantics; all scientific inputs still match.
-        comparable = dict(saved_identity)
-        old_implementation = comparable.pop("implementation", None)
-        if old_implementation is not None:
+    def identity_matches(saved, expected):
+        # Older reference caches stored the source implementation hash.
+        comparable = dict(saved)
+        if comparable.pop("implementation", None) is not None:
             comparable["implementation_version"] = 1
+        return comparable == expected
+
+    def validate(saved):
         distributions = saved.get("distributions", {})
         expected_keys = set(map(tuple, anchors))
         counts = {key: histories.action_count(*key) for key in expected_keys}
-        valid = comparable == identity and all(
+        return all(
             isinstance(distributions.get(mode), dict)
             and set(distributions[mode]) == expected_keys
             and all(
@@ -222,20 +247,24 @@ def prepare_references(parent, histories, anchors, path, *, budget=None):
             )
             for mode in ("mixed", "fp32")
         )
-        if valid:
-            result = distributions
-            result["_timing"] = {
-                "cache_hit": True,
-                "load_seconds": perf_counter() - started,
-                "cold_seconds": None,
-            }
-            return runtime_references(result, next(parent.parameters()).device)
+
+    cache = DerivedCache(path, identity)
+    saved = cache.read(match_identity=identity_matches, validate=validate)
+    if saved is not None:
+        result = saved["distributions"]
+        result["_timing"] = {
+            "cache_hit": True,
+            "load_seconds": perf_counter() - started,
+            "cold_seconds": None,
+        }
+        return runtime_references(result, next(parent.parameters()).device)
+
     result = {}
     with evaluation_precision():
         for mixed in (False, True):
-            parent.enable_amp(mixed, spatial_batch_size=32 if mixed else 0)
+            parent.enable_amp(mixed, spatial_batch_size=SPATIAL_BLOCK if mixed else 0)
             result["mixed" if mixed else "fp32"] = reference_distributions(parent, histories, anchors)
     seconds = perf_counter() - started
-    atomic_torch_save({"identity": identity, "distributions": result}, path)
+    cache.publish({"distributions": result})
     result["_timing"] = {"cache_hit": False, "load_seconds": None, "cold_seconds": seconds}
     return runtime_references(result, next(parent.parameters()).device)

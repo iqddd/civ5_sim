@@ -13,26 +13,16 @@ import torch
 
 from civ5rl.engine.collection.collector import Collector
 from civ5rl.engine.collection.opponents import OpponentPool
-from civ5rl.engine.ppo.adam import (
-    check_counters,
-    grouped_optimizer,
-    optimizer_for,
-    uses_grouped_adam,
-)
+from civ5rl.engine.ppo.adam import optimizer_for
+from civ5rl.engine.ppo.backend import pinned_replay_enabled
 from civ5rl.engine.ppo.storage import load_rollout
-from civ5rl.engine.runtime.budget import (
-    DeadlineBudget,
-    deadline_reached,
-)
 from civ5rl.engine.runtime.control import (
-    TrainingCounters,
     pause_due,
     target_bc_evaluation_due,
 )
 from civ5rl.engine.runtime.sequence import DEFAULT_PINNED_REPLAY_BYTES
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.experiments.ppo.after_target_bc.boundary import (
-    ActiveClock,
     RolloutBoundary,
     heal_interrupted_update,
 )
@@ -41,14 +31,27 @@ from civ5rl.experiments.ppo.after_target_bc.evaluation import development
 from civ5rl.experiments.ppo.after_target_bc.initialization import make_policy
 from civ5rl.experiments.ppo.after_target_bc.phases import (
     _commit_ppo_rollout,
-    _PpoTrainingSession,
     _step_collect_phase,
     _step_critic_phase,
     _step_ppo_phase,
-    skipped_metrics,
 )
 from civ5rl.experiments.ppo.checkpoints import prune_checkpoints
-from civ5rl.protocols.ppo_after_target_bc import KIND
+from civ5rl.experiments.ppo.session import (
+    ActiveClock,
+    Phase,
+    PpoSession,
+    RolloutOutcome,
+    initialize_counters,
+    run_rollouts,
+    skipped_metrics,
+)
+from civ5rl.protocols.ppo_after_target_bc import (
+    KIND,
+    TargetBcProgress,
+    check_counters,
+    grouped_optimizer,
+    uses_grouped_adam,
+)
 from civ5rl.protocols.ppo_target_scale import TargetFactory
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import (
@@ -73,12 +76,12 @@ class _CollectionRuntime:
     inference_processes: int
 
 
-def _recover_due_evaluation(session: _PpoTrainingSession) -> None:
+def _recover_due_evaluation(session: PpoSession) -> None:
     """Recover an evaluation only at its original committed policy boundary."""
     config, plan, out, state = session.config, session.plan, session.out, session.state
     policy, shuffle, clock = session.policy, session.shuffle, session.clock
     due = target_bc_evaluation_due(config, state, current_policy_hash=policy_hash(policy.state_dict()))
-    if state["phase"] != "collect":
+    if session.phase is not Phase.COLLECT:
         ledger = out / "updates.jsonl"
         committed = read_jsonl(ledger) if ledger.exists() else []
         previous = {
@@ -115,7 +118,7 @@ def _recover_due_evaluation(session: _PpoTrainingSession) -> None:
 
 
 def _load_validated_collection_runtime(
-    config: dict[str, Any], out: Path, runtime_path: Path | str | None
+    config: dict[str, Any], out: Path, runtime_path: Path | str | None, device: str | torch.device
 ) -> _CollectionRuntime:
     # Runtime capacity can change rollout boundaries; record it separately.
     if runtime_path is None and config.get("self_play", {}).get("enabled"):
@@ -153,6 +156,7 @@ def _load_validated_collection_runtime(
         or not 1 <= reply_size <= (num_envs + collection_workers - 1) // collection_workers
     ):
         raise ValueError("Runtime workers/reply size must fit the environment count")
+    pinned_replay = pinned_replay_enabled(config.get("performance", {}), device, requested=True)
     write_json(
         out / "runtime.json",
         {
@@ -162,7 +166,8 @@ def _load_validated_collection_runtime(
             "worker_reply_size": reply_size,
             "runtime_config": str(runtime_path) if runtime_path else None,
             "runtime_config_sha256": file_sha256(runtime_path) if runtime_path else None,
-            "ppo_pinned_replay": True,
+            "ppo_pinned_replay_eligible": pinned_replay,
+            "ppo_pinned_replay": False,
             "pinned_replay_limit_bytes": DEFAULT_PINNED_REPLAY_BYTES,
             "collection_scheduler": scheduler,
             "inference_processes": processes,
@@ -182,6 +187,19 @@ def _load_validated_collection_runtime(
     )
 
 
+def _record_replay_runtime(out: Path, metrics: dict[str, Any]) -> None:
+    if "effective_pinned_replay" not in metrics:
+        return
+    path = out / "runtime.json"
+    runtime = read_json(path)
+    observed = {
+        "ppo_pinned_replay": metrics["effective_pinned_replay"],
+        "ppo_replay_mode": metrics.get("replay_mode"),
+    }
+    if any(runtime.get(key) != value for key, value in observed.items()):
+        write_json(path, {**runtime, **observed})
+
+
 def train(
     config: dict[str, Any],
     plan: dict[str, Any],
@@ -192,8 +210,7 @@ def train(
 ) -> None:
     state = read_json(out / "state.json")
     heal_interrupted_update(out, state)
-    counters = TrainingCounters.from_dict(state, protocol=KIND)
-    state.update(counters.to_state_dict(protocol=KIND))
+    counters = initialize_counters(state, KIND)
     state.setdefault("updates", counters.rollouts_with_accepted_steps)
     boundary = RolloutBoundary.from_state(state)
     boundary.validate_sufficiency(out)
@@ -216,8 +233,6 @@ def train(
             check_counters(optimizer, restored)
             # A value-only capsule, if present, is restored by adapt_critic below.
             state["critic_progress"] = restored.get("critic_progress", {})
-        if restored.get("pending_update"):
-            heal_interrupted_update(out, restored)
         for key in (
             "phase",
             "latest",
@@ -236,7 +251,7 @@ def train(
         ):
             if key in restored and key in state and restored[key] != state[key]:
                 raise ValueError(f"Saved checkpoint and state disagree on {key}")
-        session = _PpoTrainingSession(
+        session = PpoSession(
             config,
             plan,
             out,
@@ -250,18 +265,27 @@ def train(
         )
         del optimizer
         diagnostic = config["experiment"].get("diagnostic_training_only", False)
+
         def bounded_work_done():
-            key = "rollouts" if diagnostic else "updates"
-            return max_updates is not None and state[key] >= max_updates and state["phase"] == "collect"
+            return session.phase is Phase.COLLECT and TargetBcProgress.from_state(state).limit_reached(
+                max_updates, diagnostic=diagnostic,
+            )
+
+        def pause_for_max_updates():
+            write_json(out / "status.json", {"status": "paused", "reason": "max_updates"})
+            return True
 
         if not diagnostic:
             _recover_due_evaluation(session)
         else:
             record_post_r3(session)
-        if pause_due(out, "update", state["updates"], at_boundary=state["phase"] == "collect"):
+        if pause_due(out, "update", state["updates"], at_boundary=session.phase is Phase.COLLECT):
             write_json(out / "status.json", {"status": "paused", "checkpoint": state["latest"]})
             return
         if state["stop_reason"]:
+            return
+        if bounded_work_done():
+            pause_for_max_updates()
             return
         factory = TargetFactory(
             config,
@@ -272,7 +296,7 @@ def train(
                 else None
             ),
         )
-        runtime = _load_validated_collection_runtime(config, out, runtime_path)
+        runtime = _load_validated_collection_runtime(config, out, runtime_path, device)
         options = dict(cpu_workers=runtime.workers, reply_size=runtime.reply_size, num_envs=runtime.num_envs,
                        collection_scheduler=runtime.scheduler, inference_min_batch=runtime.inference_min_batch,
                        inference_wait_seconds=runtime.inference_wait_seconds, record_hidden=False)
@@ -295,43 +319,34 @@ def train(
             monitor.capture_cuda_oom(policy),
         ):
             checked_final_evaluation = False
-            while not state["stop_reason"]:
-                critic_started = perf_counter() if state["phase"] == "critic" else None
-                if bounded_work_done():
-                    write_json(
-                        out / "status.json",
-                        {"status": "paused", "reason": "max_updates"},
-                    )
-                    return
-                deadline = DeadlineBudget(lambda: clock.deadline(config))
-                if deadline_reached(deadline):
-                    state["stop_reason"] = "active_time_limit"
-                    break
-                if pause_due(
-                    out,
-                    "update",
-                    state["updates"],
-                    at_boundary=state["phase"] == "collect",
-                ):
+
+            def advance(deadline):
+                nonlocal checked_final_evaluation
+                if pause_due(out, "update", state["updates"], at_boundary=session.phase is Phase.COLLECT):
                     write_json(out / "status.json", {"status": "paused"})
-                    return
-                if state["phase"] == "collect":
+                    return RolloutOutcome.PAUSED
+                critic_started = perf_counter() if session.phase is Phase.CRITIC else None
+                if session.phase is Phase.COLLECT:
                     episodes, critic_started = _step_collect_phase(session, collector, monitor, deadline)
                     if episodes is None:
-                        break
+                        return RolloutOutcome.STOPPED
                 else:
-                    episodes = load_rollout(out / state["pending_rollout"])
+                    episodes = load_rollout(RolloutBoundary.from_state(state).rollout_path(out))
 
-                metrics = skipped_metrics(state["stop_reason"] or "active_time_limit")
+                metrics = skipped_metrics(state["stop_reason"] or "active_time_limit", phased=True)
                 monitor.record_cuda_memory(policy, "before_optimization", rollout=state["rollouts"])
-                if not state["stop_reason"] and state["phase"] == "critic":
+                if not state["stop_reason"] and session.phase is Phase.CRITIC:
                     _step_critic_phase(session, episodes, monitor, deadline, critic_started)
                 metrics = _step_ppo_phase(session, episodes, monitor, deadline, metrics)
+                _record_replay_runtime(out, metrics)
                 del episodes
                 gc.collect()
                 checked_final_evaluation = _commit_ppo_rollout(
                     session, metrics, monitor, factory, opponent_pool
                 )
+                return RolloutOutcome.COMMITTED
+
+            def after_rollout():
                 if diagnostic:
                     record_post_r3(session, monitor)
                 if pause_due(out, "update", state["updates"]):
@@ -339,15 +354,14 @@ def train(
                         out / "status.json",
                         {"status": "paused", "checkpoint": state["latest"]},
                     )
-                    return
+                    return True
                 prune_checkpoints(out, state)
                 clock.progress()
-                if bounded_work_done() and not state["stop_reason"]:
-                    write_json(
-                        out / "status.json",
-                        {"status": "paused", "reason": "max_updates"},
-                    )
-                    return
+                return pause_for_max_updates() if bounded_work_done() and not state["stop_reason"] else False
+
+            completed = run_rollouts(session, advance, after_rollout=after_rollout)
+            if not completed:
+                return
             if not diagnostic and not checked_final_evaluation and policy_hash(policy.state_dict()) not in state["evaluated"]:
                 development(config, plan, out, state, shuffle, clock)
                 monitor.record_cuda_memory(policy, "after_evaluation")

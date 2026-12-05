@@ -7,9 +7,10 @@ from unittest.mock import patch
 
 import numpy as np
 import torch
+from tests.ppo_backend_fixture import OnDemandCache, ScriptedBackend
 
 from civ5rl.config import load_config
-from civ5rl.engine.ppo.backend import measure_replay
+from civ5rl.engine.ppo.replay import measure_replay
 from civ5rl.engine.ppo.core import update
 from civ5rl.engine.ppo.metrics import StepReplay
 from civ5rl.engine.runtime.transactions import AdamSnapshot, require_finite_state
@@ -36,7 +37,7 @@ class ControlledPPOTests(unittest.TestCase):
             def forward_sequences(self, batch, lengths, hidden):
                 return batch["logits"], torch.zeros(sum(lengths)), None
 
-        class Cache:
+        class Cache(OnDemandCache):
             device = "cpu"
             has_behavior_distribution = True
             episodes = [{}]
@@ -44,7 +45,7 @@ class ControlledPPOTests(unittest.TestCase):
             offsets = np.array([0, 3])
             action_counts = np.array([2, 1, 1])
 
-            def batch(self, spans):
+            def batch(self, spans, **kwargs):
                 return (
                     {
                         "logits": torch.tensor([[0.0, 1.0, -1e9], [0.0, -1e9, -1e9], [0.0, -1e9, -1e9]]),
@@ -72,7 +73,7 @@ class ControlledPPOTests(unittest.TestCase):
         c.action_counts = np.ones(3, dtype=int)
         original = c.batch
 
-        def forced(spans):
+        def forced(spans, **kwargs):
             batch, labels, lengths = original(spans)
             batch["logits"][:] = torch.tensor([0.0, -1e9, -1e9])
             batch["action_mask"][:] = torch.tensor([True, False, False])
@@ -149,10 +150,11 @@ class ControlledPPOTests(unittest.TestCase):
         config["optimizer"]["group_lrs"] = {"action_context": 5e-5}
         episodes = [{"chosen": [0, 0, 0], "old_value": [0.0, 0.0, 0.0], "result": {"reward": 1}}]
 
-        class Backend:
+        class Backend(ScriptedBackend):
             prefix_seconds = backward_seconds = 0.0
 
-            def __init__(self, model, *args):
+            def __init__(self, model, episodes, config, *args):
+                self.init_target_statistics(episodes, config)
                 self.model = model
                 self.calls = iter([0.005, 0.02, 0.005])
 
@@ -242,10 +244,11 @@ class ControlledPPOTests(unittest.TestCase):
         # A timeout after Adam must not bypass acceptance and leak an oversized step.
         clock = [0.0]
 
-        class Backend:
+        class Backend(ScriptedBackend):
             prefix_seconds = backward_seconds = 0.0
 
-            def __init__(self, model, *args):
+            def __init__(self, model, episodes, config, *args):
+                self.init_target_statistics(episodes, config)
                 self.model = model
                 self.calls = 0
 

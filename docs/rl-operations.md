@@ -592,6 +592,11 @@ python tools/ctl_rl.py close --run RUN --reason "Research stopped"
 
 Для продолжения используйте `run_ppo.py resume --config CONFIG` либо
 `run_cp_imitation.py resume --config CONFIG`, если протокол поддерживает resume.
+Для after-target-BC PPO `--max-updates N` ставит паузу после достижения общего
+счётчика вызовов PPO, включая вызовы без принятых шагов Adam. В режиме
+`diagnostic_training_only` предел относится к числу собранных роллаутов.
+Это накопленный предел от начала опыта, а не число дополнительных обновлений
+при `resume`. Пауза не прерывает незавершённый rollout.
 
 Продлить активный бюджет:
 

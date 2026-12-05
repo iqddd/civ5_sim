@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
+from civ5rl.protocols.comparison_stats import equal_world_bootstrap
 from civ5rl.provenance.common import file_sha256, read_json
 
 
@@ -72,8 +73,7 @@ def verify_contact_ranker(directory, plan):
         raise ValueError("Invalid confirmation matrix")
     means = scores.mean(0)
     gain = means[0] - means[1:].max()
-    draws = np.random.default_rng(20261103).integers(len(scores), size=(10_000, len(scores)))
-    means = scores[draws].mean(1)
+    means = equal_world_bootstrap(scores)
     ci95 = np.quantile(means[:, 0] - means[:, 1:].max(1), [0.025, 0.975])
     passed = gain >= 0.0075 and ci95[0] > 0
     if (

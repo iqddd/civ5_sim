@@ -3,26 +3,15 @@
 from __future__ import annotations
 
 import json
-import random
-from dataclasses import dataclass
 from functools import partial
-from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, cast
 
-import torch
-
-from civ5rl.core.model import Policy
 from civ5rl.engine.collection.collector import Collector
 from civ5rl.engine.collection.opponents import OpponentPool, maybe_archive_snapshot
-from civ5rl.engine.ppo.adam import (
-    adapts_value,
-    check_counters,
-    optimizer_for,
-    uses_grouped_adam,
-)
+from civ5rl.engine.ppo.adam import optimizer_for
 from civ5rl.engine.ppo.backend import BatchedBackend
-from civ5rl.engine.ppo.core import update
+from civ5rl.engine.ppo.critic import prepare_critic
 from civ5rl.engine.ppo.storage import save_rollout
 from civ5rl.engine.runtime.budget import (
     DeadlineBudget,
@@ -33,49 +22,32 @@ from civ5rl.engine.runtime.telemetry import (
     ResourceMonitor,
 )
 from civ5rl.experiments.imitation.helpers import isolated_rng
-from civ5rl.experiments.ppo.after_target_bc.boundary import ActiveClock, Phase, RolloutBoundary, save_boundary
+from civ5rl.experiments.ppo.after_target_bc.boundary import RolloutBoundary, save_boundary
+from civ5rl.experiments.ppo.after_target_bc.critic_boundary import adapt_critic
 from civ5rl.experiments.ppo.after_target_bc.evaluation import development
-from civ5rl.experiments.ppo.critic import adapt_critic, prepare_critic
+from civ5rl.experiments.ppo.optimization import first_step_observer, run_optimization
 from civ5rl.experiments.ppo.rollout_summary import summarize_rollout
+from civ5rl.experiments.ppo.session import PpoSession
 from civ5rl.protocols.ppo_after_target_bc import (
+    adapts_value,
+    check_counters,
     record_collection,
     record_optimization,
+    uses_grouped_adam,
 )
 from civ5rl.protocols.ppo_target_scale import TargetFactory
 from civ5rl.provenance.common import write_json
 from civ5rl.provenance.identity import policy_hash
-from civ5rl.provenance.jsonl import append_jsonl
 
 if TYPE_CHECKING:
     from civ5rl.core.contracts import Episode
 
 
-def skipped_metrics(reason):
-    return {
-        "PPO_skipped": True,
-        "stop_reason": reason,
-        "optimizer_steps": 0,
-        "attempted_optimizer_steps": 0,
-        "rejected_optimizer_steps": 0,
-    }
-
-
-@dataclass
-class _PpoTrainingSession:
-    config: dict[str, Any]
-    plan: dict[str, Any]
-    out: Path
-    device: str | torch.device
-    state: dict[str, Any]
-    policy: Policy
-    optimizer: torch.optim.Optimizer
-    shuffle: random.Random
-    identity: dict[str, Any]
-    clock: ActiveClock
+PILOT_ENEMY_TRACE_GRADIENT_INTERVAL = 16
 
 
 def _step_collect_phase(
-    session: _PpoTrainingSession,
+    session: PpoSession,
     collector: Collector,
     monitor: ResourceMonitor,
     deadline: DeadlineBudget,
@@ -88,14 +60,8 @@ def _step_collect_phase(
     if state["decisions"] >= config["experiment"]["decisions"]:
         state["stop_reason"] = "decision_limit"
         return None, critic_started
-    monitor.mark("collection", rollout=state["rollouts"] + 1)
-    monitor.record_cuda_memory(policy, "before_collection")
-    episodes, following, timing = collector.collect(
-        policy,
-        None,
-        state["next_episode"],
-        monitor,
-        deadline=deadline,
+    episodes, following, timing = session.collect(
+        collector, monitor, deadline, number=state["rollouts"] + 1, phase_metrics=True,
         # A matched milestone uses the first complete, normal-sized rollout
         # crossing it, just as the reference did inside its longer run.
         max_decisions=(None if config["experiment"].get("matched_control")
@@ -124,11 +90,12 @@ def _step_collect_phase(
         from shutil import copyfile
         for suffix in ("pt", "json"):
             copyfile(out / f"rollouts/latest.{suffix}", out / f"rollouts/second.{suffix}")
-    state["pending_rollout"] = "rollouts/" + artifact["path"]
-    state["phase"] = Phase.PPO.value if state["critic_complete"] else Phase.CRITIC.value
-    state["latest"] = "checkpoints/pending.pt"
+    boundary = RolloutBoundary.from_state(state).stage_rollout(
+        "rollouts/" + artifact["path"], critic_complete=state["critic_complete"],
+    )
+    boundary.apply_to_state(state)
     save_boundary(out, policy, optimizer, state, shuffle, config, identity, clock)
-    RolloutBoundary.from_state(state).validate_sufficiency(out)
+    boundary.validate_sufficiency(out)
     print(
         f"Sampling rollout {state['rollouts']}: {summary}; total={state['decisions']}",
         flush=True,
@@ -137,7 +104,7 @@ def _step_collect_phase(
 
 
 def _step_critic_phase(
-    session: _PpoTrainingSession,
+    session: PpoSession,
     episodes: list[dict[str, Any]],
     monitor: ResourceMonitor,
     deadline: DeadlineBudget,
@@ -156,19 +123,7 @@ def _step_critic_phase(
     with CompilationClock() as compiler:
         compiler.monitor = monitor
         state["critic"] = (
-            adapt_critic(
-                policy,
-                session.optimizer,
-                episodes,
-                config,
-                device,
-                out,
-                state,
-                shuffle,
-                identity,
-                clock,
-                deadline,
-            )
+            adapt_critic(session, episodes, deadline)
             if adapts_value(config)
             else prepare_critic(
                 policy,
@@ -188,21 +143,20 @@ def _step_critic_phase(
         raise RuntimeError("Critic warmup did not finish both epochs")
     state["critic"]["runtime_compilation_seconds"] = sum(b - a for a, b in compiler.intervals)
     state["critic_complete"] = True
-    state["phase"] = Phase.PPO.value
     artifact = save_rollout(episodes, out / "critic-rollout", 1)
-    state["pending_rollout"] = "critic-rollout/" + artifact["path"]
+    boundary = RolloutBoundary.from_state(state).stage_critic_ready("critic-rollout/" + artifact["path"])
+    boundary.apply_to_state(state)
     if not adapts_value(config):
         session.optimizer = optimizer_for(policy, config, device)
         assert not session.optimizer.state
-    state["latest"] = "checkpoints/critic-ready.pt"
     write_json(out / "critic-preparation.json", state["critic"])
     save_boundary(out, policy, session.optimizer, state, shuffle, config, identity, clock)
-    RolloutBoundary.from_state(state).validate_sufficiency(out)
+    boundary.validate_sufficiency(out)
     print("Critic preparation: " + json.dumps(state["critic"]), flush=True)
 
 
 def _step_ppo_phase(
-    session: _PpoTrainingSession,
+    session: PpoSession,
     episodes: list[dict[str, Any]],
     monitor: ResourceMonitor,
     deadline: DeadlineBudget,
@@ -215,7 +169,7 @@ def _step_ppo_phase(
         session.state,
         session.device,
     )
-    policy, optimizer, shuffle = session.policy, session.optimizer, session.shuffle
+    policy, shuffle = session.policy, session.shuffle
     if not state["stop_reason"] and not deadline_reached(deadline):
         if config["experiment"].get("diagnostic_training_only") and state["rollouts"] in (2, 3):
             from civ5rl.experiments.ppo.after_target_bc.diagnostic import record_pre_update
@@ -223,73 +177,20 @@ def _step_ppo_phase(
             with isolated_rng(shuffle):
                 monitor.mark("diagnostic", rollout=state["rollouts"])
                 record_pre_update(policy, episodes, config, out, device, state["rollouts"])
-        monitor.mark("ppo", rollout=state["rollouts"])
-
-        def inspect_step(step: dict[str, Any], optimizer: torch.optim.Optimizer = optimizer) -> None:
-            if (
-                step["accepted"]
-                and step.get("full_kl_checked", True)
-                and not (out / "first-accepted-step.json").exists()
-            ):
-                counters = {int(value["step"]) for value in optimizer.state.values()}
-                expected_counter = (
-                    int(state.get("origin_Adam_counter", 0))
-                    + int(state["optimizer_steps"])
-                    + int(step["committed_accepted_steps"])
-                )
-                if uses_grouped_adam(config):
-                    grouped = check_counters(
-                        optimizer,
-                        state,
-                        int(step["committed_accepted_steps"]),
-                    )
-                elif counters != {expected_counter} or int(step["accepted_step"]) != int(
-                    step["committed_accepted_steps"]
-                ):
-                    raise RuntimeError(
-                        f"First PPO Adam counter differs from committed steps: {counters} != {{{expected_counter}}}"
-                    )
-                write_json(
-                    out / "first-accepted-step.json",
-                    {
-                        **(
-                            {"Adam_counters": grouped}
-                            if uses_grouped_adam(config)
-                            else {"Adam_counter": expected_counter}
-                        ),
-                        "inherited_Adam_counter": state.get(
-                            "origin_Adam_counters",
-                            int(state.get("origin_Adam_counter", 0)),
-                        ),
-                        "committed_accepted_steps": state["optimizer_steps"]
-                        + int(step["committed_accepted_steps"]),
-                        "step": step,
-                    },
-                )
-
-        with CompilationClock() as compiler:
-            compiler.monitor = monitor
-            operation_started = perf_counter()
-            metrics = update(
-                policy,
-                optimizer,
-                cast("list[Episode]", episodes),
-                config,
-                state["decisions"],
-                device,
-                shuffle,
-                monitor=monitor,
-                deadline=deadline,
-                on_step=inspect_step,
-                _backend=partial(BatchedBackend, pinned_replay=True, consume_encoded=True),
-            )
-            operation_ended = perf_counter()
-        metrics["runtime_compilation_seconds"] = sum(b - a for a, b in compiler.intervals)
-        metrics["operation_seconds"] = operation_ended - operation_started
-        metrics["operation_without_compilation_seconds"] = metrics["operation_seconds"] - compiler.seconds(
-            operation_started, operation_ended
+        metrics, _ = run_optimization(
+            session, cast("list[Episode]", episodes), monitor, deadline,
+            decisions=state["decisions"], number=state["rollouts"], phased=True,
+            on_step=first_step_observer(
+                session, phased=True,
+                grouped_counter_check=check_counters if uses_grouped_adam(config) else None,
+            ),
+            backend=partial(
+                BatchedBackend, pinned_replay=True, consume_encoded=True,
+                enemy_trace_gradient_interval=(
+                    PILOT_ENEMY_TRACE_GRADIENT_INTERVAL if config["experiment"].get("pilot_only") else 0
+                ),
+            ),
         )
-        metrics["PPO_skipped"] = False
         record_optimization(state, metrics, config)
     elif not state["stop_reason"]:
         state["stop_reason"] = "active_time_limit"
@@ -297,7 +198,7 @@ def _step_ppo_phase(
 
 
 def _commit_ppo_rollout(
-    session: _PpoTrainingSession,
+    session: PpoSession,
     metrics: dict[str, Any],
     monitor: ResourceMonitor,
     factory: TargetFactory,
@@ -329,9 +230,8 @@ def _commit_ppo_rollout(
         "ppo": metrics,
     }
     # The checkpoint carries the row until the ledger append has completed.
-    state["pending_update"] = row
-    state["phase"] = Phase.COLLECT.value
-    state["latest"] = f"checkpoints/update-{state['rollouts']:04}.pt"
+    boundary = RolloutBoundary.from_state(state).commit_update(row)
+    boundary.apply_to_state(state)
     fingerprint_value: str | None = None
 
     def fingerprint() -> str:
@@ -353,11 +253,8 @@ def _commit_ppo_rollout(
     save_boundary(out, policy, optimizer, state, shuffle, config, identity, clock)
     if opponent_pool is not None and archived is not None:
         opponent_pool.add_archive_snapshot(archived, policy)
-    append_jsonl(out / "updates.jsonl", row)
-    state.pop("pending_update", None)
-    state.pop("pending_rollout", None)
-    write_json(out / "state.json", state)
-    RolloutBoundary.from_state(state).validate_sufficiency(out)
+    boundary.flush_update(out, state, recovery=False)
+    boundary.validate_sufficiency(out)
     write_json(out / "coverage.json", factory.summary())
     print(
         f"Rollout {state['rollouts']}: W/D/L={row['W']}/{row['D']}/{row['L']}; decisions={state['decisions']}; Adam={state['optimizer_steps']}; active={state['active_seconds']:.1f}s; {metrics['stop_reason']}",

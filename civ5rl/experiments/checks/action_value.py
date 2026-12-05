@@ -11,21 +11,20 @@ import torch
 from torch.profiler import ProfilerActivity, profile
 
 from civ5rl.engine.comparison.action_value import (
-    DEFAULT_WORLD_COUNTS,
     HEAD_WIDTHS,
     make_head,
     make_optimizer,
     outcome_loss,
     public_action_vector,
-    split_worlds,
 )
+from civ5rl.protocols.world_splits import DEFAULT_WORLD_COUNTS, split_worlds
 from civ5rl.engine.comparison.action_value_features import FrozenActionFeatures
-from civ5rl.engine.comparison.heads import configure_heads
+from civ5rl.engine.comparison.policy import configure_heads
 from civ5rl.engine.comparison.inputs import Histories
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.engine.runtime.transactions import atomic_torch_save
 from civ5rl.experiments.benchmarks.profiling import top_cuda_operators
-from civ5rl.experiments.comparison.action_value import SHUFFLE_NAMESPACE, evaluate, train
+from civ5rl.experiments.comparison.probes.action_value import SHUFFLE_NAMESPACE, evaluate, train
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 
 

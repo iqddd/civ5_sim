@@ -33,7 +33,7 @@ from civ5rl.engine.runtime.transactions import FrozenParamsCheck, bc_optimizer_s
 from civ5rl.experiments._shared.lifecycle import (
     experiment_run_guard,
 )
-from civ5rl.experiments._shared.provenance_checks import verify_checkpoint_identity
+from civ5rl.provenance.checks import verify_checkpoint_identity
 from civ5rl.experiments.imitation.corpus import (
     collect,
     entry_lookup_key,

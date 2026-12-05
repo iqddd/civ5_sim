@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from civ5rl.protocols.comparison_stats import equal_position_bootstrap
+
 from civ5rl.protocols.evaluation_outcomes import classify_outcome
 from civ5rl.provenance.common import write_json
 
@@ -41,16 +43,15 @@ def crossfit(outcome):
 
 
 def summarise(rows):
-    worlds, index = np.unique([row["world"] for row in rows], return_inverse=True)
-    counts = np.bincount(index)
-    trials = np.random.default_rng(17).integers(len(worlds), size=(10_000, len(worlds)))
-    trial_counts = counts[trials].sum(axis=1)
+    worlds = [row["world"] for row in rows]
     names = ("baseline", "whole_turn", "single_action")
     scores = {name: np.array([row[name] for row in rows]) for name in names}
 
     def estimate(delta):
-        sums = np.bincount(index, weights=delta.mean(axis=1))
-        ci = np.quantile(100 * sums[trials].sum(axis=1) / trial_counts, [0.025, 0.975])
+        draws, _ = equal_position_bootstrap(
+            delta.mean(1), worlds, seed=17, multiplier=100, binned=True,
+        )
+        ci = np.quantile(draws, [0.025, 0.975])
         return dict(pp=100 * float(delta.mean()), ci95=ci.tolist())
 
     comparisons = {}
@@ -69,7 +70,7 @@ def summarise(rows):
         )
     return dict(
         positions=len(rows),
-        worlds=len(worlds),
+        worlds=len(set(worlds)),
         wdl={
             name: {k: int((a == value).sum()) for k, value in OUTCOME_SCORE.items()}
             for name, a in scores.items()

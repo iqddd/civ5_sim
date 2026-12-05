@@ -13,8 +13,8 @@ from civ5rl.core.model import Policy, batch_inputs
 from civ5rl.core.observation import ObservationEncoder, ordered_actions
 from civ5rl.core.preview import load_parent_model
 from civ5rl.engine.runtime.transactions import AdamSnapshot
-from civ5rl.engine.ppo.core import encode_episode
-from civ5rl.engine.ppo.adam import check_counters, grouped_optimizer
+from civ5rl.engine.ppo.encoding import encode_episode
+from civ5rl.protocols.ppo_after_target_bc import check_counters, grouped_optimizer
 from civ5rl.engine.runtime.shared import EncodedSlots
 from civ5rl.experiments.imitation.helpers import assert_equal
 from civ5rl.experiments.ppo.after_target_bc.optimizer import load_initial_optimizer
@@ -160,6 +160,7 @@ class AttackPreviewTests(unittest.TestCase):
         # Cold-started old Adam or shifted action rows silently alter the experiment.
         configure(17, "cpu")
         cfg = load_config(CONFIG)
+        cfg["performance"]["fused_adam"] = True
         parent = Policy("C2")
         old_cfg = deepcopy(cfg)
         old_cfg["model"]["variant"] = "C2"
@@ -176,6 +177,9 @@ class AttackPreviewTests(unittest.TestCase):
         policy = Policy("C2P")
         load_parent_model(policy, saved, cfg)
         adam = load_initial_optimizer(policy, saved, cfg)
+        # Only the new group uses the child setting even on CPU checkpoint preparation.
+        self.assertEqual({group["name"]: group["fused"] for group in adam.param_groups},
+                         {"shared_actor": False, "value": False, "attack_preview": True})
         self.assertNotIn(policy.attack_preview.weight, adam.state)
         initial = scenario(unit(), unit(side=1, x=3))
         with Battle(initial) as battle:

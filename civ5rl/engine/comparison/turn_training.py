@@ -13,7 +13,6 @@ normalization without running a model forward or graph.
 
 from __future__ import annotations
 
-import math
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
 
@@ -22,18 +21,23 @@ from torch.nn import functional as F
 
 from civ5rl.core.distributions import masked_kl_rows
 from civ5rl.core.model import batch_inputs
-from civ5rl.engine.comparison import PREFERENCE_TEMPERATURE
-from civ5rl.engine.comparison import training as shared
-from civ5rl.engine.comparison.inputs import History
+from civ5rl.engine.comparison import BPTT_WINDOW_LENGTH, PREFERENCE_TEMPERATURE, SPATIAL_BLOCK
+from civ5rl.engine.comparison.control import ControlEvaluation
+from civ5rl.engine.comparison.inputs import HistoryKey
+from civ5rl.engine.comparison.objectives import batched_target_logits, full_kl_rows
+from civ5rl.engine.comparison.policy import step_comparison_policy
+from civ5rl.engine.comparison.reference import (
+    encode_history_blocks,
+    grouped_rows,
+    history_groups,
+    spatial_history_inputs,
+)
 from civ5rl.engine.comparison.reference import reference_distributions as collect_reference_distributions
-from civ5rl.engine.runtime.transactions import clip_and_step_checked
+from civ5rl.protocols.comparison_turn import TURN_PAIRS_PER_POSITION
 from civ5sim.engine import digest
 
 NO_GRAD_HISTORY_BATCH = 64
 NO_GRAD_HEAD_BATCH = 128
-BPTT_WINDOW_LENGTH = 128
-
-HistoryKey = tuple[int, int]
 BranchSteps = dict[int, list[tuple[str, int]]]
 
 
@@ -68,6 +72,7 @@ class TurnBatch:
     signs: torch.Tensor
     weights: torch.Tensor
     positions: list[PositionWork] = field(default_factory=list)
+    targets: dict[HistoryKey, int] = field(default_factory=dict)
     branch_steps: BranchSteps | None = None
 
 
@@ -83,6 +88,7 @@ class TurnPreference:
 class PreparedPreferences:
     rows: list[list[TurnPreference]]
     training_observations: set[str]
+    targets: dict[HistoryKey, int] = field(default_factory=dict)
     branch_steps: BranchSteps = field(default_factory=dict)
 
 
@@ -137,7 +143,7 @@ def preference_loss(current, parent, indices, mask, signs, weights):
 def prepare_preferences(histories, positions, *, budget=None):
     """Validate recorded comparisons and retain only targets and diagnostic identities."""
     prepared, observations, branch_steps = [], set(), {}
-    scored = set()
+    scored, observed = {}, set()
     for position in positions:
         if budget is not None and budget.expired():
             raise TimeoutError("Whole-turn preference preparation budget exhausted")
@@ -154,11 +160,14 @@ def prepare_preferences(histories, positions, *, budget=None):
             if win_a - win_b != c["sign"]:
                 raise ValueError("Training outcome differs from verified continuation")
             a, b = histories.comparison_targets(c["a"], c["b"], ra, rb)
+            for key, chosen in (*a.items(), *b.items()):
+                if scored.setdefault(key, chosen) != chosen:
+                    raise ValueError(f"Conflicting chosen actions at {key}")
             if not a and not b:
                 continue
             for episode, index in (*a, *b):
                 branch_max[episode] = max(branch_max.get(episode, -1), index)
-            preferences.append(TurnPreference(a, b, c["sign"], c["repeats"]))
+            preferences.append(TurnPreference(list(a), list(b), c["sign"], c["repeats"]))
         for episode, max_idx in branch_max.items():
             pref = histories.branches[episode]["prefix"]
             rows = records[episode][0]
@@ -166,12 +175,12 @@ def prepare_preferences(histories, positions, *, budget=None):
                 (observation_key(row), row["chosen"]) for row in rows[: max_idx - pref + 1]
             ]
         for episode, index in sorted({k for p in preferences for k in (*p.a, *p.b)}):
-            if (episode, index) not in scored:
+            if (episode, index) not in observed:
                 offset = index - histories.branches[episode]["prefix"]
                 observations.add(branch_steps[episode][offset][0])
-                scored.add((episode, index))
+                observed.add((episode, index))
         prepared.append(preferences)
-    return PreparedPreferences(prepared, observations, branch_steps)
+    return PreparedPreferences(prepared, observations, scored, branch_steps)
 
 
 @dataclass
@@ -278,41 +287,24 @@ def _cell_count(histories, episode):
         branches = getattr(histories, "branches", None) or {}
         if episode in branches and branches[episode]["episode"] in storage.records:
             return int(storage.records[branches[episode]["episode"]]["spatial"]["cells"].shape[1])
-    history, _ = histories.get(episode)
+    history = histories.get(episode)
     return len(history[0].cells)
 
 
 def _history_span(histories, episode, start, stop):
-    history, _ = histories.get(episode)
+    history = histories.get(episode)
     return history[start:stop]
 
 
-def _spatial_inputs(histories, sequences, device, attention_backend):
-    if all(isinstance(seq, History) and seq.owner is histories for seq in sequences):
-        inputs = histories.spatial_inputs(sequences, device)
-        if attention_backend != "compact_fp32":
-            inputs.pop("unit_indices", None)
-        return inputs
-    items = [item for sequence in sequences for item in sequence]
-    return batch_inputs(
-        items,
-        device,
-        spatial_only=True,
-        compact_units=attention_backend == "compact_fp32",
-    )
-
-
 @torch.no_grad()
-def _encode_histories_nograd(policy, histories, sequences, *, target_offsets=None, chunk=32):
+def _encode_histories_nograd(policy, sequences, *, target_offsets=None):
     device = next(policy.parameters()).device
-    inputs = _spatial_inputs(histories, sequences, device, policy.attention_backend)
-    total = len(inputs["cells"])
+    inputs = spatial_history_inputs(sequences, device, policy.attention_backend)
     contexts = []
     xs = [] if target_offsets is not None else None
     cursor = 0
-    for start in range(0, total, chunk):
-        stop = min(start + chunk, total)
-        row_x, row_ctx = policy.encode_spatial({k: v[start:stop] for k, v in inputs.items()})
+    for start, (row_x, row_ctx) in encode_history_blocks(policy, inputs, SPATIAL_BLOCK):
+        stop = start + len(row_ctx)
         contexts.append(row_ctx)
         if xs is not None:
             end = cursor
@@ -361,7 +353,7 @@ def _pack_windows(row_keys, windows, device):
     )
 
 
-def _pack_position_work(preferences, global_slots, step_positions, histories, branch_steps, device):
+def _pack_position_work(preferences, global_slots, step_positions, histories, targets, branch_steps, device):
     position_keys = sorted({key for preference in preferences for key in (*preference.a, *preference.b)})
     trie = _build_trie(histories, position_keys, branch_steps=branch_steps)
     target_nodes = sorted({trie.key_to_node[key] for key in position_keys})
@@ -408,16 +400,19 @@ def _pack_position_work(preferences, global_slots, step_positions, histories, br
         key_target_slots=torch.tensor(
             [target_slots[trie.key_to_node[k]] for k in position_keys], device=device, dtype=torch.long
         ),
-        chosen=torch.tensor([histories.targets[k] for k in position_keys], device=device, dtype=torch.long),
+        chosen=torch.tensor([targets[k] for k in position_keys], device=device, dtype=torch.long),
         key_slots=torch.tensor([global_slots[k] for k in position_keys], device=device, dtype=torch.long),
         indices=indices.to(device),
         mask=mask.to(device),
         signs=torch.tensor([c.sign for c in preferences], device=device, dtype=torch.float32),
-        weights=torch.tensor([1 / (step_positions * 6 * c.repeats) for c in preferences], device=device),
+        weights=torch.tensor(
+            [1 / (step_positions * TURN_PAIRS_PER_POSITION * c.repeats) for c in preferences],
+            device=device,
+        ),
     )
 
 
-def pack_batch(positions, device, *, histories=None, branch_steps=None):
+def pack_batch(positions, device, *, targets, histories=None, branch_steps=None):
     """Pack scored suffixes without revisiting raw histories or changing their weights."""
     comparisons = [comparison for position in positions for comparison in position]
     keys = sorted({key for c in comparisons for key in (*c.a, *c.b)})
@@ -436,15 +431,19 @@ def pack_batch(positions, device, *, histories=None, branch_steps=None):
             nonzero = [c for c in pos if c.sign]
             if nonzero:
                 pos_works.append(
-                    _pack_position_work(nonzero, slots, len(positions), histories, branch_steps, device)
+                    _pack_position_work(nonzero, slots, len(positions), histories, targets, branch_steps, device)
                 )
     return TurnBatch(
         keys,
         indices.to(device),
         mask.to(device),
         torch.tensor([c.sign for c in comparisons], device=device, dtype=torch.float32),
-        torch.tensor([1 / (len(positions) * 6 * c.repeats) for c in comparisons], device=device),
+        torch.tensor(
+            [1 / (len(positions) * TURN_PAIRS_PER_POSITION * c.repeats) for c in comparisons],
+            device=device,
+        ),
         positions=pos_works,
+        targets={key: targets[key] for key in keys},
         branch_steps=branch_steps,
     )
 
@@ -476,7 +475,6 @@ def _trie_target_batches(policy, histories, trie, keys, *, include_spatial=False
                     offset += length
                 spatial_targets, context = _encode_histories_nograd(
                     policy,
-                    histories,
                     sequences,
                     target_offsets=target_offsets if include_spatial and target_offsets else None,
                 )
@@ -507,7 +505,7 @@ def hidden_states_at(policy, histories, keys, *, branch_steps=None):
 
 
 @torch.no_grad()
-def current_chosen(policy, histories, keys, microbatch=2, *, branch_steps=None):
+def current_chosen(policy, histories, keys, targets, microbatch=2, *, branch_steps=None):
     device = next(policy.parameters()).device
     if not keys:
         return torch.empty(0, device=device)
@@ -531,13 +529,13 @@ def current_chosen(policy, histories, keys, microbatch=2, *, branch_steps=None):
             log_probs = (logits / PREFERENCE_TEMPERATURE).log_softmax(-1)
             for row, item, node in zip(log_probs, items, part, strict=True):
                 by_node[node] = row[: len(item.sources)].detach()
-    return torch.stack([by_node[trie.key_to_node[key]][histories.targets[key]] for key in key_tuples])
+    return torch.stack([by_node[trie.key_to_node[key]][targets[key]] for key in key_tuples])
 
 
 def _windowed_target_logits(policy, histories, windows, initial_hidden, action_batch, device):
     """Encode shared rows once and select independent gradient windows by matrix multiply."""
     sequences = [_history_span(histories, episode, start, stop) for episode, start, stop in windows.spans]
-    inputs = _spatial_inputs(histories, sequences, device, policy.attention_backend)
+    inputs = spatial_history_inputs(sequences, device, policy.attention_backend)
     spatial, context = policy.encode_spatial(inputs)
     row_count = windows.observation_count
     target_count = len(windows.target_indices)
@@ -640,7 +638,7 @@ def logical_step(
     elif batch.keys:
         # Fallback for callers that construct TurnBatch without histories.
         measured = (
-            current_chosen(policy, histories, batch.keys, microbatch, branch_steps=batch.branch_steps)
+            current_chosen(policy, histories, batch.keys, batch.targets, microbatch, branch_steps=batch.branch_steps)
             .detach()
             .requires_grad_(True)
         )
@@ -662,11 +660,11 @@ def logical_step(
         zero = torch.zeros(1, 1, policy.hidden_size, device=device)
         for k in batch.keys:
             prefixes.setdefault(k, zero)
-        for entries in shared._history_groups(histories, batch.keys, size=microbatch):
-            logits = shared.batched_target_logits(
+        for entries in history_groups(histories, batch.keys, size=microbatch):
+            logits = batched_target_logits(
                 policy, entries, gradient=True, padded=True, prefixes=prefixes
             )
-            indices = torch.tensor([histories.targets[key] for key, _ in entries], device=logits.device)
+            indices = torch.tensor([batch.targets[key] for key, _ in entries], device=logits.device)
             values = (logits / PREFERENCE_TEMPERATURE).log_softmax(-1).gather(1, indices[:, None]).squeeze(1)
             ids = torch.tensor([slots[key] for key, _ in entries], device=device)
             (values * coefficients[ids]).sum().backward()
@@ -731,24 +729,11 @@ def logical_step(
             loss.backward()
             kl_sum += loss.detach()
 
-    step = clip_and_step_checked(
-        policy,
-        optimizer,
-        [parameter for parameter in policy.parameters() if parameter.requires_grad],
-        asynchronous=device.type == "cuda",
-        gradient_error="Non-finite whole-turn gradient",
-        extra_metrics=(pair_total, kl_sum),
+    metrics = step_comparison_policy(
+        policy, optimizer, pair_total, kl_sum, gradient_error="Non-finite whole-turn gradient"
     )
-    finite = torch.ones((), device=device, dtype=torch.bool)
-    for flag in step.finite_flags.values():
-        finite &= flag.to(device)
-    values = torch.stack((*step.metrics, finite.to(step.gradient_norm.dtype))).detach().cpu().tolist()
-    if not values[-1] or not all(math.isfinite(v) for v in values[:-1]):
-        raise FloatingPointError("Non-finite whole-turn optimizer attempt")
     return {
-        "pair_loss": values[0],
-        "anchor_kl": values[1],
-        "gradient_norm": values[2],
+        **metrics,
         "scored_decisions": len(batch.keys),
         "nonzero_comparisons": len(batch.signs),
     }
@@ -767,51 +752,49 @@ def reference_logits_batches(policy, histories, anchors, *, collect_prefixes=Non
             if ep_idx[1] >= BPTT_WINDOW_LENGTH:
                 collect_by_ep[ep_idx[0]].append(ep_idx)
                 grouped.setdefault(ep_idx[0], set())
-    by_cells = defaultdict(list)
+    episode_limits = []
     for episode, indices in grouped.items():
         max_idx = max(indices) if indices else 0
         for ep_idx in collect_by_ep.get(episode, ()):
             max_idx = max(max_idx, ep_idx[1] - BPTT_WINDOW_LENGTH)
-        by_cells[_cell_count(histories, episode)].append((episode, max_idx))
+        episode_limits.append((episode, max_idx))
 
     device = next(policy.parameters()).device
-    for episodes in by_cells.values():
-        episodes.sort()
-        for start in range(0, len(episodes), NO_GRAD_HISTORY_BATCH):
-            part_eps = episodes[start : start + NO_GRAD_HISTORY_BATCH]
-            sequences = [_history_span(histories, ep, 0, max_idx + 1) for ep, max_idx in part_eps]
-            lengths = [len(seq) for seq in sequences]
-            target_offsets, targets = [], []
+    for part_eps in grouped_rows(
+        episode_limits, lambda row: _cell_count(histories, row[0]), NO_GRAD_HISTORY_BATCH,
+        flush_full=False, sort_key=lambda row: row,
+    ):
+        sequences = [_history_span(histories, ep, 0, max_idx + 1) for ep, max_idx in part_eps]
+        lengths = [len(seq) for seq in sequences]
+        target_offsets, targets = [], []
+        offset = 0
+        for (ep, _), length in zip(part_eps, lengths):
+            for idx in sorted(grouped[ep]):
+                target_offsets.append(offset + idx)
+                targets.append(((ep, idx), histories.item(ep, idx)))
+            offset += length
+        x_targets, context = _encode_histories_nograd(
+            policy,
+            sequences,
+            target_offsets=target_offsets if target_offsets else None,
+        )
+        h, _ = policy.sequence_memory(context, lengths)
+        if collected_prefixes is not None:
             offset = 0
             for (ep, _), length in zip(part_eps, lengths):
-                for idx in sorted(grouped[ep]):
-                    target_offsets.append(offset + idx)
-                    targets.append(((ep, idx), histories.item(ep, idx)))
+                for key in collect_by_ep.get(ep, ()):
+                    collected_prefixes[key] = h[offset + key[1] - BPTT_WINDOW_LENGTH].detach().clone()
                 offset += length
-            x_targets, context = _encode_histories_nograd(
-                policy,
-                histories,
-                sequences,
-                target_offsets=target_offsets if target_offsets else None,
-            )
-            h, _ = policy.sequence_memory(context, lengths)
-            if collected_prefixes is not None:
-                offset = 0
-                for (ep, _), length in zip(part_eps, lengths):
-                    for key in collect_by_ep.get(ep, ()):
-                        collected_prefixes[key] = h[offset + key[1] - BPTT_WINDOW_LENGTH].detach().clone()
-                    offset += length
-            if target_offsets:
-                h_targets = h.index_select(0, torch.tensor(target_offsets, device=device, dtype=torch.long))
-                for head_start in range(0, len(targets), NO_GRAD_HEAD_BATCH):
-                    part = targets[head_start : head_start + NO_GRAD_HEAD_BATCH]
-                    logits, _ = policy.score_heads(
-                        batch_inputs([item for _, item in part], device, actions_only=True),
-                        x_targets[head_start : head_start + len(part)],
-                        h_targets[head_start : head_start + len(part)],
-                    )
-                    yield [(key, len(item.sources)) for key, item in part], logits
-
+        if target_offsets:
+            h_targets = h.index_select(0, torch.tensor(target_offsets, device=device, dtype=torch.long))
+            for head_start in range(0, len(targets), NO_GRAD_HEAD_BATCH):
+                part = targets[head_start : head_start + NO_GRAD_HEAD_BATCH]
+                logits, _ = policy.score_heads(
+                    batch_inputs([item for _, item in part], device, actions_only=True),
+                    x_targets[head_start : head_start + len(part)],
+                    h_targets[head_start : head_start + len(part)],
+                )
+                yield [(key, len(item.sources)) for key, item in part], logits
 
 def reference_distributions(policy, histories, anchors):
     return collect_reference_distributions(
@@ -847,15 +830,15 @@ def control_kl(
     ):
         keys = [key for key, _ in part]
         parent, probabilities = references.gather(keys, logits.shape[1])
-        total += shared.full_kl_rows(logits, parent, probabilities).sum()
+        total += full_kl_rows(logits, parent, probabilities).sum()
         differs = logits.argmax(-1) != parent.masked_fill(probabilities == 0, -torch.inf).argmax(-1)
         changed += differs.sum()
         outside_changed += (differs & anchor_subset.mask(keys, device)).sum()
     values = torch.stack((total / len(anchors), changed.double(), outside_changed.double())).cpu().tolist()
-    return values[0], {
+    return ControlEvaluation(values[0], {
         "anchor_argmax_changed": int(values[1]),
         "anchor_argmax_changed_fraction": values[1] / len(anchors),
         "outside_training_anchors": outside_count,
         "outside_argmax_changed": int(values[2]),
         "outside_argmax_changed_fraction": values[2] / outside_count if outside_count else None,
-    }
+    })

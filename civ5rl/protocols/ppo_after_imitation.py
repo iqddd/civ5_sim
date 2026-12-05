@@ -5,6 +5,7 @@ import json
 import random
 from copy import deepcopy
 
+from civ5rl.engine.runtime.counters import TrainingCounters
 from civ5rl.protocols.common import self_digest
 from civ5rl.protocols.corpus import ScenarioFactory, validate_corpus
 from civ5rl.protocols.imitation_own_states import (
@@ -42,17 +43,14 @@ def validate_profile(config):
 
 def advance_controlled_rollout(state, metrics, number):
     """Collected work is never rolled back with rejected optimization attempts."""
-    state["updates"] = number
-    state["attempted_steps"] += metrics.get("attempted_optimizer_steps", 0)
-    state["rejected_steps"] += metrics.get("rejected_optimizer_steps", 0)
-    first = False
-    if metrics["optimizer_steps"]:
-        state["accepted_updates"] += 1
-        state["zero_accepted_streak"] = 0
-        first = not state["first_accepted_evaluated"]
-    else:
-        state["zero_accepted_streak"] += 1
-    return first
+    accepted_steps = int(metrics["optimizer_steps"])
+    attempted_steps = int(metrics.get("attempted_optimizer_steps", accepted_steps))
+    counters = TrainingCounters.from_dict(state, protocol=CONTROLLED_KIND)
+    counters.replace(rollouts_collected=number).record_optimization(
+        accepted=accepted_steps, attempted=attempted_steps,
+    ).apply_to_state(state, protocol=CONTROLLED_KIND)
+    state["zero_accepted_streak"] = 0 if accepted_steps else state["zero_accepted_streak"] + 1
+    return bool(accepted_steps and not state["first_accepted_evaluated"])
 
 
 def stage(contact):

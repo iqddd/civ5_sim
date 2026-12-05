@@ -3,7 +3,7 @@ import pytest
 
 from civ5rl.core.env import DecisionEnv
 from civ5rl.memory import flat_map
-from civ5rl.engine.ppo.objective import episode_returns, raw_gae_advantages
+from civ5rl.engine.ppo.targets import episode_returns, raw_gae_advantages
 from civ5rl.engine.ppo.storage import load_rollout, save_rollout
 from civ5sim import Action, MatchConfig, run_match
 from civ5rl.engine.evaluation.matches import round_exchange_metrics

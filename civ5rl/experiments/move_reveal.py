@@ -13,7 +13,7 @@ from civ5rl.core.context import context_from_spec
 from civ5rl.core.model import REVEAL_PRIOR, Policy, batch_inputs, erased_enemy_history
 from civ5rl.core.observation import ObservationEncoder, public_decision_actions
 from civ5rl.core.schema import MAP_FRAME_DIM, TILE, UNIT_TYPES
-from civ5rl.engine.ppo.objective import encode_episode
+from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.provenance.common import ROOT, atomic_output, file_sha256, read_json, write_json
 from civ5sim import Action, Battle

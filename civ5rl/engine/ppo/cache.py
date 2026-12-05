@@ -5,8 +5,10 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from civ5rl.engine.ppo import replay
-from civ5rl.engine.ppo.objective import encode_episode, episode_equal_weights, returns_and_targets
+from civ5rl.engine.ppo import replay_plan
+from civ5rl.engine.ppo.replay import ReplayKernels
+from civ5rl.engine.ppo.encoding import encode_episode
+from civ5rl.engine.ppo.targets import prepare_rollout_targets
 from civ5rl.engine.runtime.sequence import (
     DEFAULT_GPU_RESERVE_BYTES,
     DEFAULT_PINNED_REPLAY_BYTES,
@@ -53,16 +55,15 @@ class RolloutCache(SequenceBuffer):
             del encoded
         self.resident = resident
         self.cpu_labels = cpu_labels
-        weights = episode_equal_weights(episodes) if episode_equal_weighting else None
-        self._prepare_labels(episodes, gamma=gamma, gae_lambda=gae_lambda, weights=weights)
+        self._prepare_labels(
+            episodes, gamma=gamma, gae_lambda=gae_lambda, episode_equal_weighting=episode_equal_weighting
+        )
         self._prepare_behavior_distribution(episodes)
         self.resident_bytes = _part_tensor_bytes(self.data or {}, self.labels, None)
         self.spatial_cell_padding = 0
         self.replay_inputs = False
-        self._replay_plan: replay.ReplayPlan | None = None
-        self._replay_h2d_stream = None
-        self._replay_sums_runner = None
-        self._categorical_distance_runner = None
+        self._replay_plan: replay_plan.ReplayPlan | None = None
+        self.replay_kernels = ReplayKernels()
         self._pinned_replay = None
         self._pinned_replay_limit = 0
         self.pinned_replay_bytes = 0
@@ -70,18 +71,22 @@ class RolloutCache(SequenceBuffer):
         self.replay_memory_admission = None
         self.resident_replay_indices = False
 
-    def _prepare_labels(self, episodes, *, gamma, gae_lambda, weights):
+    def _prepare_labels(self, episodes, *, gamma, gae_lambda, episode_equal_weighting):
         label_device = "cpu" if self.cpu_labels else self.device
-        returns, advantages = returns_and_targets(episodes, gamma=gamma, gae_lambda=gae_lambda, weights=weights)
+        targets = prepare_rollout_targets(
+            episodes, gamma=gamma, gae_lambda=gae_lambda, episode_equal_weighting=episode_equal_weighting
+        )
+        self.target_statistics = targets.statistics
+        self.reveal_counts = None
         self.labels = {
             "indices": torch.tensor([v for ep in episodes for v in ep["chosen"]], device=label_device),
             "old_logp": torch.tensor([v for ep in episodes for v in ep["old_logp"]], device=label_device),
             "returns": torch.tensor(
-                np.concatenate(returns),
+                targets.returns,
                 dtype=torch.float32,
                 device=label_device,
             ),
-            "advantages": torch.tensor(np.concatenate(advantages), device=label_device),
+            "advantages": torch.tensor(targets.advantages, device=label_device),
         }
         if any("reveal_labels" in ep for ep in episodes):
             rows = [np.asarray(ep["reveal_labels"], dtype=np.int8) for ep in episodes]
@@ -89,10 +94,11 @@ class RolloutCache(SequenceBuffer):
                 raise ValueError("Move reveal labels differ from learner decisions")
             self.reveal_counts = [np.cumsum(np.r_[0, row >= 0]) for row in rows]
             self.labels["reveal_labels"] = torch.tensor(np.concatenate(rows), device=label_device)
-        if weights is not None:
-            self.labels["loss_weights"] = torch.tensor(np.concatenate(weights), device=label_device)
+        if targets.loss_weights is not None:
+            self.labels["loss_weights"] = torch.tensor(targets.loss_weights, device=label_device)
 
     def _prepare_behavior_distribution(self, episodes):
+        """Validate and normalize legal FP32 rows in FP64 before choosing storage."""
         has_full = ["old_log_probs" in ep for ep in episodes]
         if any(has_full) and not all(has_full):
             raise ValueError("Mixed complete/incomplete behavior distributions")
@@ -101,81 +107,41 @@ class RolloutCache(SequenceBuffer):
         if not self.has_behavior_distribution:
             return
         rows = [values for ep in episodes for values in ep["old_log_probs"]]
-        decision_count = int(self.offsets[-1])
-        if self.cpu_labels:
-            self._prepare_cpu_behavior(rows, decision_count)
-        elif self.data is not None:
-            self._prepare_resident_behavior(episodes, rows, decision_count)
-        else:
-            self._prepare_dense_behavior(rows, decision_count)
-
-    def _prepare_cpu_behavior(self, rows, decision_count):
-        """Keep variable-width rows on the host and normalize once for replay."""
-        self.ragged_behavior = rows
-        if len(self.ragged_behavior) != decision_count:
-            raise ValueError("Behavior distribution count differs from decisions")
-        normalizers = np.empty(decision_count, dtype=np.float64)
-        for i, (values, count) in enumerate(zip(self.ragged_behavior, self.action_counts)):
-            if (
-                len(values) != count
-                or not np.isfinite(values).all()
-                or float(values[int(self.labels["indices"][i])]) != float(self.labels["old_logp"][i])
-                or not np.isclose(np.exp(values).sum(), 1.0, atol=1e-5, rtol=0)
-            ):
-                raise ValueError("Invalid ragged behavior distribution")
-            normalizers[i] = np.log(np.exp(values, dtype=np.float64).sum())
-        self.labels["behavior_log_normalizer"] = torch.from_numpy(normalizers)
-
-    def _prepare_resident_behavior(self, episodes, behavior, decision_count):
-        """Store legal behavior entries beside packed inputs on the device."""
-        if len(behavior) != decision_count or any(
-            len(values) != count or not np.isfinite(values).all()
-            for values, count in zip(behavior, self.action_counts)
+        counts = self.action_counts
+        if len(rows) != int(self.offsets[-1]) or any(
+            len(values) != count or count < 1 for values, count in zip(rows, counts, strict=True)
         ):
-            raise ValueError("Invalid resident behavior distribution")
-        starts = np.cumsum(np.r_[0, self.action_counts[:-1]])
-        values = np.concatenate([*behavior, np.array([-np.inf], dtype=np.float32)], dtype=np.float32)
-        totals = np.add.reduceat(np.exp(values[:-1], dtype=np.float64), starts)
+            raise ValueError("Behavior rows differ from legal action counts")
+        starts = np.cumsum(np.r_[0, counts])
+        values = np.concatenate(rows, dtype=np.float32)
+        if not np.isfinite(values).all():
+            raise ValueError("Invalid behavior log probabilities")
+        chosen = np.asarray([i for ep in episodes for i in ep["chosen"]], dtype=np.int64)
+        if np.any((chosen < 0) | (chosen >= counts)):
+            raise ValueError("Recorded choice is not a legal action index")
+        expected = np.asarray([v for ep in episodes for v in ep["old_logp"]], dtype=np.float32)
+        if not np.array_equal(values[starts[:-1] + chosen], expected):
+            raise ValueError("Recorded chosen logp differs from behavior distribution")
+        totals = np.add.reduceat(np.exp(values, dtype=np.float64), starts[:-1])
         if not np.allclose(totals, 1.0, atol=1e-5, rtol=0):
             raise ValueError("Behavior probabilities do not sum to one")
-        chosen = np.fromiter((i for ep in episodes for i in ep["chosen"]), dtype=np.int64)
-        if not np.array_equal(
-            values[starts + chosen],
-            np.asarray([v for ep in episodes for v in ep["old_logp"]], dtype=np.float32),
-        ):
-            raise ValueError("Recorded chosen logp differs from behavior distribution")
-        self.data["old_log_probs"] = torch.from_numpy(values).to(self.device)
-        self.labels["behavior_log_normalizer"] = torch.from_numpy(np.log(totals)).to(self.device)
-
-    def _prepare_dense_behavior(self, rows, decision_count):
-        """Prepare padded labels for nonresident inputs with device labels."""
-        width = int(self.action_counts.max())
-        behavior = np.full((decision_count, width), -np.inf, np.float32)
-        if len(rows) != decision_count:
-            raise ValueError("Behavior distribution count differs from decisions")
-        for index, (values, count) in enumerate(zip(rows, self.action_counts)):
-            if len(values) != count or not np.isfinite(values).all():
-                raise ValueError("Invalid behavior action probabilities")
-            behavior[index, :count] = values
-        behavior = torch.tensor(behavior, device=self.device)
-        selected = behavior.gather(1, self.labels["indices"][:, None])[:, 0]
-        if not torch.equal(selected, self.labels["old_logp"]):
-            raise ValueError("Recorded chosen logp differs from behavior distribution")
-        if not torch.allclose(
-            behavior.exp().sum(-1),
-            torch.ones(decision_count, device=self.device),
-            atol=1e-5,
-            rtol=0,
-        ):
-            raise ValueError("Behavior probabilities do not sum to one")
-        self.labels["old_log_probs"] = behavior
-        # Padding is -inf. The normalizer is independent of the minibatch width.
-        self.labels["behavior_log_normalizer"] = torch.cat(
-            [part.double().logsumexp(-1) for part in behavior.split(256)]
+        self.labels["behavior_log_normalizer"] = torch.from_numpy(np.log(totals)).to(
+            "cpu" if self.cpu_labels else self.device
         )
+        if self.cpu_labels:
+            self.ragged_behavior = np.split(values, starts[1:-1])
+        elif self.data is not None:
+            packed = np.concatenate((values, np.array([-np.inf], dtype=np.float32)))
+            self.data["old_log_probs"] = torch.from_numpy(packed).to(self.device)
+        else:
+            width = int(counts.max())
+            behavior = np.full((len(counts), width), -np.inf, np.float32)
+            for i, count in enumerate(counts):
+                behavior[i, :count] = values[starts[i]:starts[i + 1]]
+            self.labels["old_log_probs"] = torch.from_numpy(behavior).to(self.device)
 
     @property
-    def replay_mode(self) -> replay.ReplayMode:
+    def replay_mode(self) -> replay_plan.ReplayMode:
         return self._replay_plan.mode if self._replay_plan is not None else "on_demand"
 
     @property
@@ -185,10 +151,8 @@ class RolloutCache(SequenceBuffer):
         return 0
 
     def enable_compiled_replay_sums(self):
-        if str(self.device).startswith("cuda") and self._replay_sums_runner is None:
-            self._replay_sums_runner = replay.compiled_replay_sums()
-            if self.has_behavior_distribution:
-                self._categorical_distance_runner = replay.compiled_categorical_distance()
+        if str(self.device).startswith("cuda"):
+            self.replay_kernels = ReplayKernels.compiled(full_distribution=self.has_behavior_distribution)
 
     def enable_cached_replay(self):
         """Cache inputs only; GRU state and logits always use current weights."""
@@ -203,46 +167,57 @@ class RolloutCache(SequenceBuffer):
         if self.data is None and self.cpu_labels and str(self.device).startswith("cuda"):
             self._pinned_replay = {}
             self._pinned_replay_limit = limit_bytes
+            self.pinned_replay_bytes = self.pinned_replay_hits = 0
             self._replay_plan = None
 
-    def _build_host_groups(self, sequences_per_batch, *, cpu_groups=None):
-        if cpu_groups is None:
-            cpu_groups = self._collect_cpu_replay_groups(sequences_per_batch)
-        host_groups = []
-        for group_size, parts in cpu_groups:
-            host_parts = []
-            for key, data, labels, lengths, slots, free_count, part_bytes in parts:
-                is_pinned = False
-                cached = self._pinned_replay.get(key) if self._pinned_replay is not None else None
-                if cached is not None:
-                    data, labels, lengths = cached
-                    is_pinned = True
-                elif (
-                    self._pinned_replay is not None
-                    and self.pinned_replay_bytes + part_bytes <= self._pinned_replay_limit
-                ):
-                    data = {k: v.pin_memory() for k, v in data.items()}
-                    labels = {k: v.pin_memory() for k, v in labels.items()}
-                    if slots is not None:
-                        slots = slots.pin_memory()
-                    self._pinned_replay[key] = data, labels, lengths
-                    self.pinned_replay_bytes += part_bytes
-                    is_pinned = True
-                host_parts.append(replay.HostReplayPart(data, labels, lengths, slots, free_count, is_pinned))
-            host_groups.append((group_size, host_parts))
-        return host_groups
-
-    def _collect_cpu_replay_groups(self, sequences_per_batch):
-        cpu_groups = []
-        for group_size, specs in replay.replay_group_specs(self, sequences_per_batch):
+    def _build_host_groups(self, specs_by_group):
+        groups = []
+        for group_size, specs in specs_by_group:
             parts = []
             for spans, slots_list, free_count in specs:
+                key = (tuple(spans), None if slots_list is None else tuple(slots_list))
+                cached = self._pinned_replay.get(key)
+                if cached is not None:
+                    parts.append(cached)
+                    continue
                 data, labels, lengths = self.batch(spans, device="cpu", min_cells=self.spatial_cell_padding)
                 slots = None if slots_list is None else torch.tensor(slots_list, dtype=torch.long)
                 part_bytes = _part_tensor_bytes(data, labels, slots)
-                parts.append((tuple(spans), data, labels, lengths, slots, free_count, part_bytes))
-            cpu_groups.append((group_size, parts))
-        return cpu_groups
+                if self.pinned_replay_bytes + part_bytes <= self._pinned_replay_limit:
+                    part = replay_plan.HostReplayPart(
+                        {k: v.pin_memory() for k, v in data.items()},
+                        {k: v.pin_memory() for k, v in labels.items()},
+                        lengths,
+                        None if slots is None else slots.pin_memory(),
+                        free_count,
+                        True,
+                    )
+                    self._pinned_replay[key] = part
+                    self.pinned_replay_bytes += part_bytes
+                else:
+                    part = replay_plan.HostReplayPart(data, labels, lengths, slots, free_count, False)
+                parts.append(part)
+            groups.append((group_size, parts))
+        return groups
+
+    def _matching_replay_plan(self, sequences_per_batch):
+        plan = self._replay_plan
+        return plan if plan is not None and plan.sequences_per_batch == sequences_per_batch else None
+
+    def replay_groups(self, sequences_per_batch):
+        """Read replay inputs and count only previously pinned parts as hits."""
+        plan = self._matching_replay_plan(sequences_per_batch)
+        if plan is not None:
+            yield from plan.iter_groups(self)
+            return
+        # A newly assembled plan can mix previously pinned entries and fresh
+        # allocations. Count only the entries already pinned before this access.
+        pinned_before = frozenset(map(id, self._pinned_replay.values())) if self._pinned_replay else frozenset()
+        plan = self.prepare_replay_plan(sequences_per_batch)
+        if isinstance(plan, replay_plan.HostReplayPlan):
+            yield from plan.iter_groups(self, pinned_before=pinned_before)
+        else:
+            yield from plan.iter_groups(self)
 
     def prepare_replay_plan(
         self,
@@ -250,16 +225,13 @@ class RolloutCache(SequenceBuffer):
         *,
         reserve_bytes=2 * DEFAULT_GPU_RESERVE_BYTES,
         prefer_device=False,
-    ) -> replay.ReplayPlan:
+    ) -> replay_plan.ReplayPlan:
         """Try real cached replay allocations; fall back only on CUDA OOM."""
-        if (
-            self._replay_plan is not None
-            and self._replay_plan.sequences_per_batch == sequences_per_batch
-            and (not prefer_device or self._replay_plan.mode == "device")
-        ):
-            return self._replay_plan
+        plan = self._matching_replay_plan(sequences_per_batch)
+        if plan is not None and (not prefer_device or plan.mode == "device"):
+            return plan
 
-        specs_by_group = list(replay.replay_group_specs(self, sequences_per_batch))
+        specs_by_group = list(replay_plan.replay_group_specs(self, sequences_per_batch))
         if self.replay_inputs or (prefer_device and str(self.device).startswith("cuda")):
             device_plan = self._try_device_plan(specs_by_group, sequences_per_batch, reserve_bytes)
             if device_plan is not None:
@@ -267,20 +239,9 @@ class RolloutCache(SequenceBuffer):
                 return device_plan
 
         if self._pinned_replay is not None:
-            if (
-                self._replay_plan is not None
-                and self._replay_plan.sequences_per_batch == sequences_per_batch
-                and self._replay_plan.mode == "host"
-            ):
-                self._replay_plan._count_host_hits = True
-                return self._replay_plan
-            host_groups = self._build_host_groups(sequences_per_batch)
-            self._replay_plan = replay.ReplayPlan(
-                mode="host",
-                sequences_per_batch=sequences_per_batch,
-                groups=host_groups,
-                _count_host_hits=prefer_device,
-            )
+            if isinstance(plan, replay_plan.HostReplayPlan):
+                return plan
+            self._replay_plan = replay_plan.HostReplayPlan(sequences_per_batch, self._build_host_groups(specs_by_group))
             return self._replay_plan
 
         if (not prefer_device and self.resident_replay_indices and self.data is not None
@@ -289,19 +250,15 @@ class RolloutCache(SequenceBuffer):
                 (group_size, [self._resident_replay_spec(*spec) for spec in specs])
                 for group_size, specs in specs_by_group
             ]
-            self._replay_plan = replay.ReplayPlan("resident_indices", sequences_per_batch, groups)
+            self._replay_plan = replay_plan.IndexedReplayPlan(sequences_per_batch, groups)
             return self._replay_plan
 
-        self._replay_plan = replay.ReplayPlan(
-            mode="on_demand",
-            sequences_per_batch=sequences_per_batch,
-            groups=specs_by_group,
-        )
+        self._replay_plan = replay_plan.OnDemandReplayPlan(sequences_per_batch, specs_by_group)
         return self._replay_plan
 
     def _resident_replay_spec(self, spans, slots, free_count):
         state_slots = None if slots is None else torch.tensor(slots, dtype=torch.long, device=self.device)
-        return replay.ResidentReplaySpec(spans, self.indices(spans), self.action_width(spans), state_slots, free_count)
+        return replay_plan.ResidentReplaySpec(spans, self.indices(spans), self.action_width(spans), state_slots, free_count)
 
     def _try_device_plan(self, specs_by_group, sequences_per_batch, reserve_bytes):
         """Allocate actual replay tensors before admitting a resident plan."""
@@ -313,7 +270,7 @@ class RolloutCache(SequenceBuffer):
                 for group_size, specs in specs_by_group:
                     parts = []
                     device_groups.append((group_size, parts))
-                    for part in replay.replay_parts(self, specs):
+                    for part in replay_plan.replay_parts(self, specs):
                         total_bytes += _part_tensor_bytes(part.data, part.labels, part.slots)
                         parts.append(part)
         except torch.cuda.OutOfMemoryError:
@@ -326,12 +283,7 @@ class RolloutCache(SequenceBuffer):
             self.replay_inputs = False
         else:
             self.replay_inputs = True
-            return replay.ReplayPlan(
-                mode="device",
-                sequences_per_batch=sequences_per_batch,
-                groups=device_groups,
-                cached_bytes=total_bytes,
-            )
+            return replay_plan.DeviceReplayPlan(sequences_per_batch, device_groups, cached_bytes=total_bytes)
         return None
 
     def stage_gpu_replay(self, sequences_per_batch=8, *, reserve_bytes=2 * DEFAULT_GPU_RESERVE_BYTES):
@@ -342,28 +294,6 @@ class RolloutCache(SequenceBuffer):
             sequences_per_batch,
             reserve_bytes=reserve_bytes,
             prefer_device=True,
-        )
-
-    def replay_batch(self, spans):
-        if self._pinned_replay is None:
-            return self.batch(spans, min_cells=self.spatial_cell_padding)
-        key = tuple(spans)
-        part = self._pinned_replay.get(key)
-        if part is None:
-            data, labels, lengths = self.batch(spans, device="cpu", min_cells=self.spatial_cell_padding)
-            size = sum(v.numel() * v.element_size() for v in (*data.values(), *labels.values()))
-            if self.pinned_replay_bytes + size <= self._pinned_replay_limit:
-                data = {k: v.pin_memory() for k, v in data.items()}
-                labels = {k: v.pin_memory() for k, v in labels.items()}
-                self._pinned_replay[key] = data, labels, lengths
-                self.pinned_replay_bytes += size
-        else:
-            data, labels, lengths = part
-            self.pinned_replay_hits += 1
-        return (
-            {k: v.to(self.device, non_blocking=True) for k, v in data.items()},
-            {k: v.to(self.device, non_blocking=True) for k, v in labels.items()},
-            lengths,
         )
 
     def batch(self, spans, *, device=None, include_behavior=True, min_cells=0, indices=None, width=None):

@@ -10,7 +10,8 @@ import numpy as np
 import torch
 from torch.profiler import ProfilerActivity, profile
 
-from civ5rl.engine.comparison.turn_fit import TurnTrainingState, configure_policy, parent_references
+from civ5rl.experiments.comparison.turn.training import TurnStepState, parent_references
+from civ5rl.engine.comparison.policy import configure_turn_policy, make_optimizer
 from civ5rl.engine.comparison.turn_inputs import TurnHistories
 from civ5rl.engine.comparison.turn_training import (
     control_kl,
@@ -24,7 +25,7 @@ from civ5rl.engine.comparison.turn_training import (
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.engine.runtime.transactions import AdamSnapshot, atomic_torch_save, cpu_snapshot
 from civ5rl.experiments.benchmarks.profiling import store_trace, top_cuda_kernels
-from civ5rl.experiments.comparison.turn_data import build_dataset, history_inputs, read_json_lines
+from civ5rl.experiments.comparison.turn.data import build_dataset, history_inputs, read_json_lines
 from civ5rl.provenance.common import ROOT, read_json, write_json
 from civ5rl.provenance.rng import capture_rng, restore_rng
 
@@ -61,33 +62,29 @@ def smoke(cfg, out, *, microbatch=2, compile_model=True):
     with history_inputs(cfg, dataset) as (sources, roots, branches):
         histories = TurnHistories(out, sources, roots, branches, dataset["anchors"])
         preferences = prepare_preferences(histories, dataset["positions"])
-        chosen_keys = sorted(histories.targets)
+        chosen_keys = sorted(preferences.targets)
         anchor_subset = prepare_anchor_subset(
             histories, dataset["anchors"], preferences.training_observations
         )
         histories.prepare([*chosen_keys, *map(tuple, dataset["anchors"])])
         batch = pack_batch(
-            preferences.rows, "cuda", histories=histories, branch_steps=preferences.branch_steps
+            preferences.rows, "cuda", targets=preferences.targets, histories=histories,
+            branch_steps=preferences.branch_steps
         )
-        policy = configure_policy(str(ROOT / cfg["parents"][0]), compile_model=compile_model)
-        optimizer = torch.optim.Adam(
-            [p for p in policy.parameters() if p.requires_grad],
-            lr=options["initial_lr"],
-            betas=(0.9, 0.999),
-            eps=1e-5,
-            weight_decay=0,
-        )
+        policy = configure_turn_policy(str(ROOT / cfg["parents"][0]), compile_model=compile_model)
+        optimizer = make_optimizer(policy, options["initial_lr"])
         parent, training_refs, control_refs = parent_references(
-            policy, histories, dataset, batch.keys, out, cfg, branch_steps=preferences.branch_steps
+            policy, histories, dataset, batch.keys, batch.targets, out, cfg, branch_steps=preferences.branch_steps
         )
         reference = torch.stack([parent[k] for k in batch.keys])
-        before = current_chosen(policy, histories, batch.keys, branch_steps=preferences.branch_steps)
+        before = current_chosen(policy, histories, batch.keys, batch.targets, branch_steps=preferences.branch_steps)
         baseline = float(
             preference_loss(before, reference, batch.indices, batch.mask, batch.signs, batch.weights)
         )
-        initial_kl, _ = control_kl(
+        initial_kl = control_kl(
             policy, histories, dataset["anchors"], control_refs, anchor_subset=anchor_subset
         )
+        initial_kl = initial_kl.kl
         assert abs(initial_kl) < 1e-6 and float((before - reference).abs().max()) < 1e-5
         value = {k: v.clone() for k, v in policy.value.state_dict().items()}
         snapshot = AdamSnapshot(policy, optimizer)
@@ -106,27 +103,29 @@ def smoke(cfg, out, *, microbatch=2, compile_model=True):
                     microbatch=microbatch,
                 )
             trace.export_chrome_trace(str(out / "trace.json"))
-        after = current_chosen(policy, histories, batch.keys, branch_steps=preferences.branch_steps)
+        after = current_chosen(policy, histories, batch.keys, batch.targets, branch_steps=preferences.branch_steps)
         final = float(
             preference_loss(after, reference, batch.indices, batch.mask, batch.signs, batch.weights)
         )
         scores = ((after - reference)[batch.indices] * batch.mask).sum(-1) / batch.mask.sum(-1).clamp_min(1)
         margins = batch.signs * (scores[:, 0] - scores[:, 1])
-        final_kl, learning = control_kl(
+        measured = control_kl(
             policy, histories, dataset["anchors"], control_refs, anchor_subset=anchor_subset
         )
+        final_kl, learning = measured.kl, measured.learning
         assert final < baseline and bool((margins > 0).any()), (
             "Real winning executions must gain relative preference"
         )
         assert all(torch.equal(v, policy.value.state_dict()[k]) for k, v in value.items())
 
-        resumed = TurnTrainingState(
+        resumed = TurnStepState(
             steps=1,
             epoch=1 // steps_per_epoch,
             cursor=1 % steps_per_epoch * positions_per_step,
             mode="turn_preferences_step_kl",
             lr=options["initial_lr"],
-            metadata={"steps_per_epoch": steps_per_epoch, "positions_per_step": positions_per_step},
+            steps_per_epoch=steps_per_epoch,
+            positions_per_step=positions_per_step,
         )
         accepted = cpu_snapshot(
             {
@@ -154,7 +153,7 @@ def smoke(cfg, out, *, microbatch=2, compile_model=True):
         policy.load_state_dict(loaded["model"])
         optimizer.load_state_dict(loaded["optimizer"])
         restore_rng(loaded["rng"])
-        state = TurnTrainingState.from_checkpoint_dict(loaded)
+        state = TurnStepState.from_checkpoint_dict(loaded)
         assert (state.steps, state.epoch, state.cursor) == (resumed.steps, resumed.epoch, resumed.cursor)
         assert all(int(s["step"]) == 1 for s in optimizer.state.values())
         assert all(torch.equal(v.cpu(), loaded["model"][k]) for k, v in policy.state_dict().items())
