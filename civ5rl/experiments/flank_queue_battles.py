@@ -13,25 +13,45 @@ from civ5sim.engine import digest
 def choices(config, out, selection, device, describe_partial):
     battle_worlds = set(selection["battle_worlds"])
     opened = set(selection["choice_worlds"]) if selection["choices_complete"] or describe_partial else battle_worlds
-    models = policies(config, device) if opened else {}
-    rows = []
-    for item in selection["pairs"]:
-        if item["world"] not in opened:
-            continue
-        actions = propose(item, models, device)
-        rows.append(dict(world=item["world"], attempt=item["attempt"], identity=digest(item),
-                         choices={k: asdict(a) for k, a in actions.items()},
-                         branches=2 * len(item["seeds"]) * len(set(actions.values()))))
-    changes = {}
+    singles = []
+    if describe_partial:
+        for record in selection["yield_by_rank"][:selection["visited"]]:
+            if record["pairs"] == 1:
+                found = read_json(out / f"search/{record['world']}.json")
+                pair, = found["selected"]
+                if found["world"] != record["world"] or pair["world"] != record["world"]:
+                    raise ValueError("Singleton belongs to another world")
+                singles.append(dict(pair, attempt=0, seeds=[]))
+    selected = [item for item in selection["pairs"] if item["world"] in opened]
+    manifest = dict(selection=digest(selection), complete_world_pairs=[digest(r) for r in selected],
+                    singleton_pairs=singles, descriptive_partial=describe_partial)
+    manifest_path = out / "readout-manifest.json"
+    if manifest_path.exists() and read_json(manifest_path) != manifest:
+        raise ValueError("Command readout manifest changed")
+    write_json(manifest_path, manifest)
+    models = policies(config, device) if selected or singles else {}
+    rows, singleton_rows = [], []
+    for cohort, items in ((rows, selected), (singleton_rows, singles)):
+        for item in items:
+            actions = propose(item, models, device)
+            cohort.append(dict(world=item["world"], attempt=item["attempt"], identity=digest(item),
+                               choices={k: asdict(a) for k, a in actions.items()},
+                               branches=2 * len(item["seeds"]) * len(set(actions.values()))))
+    def changes_for(cohort, eligible):
+        counts = {}
+        for name in models:
+            changed = [r for r in cohort if r["choices"][f"{name}/0"] != r["choices"][f"{name}/1"]]
+            n = len({r["world"] for r in cohort})
+            counts[name] = dict(pairs=len(changed), worlds=len({r["world"] for r in changed}),
+                                observed_worlds=n, observed_pairs=len(cohort),
+                                upper_zero=(0.5*(1-0.025**(1/n)) if eligible and n and not changed else None))
+        return counts
+    changes = changes_for(rows, True)
     n = len(opened)
-    for name in models:
-        changed = [r for r in rows if r["choices"][f"{name}/0"] != r["choices"][f"{name}/1"]]
-        changes[name] = dict(pairs=len(changed), worlds=len({r["world"] for r in changed}),
-                             observed_worlds=n, upper_zero=(0.5*(1-0.025**(1/n)) if n and not changed else None))
     budget = sum(r["branches"] for r in rows if r["world"] in battle_worlds)
-    summary = dict(changes=changes, branches=budget, seconds_at_development_rate=budget*24.48767193418462/128,
+    summary = dict(changes=changes, singleton_changes=changes_for(singleton_rows, False), branches=budget, seconds_at_development_rate=budget*24.48767193418462/128,
                    command_quota=n == 72, opened_worlds=n, descriptive_partial=bool(opened and not selection["choices_complete"] and describe_partial))
-    write_json(out / "choices.json", dict(selection=digest(selection), rows=rows, **summary))
+    write_json(out / "choices.json", dict(selection=digest(selection), rows=rows, singleton_rows=singleton_rows, **summary))
     return summary
 
 
