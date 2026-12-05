@@ -37,7 +37,8 @@ def first_difference(a, b):
             at = tuple(int(i) for i in np.unravel_index(mask.argmax(), x.shape))
             info.update(index=at, values=[x[at].item(), y[at].item()])
             if field.name == "cells":
-                info["channel"] = next(k for k, s in TILE.items() if s.start <= at[1] < s.stop)
+                info["channel"] = next(k for k, s in TILE.items()
+                                       if (s == at[1] if isinstance(s, int) else s.start <= at[1] < s.stop))
         return info
     return None
 
@@ -184,8 +185,18 @@ def run(config, out, device):
     if result_path.exists():
         return read_json(result_path)
     started = time.monotonic()
-    plan, boards = manifest()
-    write_json(out / "manifest.json", plan)
+    if (out / "manifest.json").exists():
+        plan = read_json(out / "manifest.json")
+        boards = {}
+        for item in plan["attempts"]:
+            path = ROOT / item["map"]
+            if item["map"] not in boards:
+                if file_sha256(path) != item["map_sha256"]:
+                    raise ValueError("Registered flank map changed")
+                boards[item["map"]] = read_json(path)
+    else:
+        plan, boards = manifest()
+        write_json(out / "manifest.json", plan)
     rows, selected = [], None
     try:
         for item in plan["attempts"]:
