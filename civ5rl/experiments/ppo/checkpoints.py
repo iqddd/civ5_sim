@@ -16,6 +16,7 @@ def prune_checkpoints(out: str | PathLike[str], state: dict[str, Any]) -> None:
     paths = sorted(directory.glob("update-*.pt"))
     keep = {"initial.pt", Path(state["latest"]).name, Path(state["best"]["path"]).name}
     keep.update(p.name for p in paths[-2:])
+    keep.update(Path(path).name for path in state.get("milestone_checkpoints", {}).values())
     keep.update(Path(e["checkpoint"]).name for e in state["evaluated"].values())
     keep.update(Path(e["checkpoint"]).name for e in state.get("three_opponent_points", {}).values())
     if state.get("dual_target_boundary"):

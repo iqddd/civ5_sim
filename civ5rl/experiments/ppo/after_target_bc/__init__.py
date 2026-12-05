@@ -40,6 +40,10 @@ def run(
             report(config, out)
         return
     validate_profile(config)
+    if config["experiment"]["initial_value"] == "random" and phase != "pause":
+        from civ5rl.experiments.ppo.public_frame import run_arm
+
+        return run_arm(config, out, phase, device, runtime_path, max_updates)
     if max_updates is not None and (type(max_updates) is not int or max_updates < 1):
         raise ValueError("max_updates must be a positive operational limit")
     diagnostic = config["experiment"].get("diagnostic_training_only", False)

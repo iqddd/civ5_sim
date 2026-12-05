@@ -106,7 +106,7 @@ class BaseWorker:
             ObservationEncoder(context_from_spec(spec), variant) if self.shared is not None else None
         )
         state.opp_encoder = (
-            ObservationEncoder(context_from_spec(spec, side=1 - spec["learner_side"]), variant)
+            ObservationEncoder(context_from_spec(spec, side=1 - spec["learner_side"]), spec.get("opponent_variant", variant))
             if self.shared is not None and spec.get("opponent") == "policy"
             else None
         )

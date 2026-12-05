@@ -49,6 +49,7 @@ class BaseScenarioSpec(TypedDict):
     max_calls_per_turn: int
     opponent: str
     opponent_id: NotRequired[str]
+    opponent_variant: NotRequired[str]
     opponent_search: NotRequired[dict[str, Any]]
     reward_profile: NotRequired[str]
     agent_seeds: list[int]

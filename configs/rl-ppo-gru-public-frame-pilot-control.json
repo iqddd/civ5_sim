@@ -1,0 +1,51 @@
+{
+  "base_config": "configs/rl-ppo-m6-cpv206-continuation.json",
+  "seed": 31001,
+  "optimizer": {
+    "lr": 0.0001,
+    "group_lrs": {
+      "shared_actor": 0.0001,
+      "value": 0.0001,
+      "value_actions": 0.0001,
+      "action_context": 0.0001
+    }
+  },
+  "self_play": {
+    "current_share": 0,
+    "archive_share": 0,
+    "parent_share": 0.2,
+    "namespace": "gru_public_frame_pilot_opponent",
+    "frozen_opponent_variant": "C2PA-pre-GELU"
+  },
+  "experiment": {
+    "initial_value": "random",
+    "evaluation_manifest": "artifacts/rl/ppo-m5-cpv206-clean-v1/manifest.json",
+    "evaluation_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+    "corpus": null,
+    "parent_optimizer": "fresh",
+    "value_optimizer": "fresh",
+    "parent_optimizer_steps": 0,
+    "parent_optimizer_counters": null,
+    "parent_optimizer_group_lrs": null,
+    "parent_final_state": null,
+    "decisions": 2097152,
+    "milestones": [
+      1048576,
+      2097152
+    ],
+    "active_seconds": 3600,
+    "start_episode": 0,
+    "three_opponent_evaluation": false,
+    "early_gain_enabled": false,
+    "expected_development_baseline_wins": null,
+    "max_winless_rollouts": null,
+    "training_namespace": "gru_public_frame_pilot_training",
+    "shuffle_namespace": "gru_public_frame_pilot_shuffle",
+    "torch_namespace": "gru_public_frame_pilot_torch",
+    "critic_namespace": "gru_public_frame_pilot_critic",
+    "cold_pilot_rollouts": 3,
+    "flank_selection": "artifacts/rl/m6-flank-queue/selection.json",
+    "flank_selection_sha256": "7024bebe52a080afd6a5f9ccee45e69c5d314dbfe1df2b10852594f70f8ff315"
+  },
+  "output": "artifacts/rl/ppo-gru-public-frame-pilot-control"
+}

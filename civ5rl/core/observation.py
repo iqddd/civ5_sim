@@ -226,7 +226,9 @@ class ObservationEncoder:
                 "contact_hp",
             ):
                 cells[:, TILE[name]] = 0
-            for name in ("contacts", "elapsed", "new_turn"):
+            globals_[GLOBAL["contacts"]] = 0
+        if not self.variant_spec.uses_contact_history and not self.variant_spec.is_recurrent:
+            for name in ("elapsed", "new_turn"):
                 globals_[GLOBAL[name]] = 0
             previous = self.start_action()
         sources, targets, features = self._encode_actions(actions, own)

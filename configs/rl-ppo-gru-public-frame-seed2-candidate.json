@@ -1,0 +1,7 @@
+{
+  "base_config": "configs/rl-ppo-gru-public-frame-seed2-control.json",
+  "model": {
+    "variant": "C2PA-public-frame"
+  },
+  "output": "artifacts/rl/ppo-gru-public-frame-seed2-candidate"
+}

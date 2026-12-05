@@ -41,6 +41,11 @@ from civ5rl.provenance.identity import policy_hash
 from civ5sim.engine import digest
 
 def make_policy(config, device):
+    if config["experiment"]["initial_value"] == "random":
+        from civ5rl.experiments.imitation.helpers import configure_policy
+
+        model = configure_policy(Policy(config["model"]["variant"]), config, device)
+        return model.requires_grad_(True)
     return build_policy(config, device, critic=CriticInitialization.PRESERVE, train_all=True)
 
 
@@ -162,7 +167,7 @@ def initialize(config: dict[str, Any], out: Path) -> dict[str, Any]:
         if (saved["variant"], policy.variant) != (extension.parent, extension.child):
             raise ValueError("Model extension requires its declared parent architecture")
         inherited_model(policy.state_dict(), saved["model"], extension)
-    elif not all(torch.equal(value, saved["model"][name]) for name, value in policy.state_dict().items()):
+    elif experiment["initial_value"] != "random" and not all(torch.equal(value, saved["model"][name]) for name, value in policy.state_dict().items()):
         raise ValueError("Initial model differs from parent")
     if policy_hash(saved["model"]) != experiment["parent_policy_hash"]:
         raise ValueError("Initial behavior hash differs")
@@ -222,7 +227,7 @@ def _initial_run_record(
         "config": config,
         **({"time_budget_check": budget_check} if budget_check is not None else {}),
         "parent_sha256": experiment["parent_sha256"],
-        "parent_model_equal": True,
+        "parent_model_equal": experiment["initial_value"] != "random",
         "new_Adam_empty": not inherited,
         **(
             {"parent_Adam_counters": experiment["parent_optimizer_counters"]}
@@ -261,6 +266,9 @@ def _initial_run_record(
         }
     record["run_id"] = digest(record)
     identity = {"run_id": record["run_id"]}
+    if experiment["initial_value"] == "random":
+        identity.update(checkpoint.passport(out, config, plan))
+        record["checkpoint_identity"] = identity
     if inherited:
         identity.update(checkpoint.passport(out, config, plan))
         record["checkpoint_identity"] = identity
@@ -308,7 +316,7 @@ def _initial_training_state(
         "zero_accepted_streak": 0,
         "active_seconds": 0.0,
         "evaluation_seconds": 0.0,
-        "critic_complete": inherited and not adapts_value(config),
+        "critic_complete": experiment["initial_value"] == "random" or (inherited and not adapts_value(config)),
         "phase": "collect",
         "latest": "checkpoints/initial.pt",
         "stop_reason": None,

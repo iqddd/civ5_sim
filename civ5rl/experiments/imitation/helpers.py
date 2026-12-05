@@ -38,6 +38,10 @@ def load_policy(config, path, device):
     )
     policy = Policy(variant)
     load_parent_model(policy, saved, config)
+    return configure_policy(policy, config, device)
+
+
+def configure_policy(policy, config, device):
     policy = policy.to(device)
     performance = config["performance"]
     cuda = str(device).startswith("cuda")

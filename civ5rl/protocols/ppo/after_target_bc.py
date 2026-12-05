@@ -215,6 +215,11 @@ def _validate_development_plan(config):
 
 def validate_profile(config):
     episode_equal, positive_draw, profile = _validate_policy_updates(config)
+    if config["experiment"]["initial_value"] == "random":
+        from civ5rl.experiments.ppo.public_frame import validate
+
+        validate(config)
+        return
     _validate_value_and_optimizer(config, episode_equal, positive_draw, profile)
     _validate_development_plan(config)
     if config["experiment"].get("time_budget_check"):

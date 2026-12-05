@@ -74,7 +74,7 @@ class StreamingSlot(CollectionSlot):
         self.opp_encoder = (
             None
             if (worker_encoding or self.opponent_id is None)
-            else ObservationEncoder(context_from_spec(spec, side=1 - spec["learner_side"]), policy.variant)
+            else ObservationEncoder(context_from_spec(spec, side=1 - spec["learner_side"]), spec.get("opponent_variant", policy.variant))
         )
         self.rng = random.Random(spec["agent_seeds"][spec["learner_side"]])
         self.opp_rng = (

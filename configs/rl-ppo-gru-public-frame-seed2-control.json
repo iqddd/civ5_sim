@@ -1,0 +1,15 @@
+{
+  "base_config": "configs/rl-ppo-gru-public-frame-pilot-control.json",
+  "seed": 31003,
+  "self_play": {
+    "namespace": "gru_public_frame_seed2_opponent"
+  },
+  "experiment": {
+    "cold_pilot_rollouts": 0,
+    "training_namespace": "gru_public_frame_seed2_training",
+    "shuffle_namespace": "gru_public_frame_seed2_shuffle",
+    "torch_namespace": "gru_public_frame_seed2_torch",
+    "critic_namespace": "gru_public_frame_seed2_critic"
+  },
+  "output": "artifacts/rl/ppo-gru-public-frame-seed2-control"
+}

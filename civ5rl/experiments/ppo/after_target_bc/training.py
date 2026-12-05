@@ -225,6 +225,9 @@ def train(
             else optimizer_for(policy, config, device)
         )
         restored = checkpoint.restore(out / state["latest"], policy, optimizer, shuffle, config, identity)
+        cold = config["experiment"]["initial_value"] == "random"
+        if cold and any(group["lr"] != 1e-4 for group in optimizer.param_groups):
+            raise ValueError("Restored cold-start Adam learning rate differs")
         if uses_grouped_adam(config):
             check_counters(optimizer, restored)
             # A value-only capsule, if present, is restored by adapt_critic below.
@@ -271,9 +274,9 @@ def train(
             write_json(out / "status.json", {"status": "paused", "reason": "max_updates"})
             return True
 
-        if not diagnostic:
+        if not diagnostic and not cold:
             _recover_due_evaluation(session)
-        else:
+        elif diagnostic and not cold:
             record_post_r3(session)
         if pause_due(out, "update", state["updates"], at_boundary=session.phase is Phase.COLLECT):
             write_json(out / "status.json", {"status": "paused", "checkpoint": state["latest"]})
@@ -358,7 +361,7 @@ def train(
             completed = run_rollouts(session, advance, after_rollout=after_rollout)
             if not completed:
                 return
-            if not diagnostic and not checked_final_evaluation and policy_hash(policy.state_dict()) not in state["evaluated"]:
+            if not cold and not diagnostic and not checked_final_evaluation and policy_hash(policy.state_dict()) not in state["evaluated"]:
                 development(config, plan, out, state, shuffle, clock)
                 monitor.record_cuda_memory(policy, "after_evaluation")
             clock.progress()

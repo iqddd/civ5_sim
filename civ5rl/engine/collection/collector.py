@@ -868,7 +868,7 @@ class Collector:
                 None if worker_encoding else ObservationEncoder(context_from_spec(spec), policy.variant)
             ),
             opp_encoder=(
-                ObservationEncoder(context_from_spec(spec, side=1 - learner), policy.variant)
+                ObservationEncoder(context_from_spec(spec, side=1 - learner), spec.get("opponent_variant", policy.variant))
                 if neural_opponent and not worker_encoding
                 else None
             ),

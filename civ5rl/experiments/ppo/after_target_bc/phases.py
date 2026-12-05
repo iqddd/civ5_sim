@@ -60,7 +60,7 @@ def _step_collect_phase(
         collector, monitor, deadline, number=state["rollouts"] + 1, phase_metrics=True,
         # A matched milestone uses the first complete, normal-sized rollout
         # crossing it, just as the reference did inside its longer run.
-        max_decisions=(None if config["experiment"].get("matched_control")
+        max_decisions=(None if config["experiment"].get("matched_control") or config["experiment"]["initial_value"] == "random"
                        else config["experiment"]["decisions"] - state["decisions"]),
         episode_length_hint=(
             state["rollout_summary"]["decisions"] / max(1, state["rollout_summary"]["episodes"])
@@ -232,6 +232,11 @@ def _commit_ppo_rollout(
     # The checkpoint carries the row until the ledger append has completed.
     boundary = RolloutBoundary.from_state(state).commit_update(row)
     boundary.apply_to_state(state)
+    cold = config["experiment"]["initial_value"] == "random"
+    if cold:
+        for point in config["experiment"]["milestones"]:
+            if state["decisions"] >= point:
+                state.setdefault("milestone_checkpoints", {}).setdefault(str(point), state["latest"])
     fingerprint_value: str | None = None
 
     def fingerprint() -> str:
@@ -264,7 +269,7 @@ def _commit_ppo_rollout(
         str(point) not in state["development_points"] and point <= state["decisions"]
         for point in config["experiment"]["milestones"]
     )
-    if not config["experiment"].get("diagnostic_training_only") and (
+    if not cold and not config["experiment"].get("diagnostic_training_only") and (
         due or (state["stop_reason"] and fingerprint() not in state["evaluated"])
     ):
         monitor.mark("evaluation")

@@ -22,6 +22,8 @@ U0_CHECKPOINT = "checkpoints/reference-u0.pt"
 def u0_checkpoint(config):
     """C2PA uses its native C2P parent as the frozen match reference."""
     extension = model_extension(config)
+    if config.get("self_play", {}).get("frozen_opponent_variant"):
+        return U0_CHECKPOINT
     return U0_CHECKPOINT if extension and extension.adds_action_context else "checkpoints/initial.pt"
 
 
@@ -34,7 +36,7 @@ def maybe_archive_snapshot(
 ) -> dict[str, Any] | None:
     """Append a pool snapshot every archive_interval updates when >=1 Adam step occurred."""
     settings = self_play_config(config)
-    if settings is None:
+    if settings is None or settings["archive_share"] == 0:
         return None
     updates = int(state.get("updates", 0))
     interval = settings["archive_interval_updates"]
@@ -164,6 +166,9 @@ class OpponentPool:
         self.u0_policy = _build_collection_policy(
             u0_path, config, self.device, native_parent=self.native_parent,
         )
+        expected = config.get("self_play", {}).get("frozen_opponent_variant")
+        if expected and self.u0_policy.variant != expected:
+            raise ValueError("Frozen opponent checkpoint and encoder variants differ")
         self._archive_runner: Policy | None = None
         self._archive_runner_params: list[torch.Tensor] = []
         self._archive_weights: dict[str, list[torch.Tensor]] = {}

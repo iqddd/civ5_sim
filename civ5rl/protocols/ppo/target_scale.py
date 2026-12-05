@@ -321,6 +321,8 @@ class TargetFactory:
                 spec.pop("opponent_search", None)
             if opponent == "policy":
                 spec["opponent_id"] = opponent_id
+                if opponent_id == "u0" and "frozen_opponent_variant" in self.config["self_play"]:
+                    spec["opponent_variant"] = self.config["self_play"]["frozen_opponent_variant"]
         self.issued.add(digest(spec))
         h = own_state_physical_hash(spec["scenario"])
         self._coverage_tracker.record(

@@ -59,7 +59,8 @@ def record_collection(state, summary, config):
     if config.get("ppo", {}).get("reward_profile") in SIDE1_DRAW_REWARDS:
         rewarded = summary["positive_reward_episodes"] - summary["W"]
         state["rewarded_draws"] = state.get("rewarded_draws", 0) + rewarded
-    if progress.winless_streak >= config["experiment"]["max_winless_rollouts"]:
+    winless_limit = config["experiment"]["max_winless_rollouts"]
+    if winless_limit is not None and progress.winless_streak >= winless_limit:
         state["stop_reason"] = "no_sampling_wins"
         return False
     return True
