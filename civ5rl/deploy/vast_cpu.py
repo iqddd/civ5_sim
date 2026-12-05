@@ -9,6 +9,15 @@ import sys
 from pathlib import Path
 
 
+# UN M49 Europe and continental North America, plus Cyprus (EU) and Kosovo.
+VAST_COUNTRIES = (
+    "AD AL AT AX BA BE BG BY CH CY CZ DE DK EE ES FI FO FR GB GG GI GR HR HU IE IM IS "
+    "IT JE LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS RU SE SI SJ SK SM UA VA XK "
+    "AG AI AW BB BL BM BQ BS BZ CA CR CU CW DM DO GD GL GP GT HN HT JM KN KY LC "
+    "MF MQ MS MX NI PA PM PR SV SX TC TT US VC VG VI"
+).split()
+
+
 def normalize_cpu(name):
     name = name.lower().replace("™", "").replace("®", "")
     name = re.sub(r"\b(?:amd|intel|processor)\b|\b\d+(?:st|nd|rd|th) gen\b|\b\d+[- ]cores?\b", "", name)
@@ -57,6 +66,7 @@ def rent(argv):
     parser.add_argument("--manager-script", type=Path,
                         default=Path.home() / ".codex/skills/vastai-instance-manager/scripts/vastai_instance.py")
     args, stock_args = parser.parse_known_args(argv)
+    stock_args = ["--countries", ",".join(VAST_COUNTRIES), *stock_args]
     sort_by = args.sort_by
     if args.cpu_score_min is not None and (not math.isfinite(args.cpu_score_min) or args.cpu_score_min <= 0):
         parser.error("--cpu-score-min must be finite and positive")

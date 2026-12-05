@@ -56,6 +56,9 @@ python tools/run_ppo.py resume --config CONFIG
 python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250
 ```
 
+География поиска по умолчанию — вся Северная Америка и Европа, включая страны
+Центральной Америки, Карибского бассейна и европейские страны за пределами ЕС.
+Для отдельного поиска список можно задать через `--countries`.
 Добавьте согласованные фильтры GPU, цены и сети. Из `SUCCESS` сохраните JSON
 подключения для `package --instance`. Для CPU-зависимого сбора применяется
 `--cpu-score-min`; для BC без сбора он не нужен. Модели CPU и Single Thread — в
