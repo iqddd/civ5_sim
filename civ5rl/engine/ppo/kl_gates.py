@@ -12,7 +12,8 @@ import numpy as np
 import torch
 
 from civ5rl.engine.ppo.backend import RolloutBackend
-from civ5rl.engine.ppo.metrics import ADAPTIVE_KL, KL_DIAGNOSTIC_KEYS, STEP_REPLAY_DIAGNOSTIC_KEYS, UpdateMetrics
+from civ5rl.engine.ppo.metrics import KL_DIAGNOSTIC_KEYS, STEP_REPLAY_DIAGNOSTIC_KEYS, UpdateMetrics
+from civ5rl.protocols.ppo.rules import ADAPTIVE_KL
 from civ5rl.engine.runtime.budget import deadline_reached
 from civ5rl.engine.runtime.transactions import AdamSnapshot, require_finite_state
 

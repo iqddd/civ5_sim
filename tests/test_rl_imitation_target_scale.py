@@ -23,15 +23,16 @@ from civ5rl.engine.imitation.storage import (
 )
 from civ5rl.experiments.imitation.target_scale import load_config
 from civ5rl.protocols.common import flat_map
-from civ5rl.protocols.imitation import (
+from civ5rl.engine.imitation.matches import (
     RecordingCP,
     dump_episode,
     load_episode,
     run_imitation_match,
-    search_config,
 )
-from civ5rl.protocols.imitation_target_scale import KIND, match_task
-from civ5rl.protocols.ppo_target_scale import TargetFactory
+from civ5rl.protocols.imitation.design import search_config
+from civ5rl.protocols.imitation.target_scale import KIND
+from civ5rl.engine.imitation.matches import match_task
+from civ5rl.protocols.ppo.target_scale import TargetFactory
 from civ5rl.provenance.common import ROOT, configure, read_json
 from civ5sim import Action, Battle
 from civ5sim.cp_agent import CPAgent

@@ -31,8 +31,8 @@ from civ5rl.experiments.imitation.helpers import (
     restore_rng,
     update_selection,
 )
-from civ5rl.protocols.imitation import prepare_manifest
-from civ5rl.protocols.imitation_invariants import (
+from civ5rl.protocols.imitation.design import prepare_manifest
+from civ5rl.protocols.imitation.invariants import (
     CONTINUATION_BUDGET,
     CONTINUATION_CHANGES,
     require_changes,
@@ -41,7 +41,7 @@ from civ5rl.protocols.imitation_invariants import (
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.lineage import current_parent_lineage, verify_existing_run
-from civ5rl.protocols.evaluation_outcomes import collect_summary, select_outcome_representatives
+from civ5rl.protocols.evaluation.outcomes import collect_summary, select_outcome_representatives
 from civ5rl.reporting.reports.imitation.continuation import report as write_report
 
 

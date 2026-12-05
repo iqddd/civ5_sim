@@ -1,7 +1,7 @@
 """Silent math/selection failures would invalidate counterfactual labels."""
 import unittest
 import torch
-from civ5rl.protocols.comparison_rollout import preference,select_forks
+from civ5rl.protocols.comparison.rollout import preference,select_forks
 from civ5rl.engine.comparison.objectives import pair_loss, categorical_kl
 
 class ComparisonTests(unittest.TestCase):
@@ -76,7 +76,7 @@ class ComparisonTests(unittest.TestCase):
         from civ5rl.engine.evaluation.proxy import ProxyAgent
         from civ5rl.engine.comparison.prefix import SourcePrefixes
         from civ5rl.provenance.common import configure,write_json
-        from civ5rl.protocols.memory import flat_map
+        from civ5rl.protocols.common import flat_map
         from civ5sim import Battle,Action
         from tests.test_combat import scenario,unit
         configure(17,'cpu')
@@ -214,7 +214,7 @@ class ComparisonTests(unittest.TestCase):
         from civ5rl.core.context import context_from_spec
         from civ5rl.core.model import batch_inputs
         from civ5rl.engine.comparison.inputs import Histories
-        from civ5rl.protocols.memory import flat_map
+        from civ5rl.protocols.common import flat_map
         from civ5rl.provenance.common import write_json
         from civ5sim import Battle,Action
         from tests.test_combat import scenario,unit
@@ -273,7 +273,7 @@ class ComparisonTests(unittest.TestCase):
         from civ5rl.engine.comparison.objectives import logical_step
         from civ5rl.engine.comparison.reference import target_logits, reference_distributions
         from civ5rl.provenance.common import configure
-        from civ5rl.protocols.memory import flat_map
+        from civ5rl.protocols.common import flat_map
         from civ5sim import Battle
         from tests.test_combat import scenario,unit
         from tests.test_rl import context
@@ -387,7 +387,7 @@ class ComparisonTests(unittest.TestCase):
 
     def test_two_stage_label_matches_one_stage_preference(self):
         import random
-        from civ5rl.protocols.comparison_rollout import two_stage_label
+        from civ5rl.protocols.comparison.rollout import two_stage_label
         rng = random.Random(17)
         for _ in range(200):
             winners = {(r, a): rng.choice([0, 1, None]) for r in range(8) for a in (0, 1)}
@@ -412,7 +412,7 @@ class ComparisonTests(unittest.TestCase):
         from civ5rl.core.observation import ObservationEncoder, ordered_actions
         from civ5rl.engine.comparison.executor import CollectionSession, SelectiveProposalInference
         from civ5rl.engine.evaluation.inference import AgentMember, EncodedInferenceRequest
-        from civ5rl.protocols.memory import flat_map
+        from civ5rl.protocols.common import flat_map
         from civ5sim import Battle
         from tests.test_combat import scenario, unit
         from tests.test_rl import context

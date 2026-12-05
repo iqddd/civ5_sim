@@ -12,7 +12,7 @@ class TurnFitMathTests(unittest.TestCase):
         from civ5rl.engine.comparison.objectives import categorical_kl
         from civ5rl.engine.comparison.reference import DeviceReferences, target_logits
         from civ5rl.engine.comparison.turn_training import logical_step, pack_batch
-        from civ5rl.protocols.memory import flat_map
+        from civ5rl.protocols.common import flat_map
         from civ5rl.provenance.common import configure
         from civ5sim import Battle
         from tests.test_combat import scenario, unit
@@ -99,7 +99,7 @@ class TurnFitMathTests(unittest.TestCase):
         from civ5rl.engine.comparison.turn_training import (
             AnchorSubset, TurnPreference, control_kl, current_chosen, hidden_states_at, logical_step, pack_batch,
         )
-        from civ5rl.protocols.memory import flat_map
+        from civ5rl.protocols.common import flat_map
         from civ5rl.provenance.common import configure
         from civ5sim import Battle
         from tests.test_combat import scenario, unit

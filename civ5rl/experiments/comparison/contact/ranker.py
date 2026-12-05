@@ -15,14 +15,15 @@ from civ5rl.engine.evaluation.runtime import (
     _self_play_evaluation_workers,
     evaluation_precision,
 )
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
-from civ5rl.protocols.contact_ranker import compare, outcome_rates, world_matrix
-from civ5rl.protocols.ppo_target_scale import InvalidDataset, TargetFactory
-from civ5rl.protocols.world_splits import split_worlds
+from civ5rl.protocols.comparison.contact_ranker import compare, outcome_rates, world_matrix
+from civ5rl.protocols.ppo.target_scale import UnplaceableTargetDataset, TargetFactory
+from civ5rl.protocols.corpus.worlds import split_worlds
 from civ5rl.provenance.common import ROOT, atomic_output, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.execution import execution_session
-from civ5rl.reporting.contact_ranker import confirmation_stats, development_stats, render
+from civ5rl.protocols.comparison.contact_ranker import confirmation_stats, development_stats
+from civ5rl.reporting.reports.comparison.contact_ranker import report
 
 from .ranker_fit import dataset, fit, load_finalist, predict
 from .ranker_worker import NAMESPACE, collect_position, evaluate_match
@@ -103,7 +104,7 @@ def collect(cfg, out, manifest, plan, parent, runtime, monitor, *, smoke):
                         NAMESPACE,
                         crop=slot // FULL_PLAN_WORLDS + attempt,
                     )
-                except InvalidDataset:
+                except UnplaceableTargetDataset:
                     continue
                 case.update(opponent=row["opponent"])
                 yield slot, case, str(parent), smoke
@@ -261,4 +262,4 @@ def run(phase, cfg, out, workers=None):
             result = dict(finalist=finalist, confirmation=confirmation, development=dev, smoke=smoke)
             write_json(out / "result.json", result)
             write_json(out / "status.json", {"status": "complete"})
-            render(out, result)
+            report(out)

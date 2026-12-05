@@ -7,8 +7,9 @@ from dataclasses import dataclass
 
 import torch
 
-GROUP_ORDER = ("shared_actor", "value", "attack_preview", "action_context", "value_actions", "action_units",
-               "map_pool", "cell_memory", "memory_output", "map_history", "reveal", "enemy_trace")
+from civ5rl.provenance.checkpoint import check_group_eps
+
+from civ5rl.protocols.ppo.rules import GROUP_ORDER
 
 
 def parameter_group(name, *, separate_value_actions=False):
@@ -77,20 +78,6 @@ def standard_adam(policy, optimizer_config, *, fused):
 def group_lr(config, name):
     settings = config["optimizer"]
     return settings.get("group_lrs", {}).get(name, settings["lr"])
-
-
-def group_eps(config, name):
-    settings = config["optimizer"]
-    return settings.get("group_eps", {}).get(name, settings["eps"])
-
-
-def check_group_eps(config, groups):
-    overrides = config["optimizer"].get("group_eps", {})
-    if overrides.keys() - {g.get("name") for g in groups}:
-        raise ValueError("Adam epsilon override names an absent group")
-    for group in groups:
-        if group["eps"] != group_eps(config, group.get("name")):
-            raise ValueError(f"Adam epsilon differs for {group.get('name')}")
 
 
 def _named_members(policy, *, separate_value_actions=False):

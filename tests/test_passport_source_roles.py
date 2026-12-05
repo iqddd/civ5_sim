@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 from civ5rl.provenance import checkpoint,execution
 from civ5rl.provenance.common import read_json,write_json
+from civ5rl.provenance.identity import execution_identity, is_readonly_source
 
 class PassportSourceRoleTests(unittest.TestCase):
     def git(self,root,*args):
@@ -90,3 +91,33 @@ class PassportSourceRoleTests(unittest.TestCase):
             with zipfile.ZipFile(out/'sources.zip','w') as archive:archive.writestr('old/module.py',b'corrupted')
             checkpoint.verify_execution_passport(out,{}, {})
             with self.assertRaisesRegex(ValueError,'archive corrupted'):checkpoint.verify_frozen_passport(out)
+
+
+    def test_posthoc_auditors_do_not_mask_execution_sensitive_sources(self):
+        excluded = (
+            "civ5rl/reporting/reports/ppo/pilot.py",
+            "civ5rl/reporting/snapshots/audit_report.py",
+            "civ5rl/provenance/audit.py",
+            "civ5rl/provenance/ppo.py",
+            "civ5rl/provenance/critic_probe.py",
+            "civ5rl/engine/audit/saved_run.py",
+            "civ5rl/engine/audit/contact_ranker.py",
+            "civ5rl/engine/audit/memory_capacity.py",
+            "civ5rl/engine/audit/position_value.py",
+            "civ5rl/engine/audit/temperature_turn.py",
+        )
+        tracked = (
+            "civ5rl/experiments/ppo/pilot_evidence.py",
+            "civ5rl/engine/ppo/rollout_evidence.py",
+            "civ5rl/protocols/ppo/budget.py",
+            "civ5rl/engine/ppo/result_validation.py",
+            "civ5rl/protocols/analysis/memory_capacity_evidence.py",
+            # Preserve the classifications of historical passport entries.
+            "civ5rl/provenance/contact_ranker.py",
+            "civ5rl/provenance/position_value.py",
+            "civ5rl/provenance/temperature_turn.py",
+        )
+        self.assertTrue(all(is_readonly_source(path) for path in excluded))
+        hashes = dict.fromkeys(excluded + tracked, "sha")
+        normalized = execution_identity({"source_hashes": hashes}, include_markdown=False)
+        self.assertEqual(normalized["source_hashes"], dict.fromkeys(tracked, "sha"))

@@ -10,6 +10,7 @@ from civ5rl.provenance.common import read_json, write_json
 from civ5rl.provenance.jsonl import read_live_jsonl
 from civ5rl.reporting.core.fmt import fmt_num, fmt_pct, fmt_wdl
 from civ5rl.provenance.paths import derived_output
+from civ5rl.reporting.core.markdown import MarkdownReport
 from civ5rl.reporting.core.plot import save_subplots
 from civ5rl.reporting.stats.telemetry import performance_markdown
 
@@ -149,62 +150,44 @@ def render_snapshot(result):
     def shown(value):
         return fmt_num(value, ".2f" if isinstance(value, float) else "")
 
-    lines = [
-        "# Derived run snapshot",
-        "",
+    lines = MarkdownReport().h1("Derived run snapshot")
+    lines.extend((
         f"Status: {result['status'].get('status', 'unknown')}",
-        (
-            f"Decisions: {shown(boundary.get('decisions'))} / {shown(budget.get('decisions'))}; "
-            f"active time: {shown(boundary.get('active_seconds'))} / {shown(budget.get('active_seconds'))} s."
-        ),
-        (
-            f"Adam steps: {shown(boundary.get('optimizer_steps'))} accepted, "
-            f"{shown(boundary.get('attempted_steps'))} attempted, "
-            f"{shown(boundary.get('rejected_steps'))} rejected."
-        ),
+        f"Decisions: {shown(boundary.get('decisions'))} / {shown(budget.get('decisions'))}; "
+        f"active time: {shown(boundary.get('active_seconds'))} / {shown(budget.get('active_seconds'))} s.",
+        f"Adam steps: {shown(boundary.get('optimizer_steps'))} accepted, "
+        f"{shown(boundary.get('attempted_steps'))} attempted, "
+        f"{shown(boundary.get('rejected_steps'))} rejected.",
         "",
-        result["training_aggregation"],
-        "",
-        "| Last update | Decisions | W/D/L | Pooled win rate |",
-        "|---:|---:|---:|---:|",
-    ]
-    for block in result["training_blocks"]:
-        rate = fmt_pct(block["win_rate"])
-        lines.append(
-            f"| {block['last_update']} | {block['total_decisions']} | {fmt_wdl(block)} | {rate} |"
+    ))
+    lines.paragraph(result["training_aggregation"])
+    blocks = result["training_blocks"]
+    lines.table(
+        ("Last update", "Decisions", "W/D/L", "Pooled win rate"),
+        ("right",) * 4,
+        ((b["last_update"], b["total_decisions"], fmt_wdl(b), fmt_pct(b["win_rate"])) for b in blocks),
+    )
+    if blocks:
+        lines.append("")
+        lines.paragraph("PPO metrics below are means per update; step counts are totals per block.")
+        fields = (
+            "critic_explained_variance_mean", "critic_mse_mean", "entropy_mean",
+            "sampled_kl_mean", "full_kl_free_mean",
         )
-    if result["training_blocks"]:
-        lines += [
-            "",
-            "PPO metrics below are means per update; step counts are totals per block.",
-            "",
-            "| Last update | Critic EV | Critic MSE | Entropy (nats) | Sampled KL | Full KL (free) | Attempted | Rejected |",
-            "|---:|---:|---:|---:|---:|---:|---:|---:|",
-        ]
-        for block in result["training_blocks"]:
-            fields = (
-                "critic_explained_variance_mean",
-                "critic_mse_mean",
-                "entropy_mean",
-                "sampled_kl_mean",
-                "full_kl_free_mean",
-            )
-            values = " | ".join(fmt_num(block[field], ".4g") for field in fields)
-            lines.append(
-                f"| {block['last_update']} | {values} | {block['attempted_steps']} | {block['rejected_steps']} |"
-            )
-    lines += [
-        "",
-        "Development: fixed cases, argmax policy against CP.",
-        "",
-        "| Purpose | Checkpoint | Decisions | Epoch | W/D/L | Win rate |",
-        "|---|---|---:|---:|---:|---:|",
-    ]
-    for point in result["development_argmax_cp"]:
-        rate = f"{point['win_rate']:.2%}" if point["win_rate"] is not None else "n/a"
-        lines.append(
-            f"| {point['purpose']} | {point['checkpoint']} | {point['decisions']} | {point['epoch']} | {fmt_wdl(point)} | {rate} |"
+        lines.table(
+            ("Last update", "Critic EV", "Critic MSE", "Entropy (nats)", "Sampled KL", "Full KL (free)", "Attempted", "Rejected"),
+            ("right",) * 8,
+            ((b["last_update"], *(fmt_num(b[k], ".4g") for k in fields), b["attempted_steps"], b["rejected_steps"])
+             for b in blocks),
         )
+    lines.append("")
+    lines.paragraph("Development: fixed cases, argmax policy against CP.")
+    lines.table(
+        ("Purpose", "Checkpoint", "Decisions", "Epoch", "W/D/L", "Win rate"),
+        ("left", "left", "right", "right", "right", "right"),
+        ((r["purpose"], r["checkpoint"], r["decisions"], r["epoch"], fmt_wdl(r), fmt_pct(r["win_rate"]))
+         for r in result["development_argmax_cp"]),
+    )
     no_coordinates = _missing_coordinates(result)
     if no_coordinates:
         lines += [
@@ -219,7 +202,7 @@ def render_snapshot(result):
             performance_markdown(result["performance"]).rstrip(),
         ]
     lines += ["", "![Learning curves](learning-curves-detailed.png)", ""]
-    return "\n".join(lines)
+    return lines.render(trailing_newline=False)
 
 
 def _plot_series(axis, series_points, field):

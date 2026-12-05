@@ -15,8 +15,9 @@ from test_rl_ppo_refactor import FakeBackend, ReverseRng
 
 from civ5rl.config import load_config
 from civ5rl.engine.ppo.metrics import StepReplay
-from civ5rl.protocols.diagnostic import gate
-from civ5rl.protocols.diagnostic_d1 import load_weights, next_state_d1, prepare_d1
+from civ5rl.protocols.diagnostic.design import gate
+from civ5rl.experiments.diagnostic.d1 import load_weights, prepare_d1
+from civ5rl.protocols.diagnostic.d1 import next_state_d1
 from civ5rl.provenance.common import ROOT
 
 

@@ -10,8 +10,8 @@ from typing import Any, NamedTuple, TypedDict
 from civ5rl.core.observation import ordered_actions
 from civ5rl.engine.evaluation.proxy import evaluation_agent
 from civ5rl.engine.evaluation.replay import verify_replay
-from civ5rl.protocols.comparison_turn import ARGMAX_VARIANT, TURN_TEMPERATURE, TurnBranch
-from civ5rl.protocols.imitation import search_config
+from civ5rl.protocols.comparison.turn import ARGMAX_VARIANT, TURN_TEMPERATURE, TurnBranch
+from civ5rl.protocols.imitation.design import search_config
 from civ5rl.provenance.common import read_json, write_json
 from civ5sim import Action, MatchConfig, run_match
 from civ5sim.cp_agent import CPAgent

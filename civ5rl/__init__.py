@@ -29,19 +29,16 @@ _ALIASES = {
     "shared": "engine.runtime.shared",
     **{
         name: f"provenance.{name}"
-        for name in ("checkpoint", "common", "migration", "validation")
+        for name in ("checkpoint", "common", "migration")
     },
-    **{
-        name: f"protocols.{name}"
-        for name in (
-            "corpus",
-            "diagnostic",
-            "diagnostic_metrics",
-            "diagnostic_one",
-            "evaluation",
-            "memory",
-        )
-    },
+    "validation": "protocols.ppo.config",
+    "corpus": "protocols.corpus.scenarios",
+    # Historical scenario specs still name this opponent in their signed content.
+    "diagnostic": "engine.diagnostic.runtime",
+    "diagnostic_metrics": "protocols.diagnostic.metrics",
+    "diagnostic_one": "experiments.diagnostic.one",
+    "evaluation": "engine.evaluation.training",
+    "memory": "experiments.diagnostic.memory",
 }
 
 

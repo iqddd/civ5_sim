@@ -12,10 +12,11 @@ from time import perf_counter
 import numpy as np
 
 from civ5map.maps import components, load
-from civ5rl.protocols.corpus import ScenarioFactory, validate_corpus
-from civ5rl.protocols.imitation import dump_episode, file_hash, make_case, search_config
-from civ5rl.protocols.imitation_own_states import ReplanningCPAdvisor
-from civ5rl.provenance.common import ROOT, read_json, seed_for, write_json
+from civ5rl.protocols.corpus.scenarios import ScenarioFactory, validate_corpus
+from civ5rl.engine.imitation.matches import dump_episode, load_episode
+from civ5rl.protocols.imitation.design import make_case, search_config
+from civ5rl.engine.imitation.advice import ReplanningCPAdvisor
+from civ5rl.provenance.common import ROOT, file_sha256 as file_hash, read_json, seed_for, write_json
 
 from . import MatchConfig
 from .combat_ai import AssignmentKind as K
@@ -260,8 +261,10 @@ def prepare(config, output):
     for case in cases:
         case["case_hash"] = digest({k:v for k,v in case.items() if k != "case_hash"})
     sources = sorted({*ROOT.glob("civ5sim/*.py"), ROOT/"civ5map/maps.py",
-                      ROOT/"civ5rl/protocols/corpus.py", ROOT/"civ5rl/protocols/imitation.py",
-                      ROOT/"civ5rl/protocols/imitation_own_states.py", ROOT/"civ5rl/provenance/common.py",
+                      *ROOT.glob("civ5rl/protocols/corpus/*.py"),
+                      ROOT/"civ5rl/protocols/imitation/design.py", ROOT/"civ5rl/protocols/imitation/own_states.py",
+                      ROOT/"civ5rl/engine/imitation/advice.py", ROOT/"civ5rl/engine/imitation/matches.py",
+                      ROOT/"civ5rl/provenance/common.py",
                       ROOT/"civ5rl/core/observation.py", ROOT/"tools/archive/study_cp_reset.py",
                       ROOT/"configs/cp-reset-study.json", *ROOT.glob("build/combat*.dll")})
     files = {str(p.relative_to(ROOT)).replace("\\","/"):file_hash(p) for p in sources}
@@ -411,7 +414,6 @@ def command_summary(selected,config):
 
 
 def report(config,output):
-    from civ5rl.protocols.imitation import load_episode
     output = Path(output)
     manifest = check_identity(config,output)
     rows = [read_json(p) for p in sorted(output.glob("*/layout-*/stateless-*/metrics.json"))]

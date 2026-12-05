@@ -9,8 +9,8 @@ import numpy as np
 from civ5rl.core.env import DecisionEnv, learner_outcome
 from civ5rl.core.observation import ordered_actions
 from civ5rl.engine.evaluation.policy_agent import policy_agent, restore_prefix
-from civ5rl.protocols.temperature_turn import REPETITIONS, VARIANTS
-from civ5rl.provenance.common import choose
+from civ5rl.protocols.comparison.temperature_turn import REPETITIONS, VARIANTS
+from civ5rl.core.selection import choose
 from civ5sim.engine import digest
 
 def sampled_action(agent, observation, actions):

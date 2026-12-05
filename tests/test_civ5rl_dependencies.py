@@ -4,8 +4,29 @@ import ast
 from importlib.util import resolve_name
 from pathlib import Path
 
+from civ5rl import _ALIASES
+
 ROOT = Path(__file__).resolve().parent.parent / "civ5rl"
 LOWER_LAYERS = {"core", "provenance", "protocols", "engine"}
+REPORTING_LEAVES = (
+    "civ5rl.core",
+    "civ5rl.protocols",
+    "civ5rl.provenance",
+    "civ5rl.reporting",
+    "civ5rl.engine.runtime.telemetry",
+    "civ5rl.engine.runtime.telemetry_analysis",
+)
+
+
+def includes(module, namespace):
+    return module == namespace or module.startswith(namespace + ".")
+
+
+def canonical_module(module):
+    parts = module.split(".", 2)
+    if len(parts) > 1 and parts[0] == "civ5rl" and parts[1] in _ALIASES:
+        return ".".join((parts[0], _ALIASES[parts[1]], *parts[2:]))
+    return module
 
 
 def imported_modules(tree, package):
@@ -46,15 +67,23 @@ def test_civ5rl_dependency_direction():
             forbidden.append("civ5rl.experiments")
         if layer in LOWER_LAYERS:
             forbidden.append("civ5rl.reporting")
-        if layer == "reporting":
-            forbidden.extend(("civ5rl.deploy", "civ5rl.viewer"))
+        if layer in {"protocols", "provenance"}:
+            forbidden.append("civ5rl.engine")
+        if layer == "provenance":
+            forbidden.append("civ5rl.protocols")
         if layer == "engine":
             forbidden.extend(("deploy", "civ5rl.deploy"))
         if relative.parts[:2] == ("engine", "imitation"):
             forbidden.extend(("civ5rl.engine.ppo", "civ5rl.ppo", "civ5rl.ppo_fast"))
         for line, module in imported_modules(ast.parse(path.read_bytes()), package):
-            if any(
-                module == name or module.startswith(name + ".") for name in forbidden
-            ):
+            module = canonical_module(module)
+            core_boundary = (
+                layer == "core" and includes(module, "civ5rl") and not includes(module, "civ5rl.core")
+            )
+            reporting_boundary = (
+                layer == "reporting" and includes(module, "civ5rl")
+                and not any(includes(module, allowed) for allowed in REPORTING_LEAVES)
+            )
+            if core_boundary or reporting_boundary or any(includes(module, name) for name in forbidden):
                 violations.append(f"{relative.as_posix()}:{line} imports {module}")
     assert not violations, "\n".join(violations)

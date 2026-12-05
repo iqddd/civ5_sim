@@ -8,7 +8,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
 from civ5rl.provenance.identity import execution_identity

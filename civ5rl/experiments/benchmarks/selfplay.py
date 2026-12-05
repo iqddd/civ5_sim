@@ -14,15 +14,16 @@ from unittest.mock import patch
 import torch
 
 from civ5rl.engine.collection.collector import Collector
-from civ5rl.engine.collection.opponents import OpponentPool, select_opponent
+from civ5rl.protocols.ppo.opponents import select_opponent
+from civ5rl.engine.collection.opponents import OpponentPool
 from civ5rl.engine.ppo import core
-from civ5rl.protocols.ppo_after_target_bc import grouped_optimizer
+from civ5rl.engine.ppo.grouped_adam import grouped_optimizer
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.engine.runtime.telemetry import CompilationClock, ResourceMonitor
 from civ5rl.experiments.benchmarks.profiling import summarize_kineto_trace
 from civ5rl.experiments.imitation.helpers import load_policy
 from civ5rl.experiments.ppo.after_target_bc.optimizer import load_initial_optimizer
-from civ5rl.provenance import bound_cases, case_manifest
+from civ5rl.protocols.corpus.manifest import bound_cases, case_manifest
 from civ5rl.provenance.common import ROOT, configure, file_sha256, write_json
 from civ5sim.engine import digest
 

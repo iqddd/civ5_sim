@@ -6,9 +6,9 @@ from collections import Counter
 from operator import itemgetter
 from pathlib import Path
 
-from civ5rl.protocols.imitation_pilot import EVALUATION_MATCHUPS, EvaluationCostPlan, estimate_cost
+from civ5rl.protocols.imitation.pilot import EVALUATION_MATCHUPS, EvaluationCostPlan, estimate_cost
 from civ5rl.provenance.common import read_json
-from civ5rl.protocols.evaluation_outcomes import classify_outcome, summarize_wdl
+from civ5rl.protocols.evaluation.outcomes import classify_outcome, summarize_wdl
 from civ5rl.reporting.core.fmt import fmt_wdl
 from civ5rl.reporting.core.markdown import Col, MarkdownReport
 

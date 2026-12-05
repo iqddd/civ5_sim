@@ -126,6 +126,20 @@ def save(path, policy, optimizer, state, shuffle_rng, config, identity):
     os.replace(tmp, path)
 
 
+def group_eps(config, name):
+    settings = config["optimizer"]
+    return settings.get("group_eps", {}).get(name, settings["eps"])
+
+
+def check_group_eps(config, groups):
+    overrides = config["optimizer"].get("group_eps", {})
+    if overrides.keys() - {g.get("name") for g in groups}:
+        raise ValueError("Adam epsilon override names an absent group")
+    for group in groups:
+        if group["eps"] != group_eps(config, group.get("name")):
+            raise ValueError(f"Adam epsilon differs for {group.get('name')}")
+
+
 def restore(path, policy, optimizer, shuffle_rng, config, identity):
     import torch
 
@@ -137,7 +151,6 @@ def restore(path, policy, optimizer, shuffle_rng, config, identity):
     policy.load_state_dict(value["model"])
     optimizer.load_state_dict(value["optimizer"])
     if config.get("optimizer", {}).get("group_eps"):
-        from civ5rl.engine.ppo.adam import check_group_eps
         check_group_eps(config, optimizer.param_groups)
     restore_rng(value, shuffle_rng)
     return value["state"]

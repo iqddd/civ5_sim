@@ -21,8 +21,9 @@ from civ5rl.engine.runtime.shared import pool
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.engine.runtime.transactions import FrozenParamsCheck, bc_optimizer_step
 from civ5rl.experiments.imitation.helpers import adam, demonstrations, load_policy
-from civ5rl.protocols.imitation import make_case, match_task, prepare_manifest, task_for
-from civ5rl.protocols.imitation_pilot import EVALUATION_MATCHUPS
+from civ5rl.protocols.imitation.design import make_case, prepare_manifest
+from civ5rl.engine.imitation.matches import CheckpointContender, MatchTask, match_task, task_for
+from civ5rl.protocols.imitation.pilot import EVALUATION_MATCHUPS
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import configure, file_sha256, read_json, write_json
 from civ5sim.engine import digest
@@ -245,11 +246,11 @@ def evaluate(config, manifest, out, workers, device):
                 contender = (
                     "teacher"
                     if model == "teacher"
-                    else str(
+                    else CheckpointContender(
                         (out / "checkpoints" / ("initial.pt" if model == "initial" else final)).resolve()
                     )
                 )
-                jobs.append((config, manifest, paired, str(path), contender, opponent, device))
+                jobs.append(MatchTask(config, manifest, paired, path, contender, opponent, device))
     with pool(workers) as executor:
         rows = list(executor.map(match_task, jobs))
     write_json(out / "evaluation.json", {"matches": len(rows), "closed_test_evaluated": False})

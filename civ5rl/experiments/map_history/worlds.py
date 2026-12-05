@@ -3,8 +3,10 @@
 from concurrent.futures import ProcessPoolExecutor
 
 from civ5map.maps import content_hash, load
-from civ5rl.protocols.corpus import map_path, prepare_world
-from civ5rl.protocols.ppo_target_scale import SIZES, TargetFactory, _paired_layout_cases
+from civ5rl.protocols.corpus.scenarios import map_path
+from civ5rl.experiments.imitation.corpus_build import prepare_world
+from civ5rl.protocols.corpus.worlds import CROP_SIZES
+from civ5rl.protocols.ppo.target_scale import TargetFactory, _paired_layout_cases
 from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
 from civ5sim.engine import digest
 
@@ -59,7 +61,7 @@ def prepare(config, game, workers=4):
         for j in range(16):
             index = 16 * wi + j
             size, army = divmod(index % 9, 3)
-            spec = factory.case(index, world, SIZES[size], army, j % 2, 0, probe["namespace"], crop=j % 4)
+            spec = factory.case(index, world, CROP_SIZES[size], army, j % 2, 0, probe["namespace"], crop=j % 4)
             spec["opponent"] = "cpv2.06"
             cases.extend(_paired_layout_cases(spec, index, used, duplicate_error="Repeated diagnostic layout"))
     case_path = folder / "cases.json"

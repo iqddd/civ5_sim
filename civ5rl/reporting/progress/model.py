@@ -5,7 +5,59 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import Any, NotRequired, Protocol, TypedDict
+
+from civ5rl.reporting.progress.lifecycle import SUSPENDED, TERMINAL
+
+
+class Budget(TypedDict):
+    limit_seconds: float
+    spent_seconds: float
+    work_estimate_complete: NotRequired[bool]
+
+
+class BudgetEstimate(Budget):
+    remaining_seconds: float
+    eta_required_seconds: float | None
+    fits: bool | None
+
+
+class StageEstimate(TypedDict):
+    name: str
+    count: int
+    conditional: bool
+    budget: str | None
+    eta_seconds: float | None
+
+
+class ProgressEstimate(TypedDict):
+    schema: int
+    observed_at: str
+    status: str
+    phase: str
+    unit: str
+    completed: float
+    target: float | None
+    remaining: float | None
+    ema_alpha: float
+    ema_per_second: float | None
+    rate_samples: int
+    exclude_compilation: bool
+    eta_work_seconds: float | None
+    eta_other_seconds: float | None
+    eta_conditional_seconds: float | None
+    eta_total_seconds: float | None
+    eta_assumes_resume: bool
+    estimated_finish_at: str | None
+    stages: list[StageEstimate]
+    budgets: dict[str, BudgetEstimate]
+    details: dict[str, Any]
+    warnings: list[str]
+    kind: NotRequired[str | None]
+    budget_control: NotRequired[dict[str, Any]]
+    process: NotRequired[dict[str, Any]]
+    process_state: NotRequired[str]
+    process_heartbeat_age_seconds: NotRequired[float]
 
 
 @dataclass
@@ -34,10 +86,10 @@ class Observation:
     samples: list[Sample] = field(default_factory=list)
     stages: list[Stage] = field(default_factory=list)
     # Each budget has independent semantics; e.g. evaluation pauses active time.
-    budgets: dict = field(default_factory=dict)
+    budgets: dict[str, Budget] = field(default_factory=dict)
     work_budget: str | None = None
     work_stopped: bool = False
-    details: dict = field(default_factory=dict)
+    details: dict[str, Any] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -55,7 +107,7 @@ class Adapter(Protocol):
         return []
 
 
-def estimate(observation, *, alpha=0.1, exclude_compilation=False):
+def estimate(observation: Observation, *, alpha: float = 0.1, exclude_compilation: bool = False) -> ProgressEstimate:
     if not math.isfinite(alpha) or not 0 < alpha <= 1:
         raise ValueError("Require 0 < alpha <= 1")
     rate = None
@@ -76,7 +128,7 @@ def estimate(observation, *, alpha=0.1, exclude_compilation=False):
         if remaining is not None and rate
         else None
     )
-    stages = [
+    stages: list[StageEstimate] = [
         {
             "name": s.name,
             "count": s.count,
@@ -91,13 +143,15 @@ def estimate(observation, *, alpha=0.1, exclude_compilation=False):
         for s in observation.stages
     ]
 
-    def total(values):
-        return sum(values) if all(v is not None for v in values) else None
+    def total(values: list[float | None]) -> float | None:
+        if None in values:
+            return None
+        return sum(v for v in values if v is not None)
 
     other = total([s["eta_seconds"] for s in stages if not s["conditional"]])
     conditional = total([s["eta_seconds"] for s in stages if s["conditional"]])
     total_eta = total([work_eta, other])
-    budgets = {}
+    budgets: dict[str, BudgetEstimate] = {}
     for name, budget in observation.budgets.items():
         left = max(0.0, budget["limit_seconds"] - budget["spent_seconds"])
         required = total(
@@ -113,7 +167,7 @@ def estimate(observation, *, alpha=0.1, exclude_compilation=False):
             "fits": required <= left if required is not None else None,
         }
     now = datetime.now(UTC)
-    suspended = observation.status in {"paused", "technical_error", "closed_by_user", "interrupted"}
+    suspended = observation.status in SUSPENDED
     return {
         "schema": 1,
         "observed_at": now.isoformat(),
@@ -133,7 +187,7 @@ def estimate(observation, *, alpha=0.1, exclude_compilation=False):
         "eta_total_seconds": total_eta,
         "eta_assumes_resume": suspended,
         "estimated_finish_at": (now + timedelta(seconds=total_eta)).isoformat()
-        if total_eta is not None and not suspended and observation.status not in {"unknown", "complete"}
+        if total_eta is not None and observation.status not in TERMINAL | {"unknown"}
         else None,
         "stages": stages,
         "budgets": budgets,

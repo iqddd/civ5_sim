@@ -10,7 +10,7 @@ from torch.nn import functional as F
 from civ5rl.core.observation import ObservationEncoder
 from civ5rl.core.schema import MIN_FREE_ACTIONS
 from civ5rl.core.variants import PolicyVariant
-from civ5rl.engine.runtime import is_int_at_least
+from civ5rl.protocols.common import is_int_at_least
 from civ5rl.engine.runtime.sequence import (
     DEFAULT_BC_MICROBATCH_SIZE,
     SequenceBuffer,

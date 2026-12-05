@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeAlias, TypeVar
 
-from civ5rl.protocols.comparison_rollout import ANCHOR_SAMPLE_CAP
+from civ5rl.protocols.comparison.rollout import ANCHOR_SAMPLE_CAP
 from civ5rl.provenance.common import seed_for, write_json
 
 ForkPosition: TypeAlias = tuple[int, int]

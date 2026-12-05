@@ -8,7 +8,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 from civ5rl.provenance.common import write_json
 
 

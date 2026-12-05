@@ -3,8 +3,8 @@
 import json
 import time
 
-from civ5rl.protocols.position_value import seeds
-from civ5rl.protocols.ppo_target_scale import InvalidDataset
+from civ5rl.protocols.comparison.position_value import seeds
+from civ5rl.protocols.ppo.target_scale import UnplaceableTargetDataset
 from civ5rl.provenance.common import write_json
 
 from .position_value_worker import branch, source
@@ -76,7 +76,7 @@ class PositionCollection:
                     slot + 10000 * attempt, row["world"], row["size"], row["army_bin"],
                     row["contact"], row["side"], self.cfg["namespace"],
                 )
-            except InvalidDataset:
+            except UnplaceableTargetDataset:
                 self.reject(slot, attempt, "placement_exhausted")
                 continue
             case.pop("opponent_search")

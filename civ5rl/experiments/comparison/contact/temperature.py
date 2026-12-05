@@ -5,15 +5,15 @@ from time import perf_counter
 from civ5rl.engine.evaluation.executor import EvaluationExecutor
 from civ5rl.engine.evaluation.runtime import EvaluationRuntime, _self_play_evaluation_workers, evaluation_precision
 from civ5rl.engine.evaluation.sample_logits import SampleLogProbabilityInference
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
-from civ5rl.protocols.temperature_turn import REPETITIONS, TEMPERATURES, VARIANTS, compute
+from civ5rl.protocols.comparison.temperature_turn import REPETITIONS, TEMPERATURES, VARIANTS, compute
 from civ5rl.provenance.common import configure, read_json, write_json
 from civ5rl.provenance.execution import execution_session
-from civ5rl.provenance.temperature_turn import (
+from civ5rl.protocols.comparison.temperature_inputs import (
     check_complete, inputs, make_plan, saved_results, validate_games, validate_turn,
 )
-from civ5rl.reporting.temperature_turn import publish
+from civ5rl.reporting.reports.comparison.temperature_turn import report
 
 from .temperature_worker import play_full_game, play_position
 
@@ -46,7 +46,8 @@ def run(phase, cfg, out, workers=None):
             if len(turns) < len(positions) or len(games) < len(cases):
                 collect(out, plan, positions, cases, parent, turns, games, workers)
         check_complete(plan, turns, games)
-        publish(out, compute(plan, turns, games))
+        write_json(out / "result.json", compute(plan, turns, games))
+        report(out)
         if phase != "evaluate":
             write_json(out / "status.json", dict(status="complete"))
 

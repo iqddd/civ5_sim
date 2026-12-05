@@ -10,15 +10,10 @@ from typing import Any
 
 from civ5rl.engine.runtime.shared import pool
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
-from civ5rl.protocols.imitation_target_scale import (
-    C2_KIND,
-    MORE_DATA_KIND,
-    match_task,
-)
-from civ5rl.protocols.ppo_target_scale import (
-    HOLDOUT_WORLDS,
-    TargetFactory,
-)
+from civ5rl.protocols.imitation.target_scale import C2_KIND, MORE_DATA_KIND
+from civ5rl.engine.imitation.matches import MatchTask, match_task
+from civ5rl.protocols.corpus.worlds import HOLDOUT_WORLDS
+from civ5rl.protocols.ppo.target_scale import TargetFactory
 from civ5rl.provenance.common import (
     ROOT,
     file_sha256,
@@ -251,7 +246,7 @@ def collect_c2(config: dict[str, Any], plan: dict[str, Any], out: Path, *, worke
                 row = read_json(metrics_path)
                 holdout_rows.append((idx, row))
             else:
-                pending_jobs.append((config, case, str(match_dir)))
+                pending_jobs.append(MatchTask(config, None, case, match_dir, "cp_pair", "cp"))
         for first in range(0, len(pending_jobs), workers):
             wave = pending_jobs[first : first + workers]
             completed = list(executor.map(match_task, wave))
@@ -407,7 +402,7 @@ def collect(config: dict[str, Any], plan: dict[str, Any], out: Path, *, workers:
                 case["source"] = kind
                 case["case_id"] = index
                 case["case_hash"] = digest(case)
-                jobs.append((config, case, str(out / f"data/match-{index:06d}")))
+                jobs.append(MatchTask(config, None, case, out / f"data/match-{index:06d}", "cp_pair", "cp"))
                 index += 1
             completed = list(executor.map(match_task, jobs))
             for row in completed:

@@ -14,8 +14,8 @@ from civ5rl.engine.runtime.budget import extend_budget
 from civ5rl.engine.runtime.control import close_run, request_pause, wait_for_terminal_boundary
 from civ5rl.engine.runtime.telemetry_analysis import summarize_performance
 from civ5rl.provenance.common import write_json
-from civ5rl.protocols.evaluation_bootstrap import compare
-from civ5rl.reporting.snapshots.audit_report import audit_run
+from civ5rl.protocols.evaluation.bootstrap import compare
+from civ5rl.experiments._shared.audit import audit_run
 from civ5rl.reporting.snapshots.run_snapshot import write_snapshot
 from civ5rl.reporting.stats.telemetry import performance_markdown
 from civ5sim.agents import CPV2_VARIANTS

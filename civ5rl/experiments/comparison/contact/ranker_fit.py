@@ -10,7 +10,7 @@ from torch.nn import functional as F
 from civ5rl.core.schema import MAX_MAP_CELLS
 from civ5rl.engine.comparison.contact_ranker import KEY_CAPACITY, ContactRanker, choose_slot
 from civ5rl.engine.runtime.transactions import atomic_torch_save
-from civ5rl.protocols.contact_ranker import compare, outcome_rates, world_matrix
+from civ5rl.protocols.comparison.contact_ranker import compare, outcome_rates, world_matrix
 from civ5rl.provenance.common import file_sha256, read_json, write_json
 
 TAUS = [i * 0.005 for i in range(41)] + [1.0]

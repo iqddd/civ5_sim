@@ -4,7 +4,7 @@ import numpy as np
 import torch
 
 from civ5rl.core.schema import MAX_MAP_CELLS
-from civ5rl.protocols import enemy_trace as trace_protocol
+from civ5rl.protocols.diagnostic import enemy_trace as trace_protocol
 
 
 class TraceTargets:

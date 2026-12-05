@@ -57,7 +57,7 @@ def main(argv=None):
         workers = 4 if args.workers is None else args.workers
         if workers < 1:
             parser.error("workers must be positive")
-        from civ5rl.protocols.corpus import prepare_corpus
+        from civ5rl.experiments.imitation.corpus_build import prepare_corpus
 
         return prepare_corpus(config, args.out, args.game, workers)
     if args.game is not None:
@@ -123,7 +123,7 @@ def _execute(args, config, kind, module, out, workers):
     if args.phase != "report":
         manifest, identity = module.initialize(config, out)
         if args.phase == "benchmark":
-            from civ5rl.protocols.imitation_pilot import estimate_cost
+            from civ5rl.protocols.imitation.pilot import estimate_cost
             from civ5rl.provenance.common import write_json
             from tools._imitation_benchmark import benchmark, latency
 

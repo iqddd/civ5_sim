@@ -1,7 +1,8 @@
 """Progress models for behavioral cloning run families."""
 
 from civ5rl.reporting.progress.model import Adapter, Observation, Sample, Stage
-from .common import _evaluation_seconds, _phase, _phase_seconds, _status, _warnings
+from civ5rl.reporting.progress.evaluation import evaluation_timing
+from .common import _phase, _phase_seconds, _status, _warnings
 
 
 class BCAdapter(Adapter):
@@ -99,7 +100,7 @@ class TargetScaleBCAdapter(BCAdapter):
         if observation.status == "complete":
             pending = []
         observation.stages.append(
-            Stage("development", len(pending), _evaluation_seconds(source, "development"))
+            Stage("development", len(pending), evaluation_timing(source, "development").seconds)
         )
         if source.read("confirmation.json") is None and observation.status != "complete":
             observation.stages.append(Stage("confirmation", 1, None, conditional=True))
@@ -133,7 +134,7 @@ class C2BCAdapter(BCAdapter):
                 paths.add(training["latest"])
         pending = paths - seen if observation.status != "complete" else set()
         observation.stages.append(
-            Stage("development_512", len(pending), _evaluation_seconds(source, "development_512"))
+            Stage("development_512", len(pending), evaluation_timing(source, "development_512").seconds)
         )
         epochs_done = len(
             [

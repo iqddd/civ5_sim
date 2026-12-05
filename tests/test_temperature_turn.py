@@ -1,6 +1,7 @@
 import numpy as np
 
-from civ5rl.protocols.temperature_turn import held_out_wins, outside_rate, paired_delta
+from civ5rl.protocols.comparison.temperature_turn import held_out_wins, outside_rate
+from civ5rl.protocols.evaluation.comparison_stats import paired_delta_pp
 
 
 def test_temperature_cross_fit_uses_only_opposite_half_and_keeps_argmax_on_tie():
@@ -11,7 +12,7 @@ def test_temperature_cross_fit_uses_only_opposite_half_and_keeps_argmax_on_tie()
     ]])
     held = held_out_wins(wins)
     np.testing.assert_array_equal(held[0], [0, 0, 0, 0, 1, 1, 0, 0])
-    result = paired_delta(held - wins[:, 0], [10], seed=17)
+    result = paired_delta_pp(held - wins[:, 0], [10], seed=17)
     assert result == dict(delta_pp=-25, ci95=[-25, -25], gains=0, losses=2)
 
 

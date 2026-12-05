@@ -10,7 +10,7 @@ from time import perf_counter
 from typing import Any
 
 from civ5rl.engine.runtime.budget import ActiveBudget
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 from civ5rl.provenance.common import write_json
 
 

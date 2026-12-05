@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from civ5rl.protocols.imitation_target_scale import MORE_DATA_KIND
+from civ5rl.protocols.imitation.target_scale import MORE_DATA_KIND
 from civ5rl.provenance.common import read_json, write_json
 
 

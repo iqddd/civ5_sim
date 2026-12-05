@@ -4,13 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from civ5rl.engine.runtime.control import (
-    RunLock,
-    close_run,
-    pause_due,
-    request_pause,
-    target_bc_evaluation_due,
-)
+from civ5rl.provenance.lock import RunLock
+from civ5rl.engine.runtime.control import close_run, pause_due, request_pause, target_bc_evaluation_due
 from civ5rl.reporting.snapshots.run_snapshot import build_snapshot
 
 

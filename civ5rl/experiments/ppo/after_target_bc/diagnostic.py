@@ -13,7 +13,7 @@ from civ5rl.engine.ppo.critic import batched_recurrent_features
 from civ5rl.engine.ppo.metrics import critic_statistics
 from civ5rl.experiments.ppo.after_target_bc.critic_boundary import cpv2_contact_mask
 from civ5rl.experiments.ppo.attention_ablation import action_context_metrics, command_attention_metrics
-from civ5rl.protocols.ppo_after_target_bc import PRESERVED_CRITIC_RULES
+from civ5rl.protocols.ppo.after_target_bc import PRESERVED_CRITIC_RULES
 from civ5rl.provenance.common import file_sha256, read_json, write_json
 from civ5rl.provenance.jsonl import read_jsonl
 

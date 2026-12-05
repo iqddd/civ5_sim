@@ -17,16 +17,26 @@ def policy_hash(model):
 def is_readonly_source(path):
     """One source-role policy for discovery and old/new passport comparisons.
 
-    Mixed orchestration/evaluator modules remain execution code. New tooling
-    belongs in the reporting, deploy, and benchmark namespaces or non-execution CLI.
+    Mixed orchestration/evaluator modules remain execution code. The audit
+    namespace only inspects saved runs. Run-time result gates stay with execution.
     """
     name = str(path).replace("\\", "/")
-    if name.startswith(("civ5rl/reporting/", "civ5rl/deploy/", "civ5rl/viewer/", "civ5rl/experiments/benchmarks/", "tests/")):
+    if name.startswith((
+        "civ5rl/reporting/",
+        "civ5rl/deploy/",
+        "civ5rl/viewer/",
+        "civ5rl/experiments/benchmarks/",
+        "civ5rl/engine/audit/",
+        "tests/",
+    )):
         return True
     if name in (
         "civ5rl/engine/ppo/benchmark.py",
         "civ5rl/provenance/audit.py",
         "civ5rl/provenance/ppo.py",
+        "civ5rl/provenance/artifact_hashes.py",
+        "civ5rl/provenance/critic_probe.py",
+        "civ5rl/experiments/_shared/audit.py",
         "civ5rl/provenance/model_registry.py",
         "civ5rl/provenance/paths.py",
         "civ5rl/engine/evaluation/branching.py",

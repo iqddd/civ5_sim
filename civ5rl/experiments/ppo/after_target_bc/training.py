@@ -45,14 +45,10 @@ from civ5rl.experiments.ppo.session import (
     run_rollouts,
     skipped_metrics,
 )
-from civ5rl.protocols.ppo_after_target_bc import (
-    KIND,
-    TargetBcProgress,
-    check_counters,
-    grouped_optimizer,
-    uses_grouped_adam,
-)
-from civ5rl.protocols.ppo_target_scale import TargetFactory
+from civ5rl.protocols.ppo.after_target_bc import KIND, uses_grouped_adam
+from civ5rl.engine.ppo.target_bc_progress import TargetBcProgress
+from civ5rl.engine.ppo.grouped_adam import check_counters, grouped_optimizer
+from civ5rl.protocols.ppo.target_scale import TargetFactory
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import (
     ROOT,

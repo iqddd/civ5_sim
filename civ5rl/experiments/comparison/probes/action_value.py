@@ -27,12 +27,17 @@ from civ5rl.engine.comparison.action_value import (
     summarize,
     world_scores,
 )
-from civ5rl.protocols.world_splits import DEFAULT_WORLD_COUNTS, SPLIT_NAMESPACE, split_worlds, validate_world_counts
+from civ5rl.protocols.corpus.worlds import (
+    DEFAULT_WORLD_COUNTS,
+    SPLIT_NAMESPACE,
+    split_worlds,
+    validate_world_counts,
+)
 from civ5rl.engine.comparison.action_value_features import FrozenActionFeatures
 from civ5rl.engine.comparison.inputs import Histories
 from civ5rl.engine.comparison.storage import readable_tree
-from civ5rl.engine.runtime import is_int_at_least
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.protocols.common import is_int_at_least
+from civ5rl.provenance.lock import RunLock
 from civ5rl.engine.runtime.transactions import atomic_torch_save
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.checks import verify_file_hashes

@@ -13,7 +13,7 @@ from test_rl import context, scenario
 from civ5rl.deploy.operations import package, verify_package
 from civ5rl.deploy.remote import _sha, input_group, stage_inputs
 from civ5rl.engine.imitation.storage import PreparedDemonstrations, prepare_inputs
-from civ5rl.protocols.imitation import dump_episode
+from civ5rl.engine.imitation.matches import dump_episode
 from civ5rl.provenance.common import configure
 from civ5sim import Battle
 

@@ -41,8 +41,8 @@ from civ5rl.engine.comparison.executor import ProposalExecutor, ProposalInferenc
 from civ5rl.engine.comparison.worker import MatchTask
 from civ5rl.engine.evaluation.inference import EncodedInferenceRequest
 from civ5rl.experiments.comparison.rollout.fit import load_config
-from civ5rl.protocols.ppo_target_scale import TargetFactory
-from civ5rl.protocols.comparison_rollout import ALTERNATIVES, REPETITIONS
+from civ5rl.protocols.ppo.target_scale import TargetFactory
+from civ5rl.protocols.comparison.rollout import ALTERNATIVES, REPETITIONS
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.reporting.reports.comparison.benchmarks import write_performance_report
 from civ5sim import Action

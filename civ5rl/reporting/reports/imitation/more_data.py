@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from civ5rl.protocols.imitation import load_episode, validate_case
-from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
-from civ5rl.protocols.evaluation_bootstrap import compare_paired_directories
-from civ5rl.protocols.evaluation_outcomes import collect_summary, outcome
+from civ5rl.protocols.imitation.design import validate_case
+from civ5rl.provenance.common import read_json
+from civ5rl.protocols.evaluation.bootstrap import compare_paired_directories
+from civ5rl.protocols.evaluation.outcomes import collect_summary, outcome
 from civ5rl.reporting.core.fmt import fmt_ci95, fmt_pp, fmt_wdl
 from civ5rl.reporting.core.markdown import MarkdownReport
 from civ5rl.reporting.stats.telemetry import (
@@ -19,7 +18,6 @@ from civ5rl.reporting.stats.telemetry import (
     nvml_metric_lines,
     write_gpu_analysis,
 )
-from civ5sim.engine import digest
 
 
 Record = dict[str, Any]
@@ -48,7 +46,7 @@ class BattleData:
 class TrainingData:
     training: Record
     probe: Record
-    battles: BattleData
+    battles: BattleData | None
     telemetry: Record
 
 
@@ -60,114 +58,14 @@ class ReportData:
     fit: TrainingData | None
 
 
-def _load_coverage(config: Record, manifest: Record) -> dict[str, Record]:
-    coverage = {}
-    physical_sets, seed_sets, id_sets = {}, {}, {}
-    for group, files in (
-        (
-            "old",
-            {
-                k: v
-                for k, v in manifest["inputs"]["training"].items()
-                if k.startswith(config["more_data"]["data_run"] + "/")
-            },
-        ),
-        (
-            "new",
-            {
-                k: v
-                for k, v in manifest["inputs"]["training"].items()
-                if not k.startswith(config["more_data"]["data_run"] + "/")
-            },
-        ),
-    ):
-        worlds, maps, physical, seeds = set(), set(), set(), set()
-        case_ids = set()
-        modes, sides, outcomes, kinds = Counter(), Counter(), Counter(), Counter()
-        labels = forced = 0
-        for name, sha in files.items():
-            path = ROOT / name
-            if file_sha256(path) != sha:
-                raise ValueError("Demonstration hash changed before report")
-            case, metric_row = (
-                read_json(path.parent / "case.json"),
-                read_json(path.parent / "metrics.json"),
-            )
-            episode = load_episode(path)
-            validate_case(case, config, manifest["base"])
-            case_ids.add(case["case_id"])
-            worlds.add(case["parent_world"])
-            maps.add(digest(case["scenario"]["map"]))
-            physical.add(
-                digest(
-                    {
-                        "map": digest(case["scenario"]["map"]),
-                        "units": sorted(
-                            case["scenario"]["units"],
-                            key=lambda u: (u["side"], u["type"], u["tile"]),
-                        ),
-                    }
-                )
-            )
-            seeds.add((case["scenario"]["seed"], *case["agent_seeds"]))
-            modes[case["placement"]] += 1
-            sides[str(case["learner_side"])] += 1
-            outcomes[outcome(metric_row)] += 1
-            labels += metric_row["labels"]
-            forced += metric_row["forced"]
-            kinds.update(r["actions"][r["chosen"]]["kind"] for r in episode["decisions"] if r["supervised"])
-        coverage[group] = {
-            "episodes": len(files),
-            "worlds": len(worlds),
-            "maps": len(maps),
-            "unique_physical_cases": len(physical),
-            "unique_seed_tuples": len(seeds),
-            "labels": labels,
-            "forced": forced,
-            "starts": dict(modes),
-            "sides": dict(sides),
-            "outcomes": dict(outcomes),
-            "free_commands": dict(kinds),
-        }
-        physical_sets[group], seed_sets[group], id_sets[group] = (
-            physical,
-            seeds,
-            case_ids,
-        )
-    if id_sets["old"] & id_sets["new"] or seed_sets["old"] & seed_sets["new"]:
-        raise ValueError("Repeated old case IDs or RNG in new collection")
-    coverage["new"]["physical_overlap_with_old"] = len(physical_sets["old"] & physical_sets["new"])
-    coverage["new"]["first_case_id"] = min(id_sets["new"]) if id_sets["new"] else None
-    coverage["new"]["last_case_id"] = max(id_sets["new"]) if id_sets["new"] else None
-    return coverage
-
-
-def _load_battles(config: Record, out: Path, parent: Path) -> BattleData:
-    if not (out / "evaluations.json").exists():
-        raise ValueError("No final battle evaluation")
+def _load_battles(out: Path) -> BattleData:
     evaluation = read_json(out / "evaluations.json")
-    inherited = read_json(parent / "evaluations.json")
-    comparisons = []
-    for mode, result in evaluation["runs"].items():
-        original = inherited["runs"][inherited["labels"]["final_" + mode]]
-        for enemy, directory in result["directories"].items():
-            bootstrap, slices, _, _ = compare_paired_directories(
-                original["directories"][enemy],
-                directory,
-                samples=config["more_data"]["bootstrap_samples"],
-                seed=config["more_data"]["bootstrap_seed"],
-                require_artifacts=True,
-            )
-            candidate, baseline = (
-                collect_summary(ROOT / directory),
-                collect_summary(ROOT / original["directories"][enemy]),
-            )
-            comparisons.append(BattleComparison(mode, enemy, {
-                **bootstrap,
-                "baseline": baseline,
-                "candidate": candidate,
-                "slices": {name: value["outcomes"] for name, value in slices.items()},
-            }))
+    saved = read_json(out / "battle-comparisons.json")
+    comparisons = [
+        BattleComparison(mode, enemy, saved[f"{mode}-{enemy}"])
+        for mode, result in evaluation["runs"].items()
+        for enemy in result["directories"]
+    ]
     checks = read_json(out / "replay-verification.json", default=[])
     return BattleData(
         comparisons,
@@ -177,16 +75,22 @@ def _load_battles(config: Record, out: Path, parent: Path) -> BattleData:
     )
 
 
-def load_report_data(config: Record, out: Path, parent: Path, manifest: Record) -> ReportData:
-    coverage = _load_coverage(config, manifest)
+def load_report_data(config: Record, out: Path) -> ReportData:
+    coverage = read_json(out / "coverage.json")
     collection = read_json(out / "collection.json")
     training = read_json(out / "training.json", default=None)
     if training is None:
         return ReportData(config["seed"], collection, coverage, None)
+    status = read_json(out / "status.json", default={})
+    has_final_evaluation = (
+        (out / "battle-comparisons.json").is_file()
+        or (out / "evaluate-execution.json").is_file()
+        or (status.get("status") == "complete" and "new_evaluation_matches" in status)
+    )
     fit = TrainingData(
         training,
         read_json(out / "performance-preflight.json"),
-        _load_battles(config, out, parent),
+        _load_battles(out) if has_final_evaluation else None,
         build_gpu_telemetry_summary(out, telemetry_dir="training-telemetry"),
     )
     return ReportData(config["seed"], collection, coverage, fit)
@@ -358,17 +262,16 @@ def render_report(data: ReportData) -> MarkdownReport:
         lines += ["", "Обучение не выполнялось; целевой объём не был автоматически уменьшен."]
         return lines
     _append_training(lines, data.fit)
-    _append_battles(lines, data.fit.battles)
+    if data.fit.battles is None:
+        lines += ["", "Итоговые парные оценки ещё не сохранены."]
+    else:
+        _append_battles(lines, data.fit.battles)
     _append_telemetry(lines, data.fit.telemetry, data.fit.training["new_optimizer_seconds"])
     return lines
 
 
-def report(config: Record, out: Path, parent: Path, manifest: Record) -> None:
-    data = load_report_data(config, out, parent, manifest)
-    write_json(out / "coverage.json", data.coverage)
+def report(config: Record, out: Path) -> None:
+    data = load_report_data(config, out)
     if data.fit is not None:
-        write_json(out / "battle-comparisons.json", {
-            battle.group: battle.comparison for battle in data.fit.battles.rows
-        })
         write_gpu_analysis(out, data.fit.telemetry)
     render_report(data).write(out / "report.md")

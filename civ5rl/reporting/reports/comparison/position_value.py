@@ -1,8 +1,13 @@
 """Render the bounded replicated-position value diagnostic."""
 
 
+from civ5rl.provenance.common import read_json
+from civ5rl.reporting.core.fmt import fmt_num, fmt_pct
+from civ5rl.reporting.core.markdown import Col, MarkdownReport
+
+
 def render_report(path, status, result):
-    lines = ["# Ценность позиции M6 против CPv2.06", ""]
+    lines = MarkdownReport().h1("Ценность позиции M6 против CPv2.06")
     if status == "budget_gate":
         lines.append(
             f"Пилот дал прогноз {result['projection_seconds']:.0f} с при лимите {result['limit']:.0f} с на серию."
@@ -14,23 +19,26 @@ def render_report(path, status, result):
             [
                 f"Решение по протоколу **{result['decision']}**.",
                 "",
-                "| Срез | Позиций | Потолок EV | P(M6) | Δ M−M6 на парном тесте |",
-                "|---|---:|---:|---:|---:|",
             ]
         )
 
         def cell(x):
-            if x["point"] is None or x["ci975"][0] is None:
+            if not x or x["point"] is None or any(bound is None for bound in x["ci975"]):
                 return "не определено"
-            return f"{x['point']:.3f} [{x['ci975'][0]:.3f}, {x['ci975'][1]:.3f}]"
+            point, lo, hi = (fmt_num(value, ".3f") for value in (x["point"], *x["ci975"]))
+            return f"{point} [{lo}, {hi}]"
 
-        for name, row in result["baseline"].items():
-            if name == "V-D":
-                continue
-            delta = result["paired"][name]["M-M6"]
-            lines.append(
-                f"| {name} | {row['n']} | {cell(row['ceiling'])} | {cell(row['M6'])} | {cell(delta)} |"
-            )
+        baseline, paired = result["baseline"], result["paired"]
+
+        def metric(name, key):
+            return cell(paired.get(name, {}).get(key))
+
+        lines.records_table((name for name in baseline if name != "V-D"), (
+            Col("Срез"), Col("Позиций", "right", lambda name: baseline[name]["n"]),
+            Col("Потолок EV", "right", lambda name: cell(baseline[name]["ceiling"])),
+            Col("P(M6)", "right", lambda name: cell(baseline[name]["M6"])),
+            Col("Δ M−M6 на парном тесте", "right", lambda name: metric(name, "M-M6")),
+        ))
         decisions = {
             "A": "Критик улавливает не менее 70% предсказуемого разброса на D, нижняя граница достигает 50%.",
             "B": "На D критик улавливает меньше половины сигнала. Зонд со средней меткой выигрывает не менее 0,10 у M6 и у зондов с одиночной меткой, обе нижние границы положительны.",
@@ -46,21 +54,23 @@ def render_report(path, status, result):
                 "",
                 decisions[result["decision"]],
                 "",
-                "| Показатель на парном тесте | D1+D2 | V |",
-                "|---|---:|---:|",
             ]
         )
-        for name in ("M6", "M", "S", "R1", "M-S", "M-M6", "R1-M6"):
-            lines.append(
-                f"| {name} | {cell(result['paired']['D'][name])} | {cell(result['paired']['V'][name])} |"
-            )
+        lines.records_table(("M6", "M", "S", "R1", "M-S", "M-M6", "R1-M6"), (
+            Col("Показатель на парном тесте"), Col("D1+D2", "right", lambda name: metric("D", name)),
+            Col("V", "right", lambda name: metric("V", name)),
+        ))
+
+        def instability(data):
+            return fmt_pct(data.get("D", {}).get("nonpositive_B"), missing="не определено")
+
         lines.extend(
             [
                 "",
-                f"Парная разница P(M6) между V и D — {cell(result['baseline']['V-D'])}.",
+                f"Парная разница P(M6) между V и D — {cell(baseline.get('V-D'))}.",
                 "Доля бутстреп-выборок с неположительной оценкой межпозиционной дисперсии на D "
-                f"составила {result['baseline']['D']['nonpositive_B']:.2%} у M6 и "
-                f"{result['paired']['D']['nonpositive_B']:.2%} на парном тесте.",
+                f"составила {instability(baseline)} у M6 и "
+                f"{instability(paired)} на парном тесте.",
             ]
         )
         if result["small_data_noise"]:
@@ -83,9 +93,21 @@ def render_report(path, status, result):
                 "После резервной серии причина плато осталась открытой. Оснований вкладываться в критик пока нет."
             )
     if "attempts" in result:
-        lines.extend(["", "| Срез | Принято | Отброшено | Причины |", "|---|---:|---:|---|"])
-        for name, counts in sorted(result["attempts"].items()):
-            reasons = {k: v for k, v in counts.items() if k != "accepted"}
-            desc = ", ".join(f"{k} ({v})" for k, v in reasons.items())
-            lines.append(f"| {name} | {counts.get('accepted', 0)} | {sum(reasons.values())} | {desc} |")
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        lines.append("")
+
+        def attempt_rows():
+            for name, counts in sorted(result["attempts"].items()):
+                reasons = {k: v for k, v in counts.items() if k != "accepted"}
+                yield (name, counts.get("accepted", 0), sum(reasons.values()),
+                       ", ".join(f"{k} ({v})" for k, v in reasons.items()))
+
+        lines.records_table(attempt_rows(), (
+            Col("Срез", render=lambda row: row[0]), Col("Принято", "right", lambda row: row[1]),
+            Col("Отброшено", "right", lambda row: row[2]), Col("Причины", render=lambda row: row[3]),
+        ))
+    lines.write(path)
+
+
+def report(out):
+    status = read_json(out / "status.json")["outcome"]
+    render_report(out / "report.md", status, read_json(out / "result.json"))

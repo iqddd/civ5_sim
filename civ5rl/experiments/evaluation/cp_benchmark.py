@@ -5,7 +5,7 @@ from pathlib import Path
 from time import get_clock_info, perf_counter, thread_time_ns
 
 from civ5rl.engine.evaluation.proxy import evaluation_agent
-from civ5rl.protocols.common import case_content_hash
+from civ5rl.protocols.corpus.hashing import case_content_hash
 from civ5rl.provenance.common import read_json, write_json
 from civ5sim import MatchConfig, run_match
 from civ5sim.agents import load_agent

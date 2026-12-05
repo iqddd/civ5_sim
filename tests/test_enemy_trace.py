@@ -13,8 +13,8 @@ from civ5rl.engine.ppo.backend import BatchedBackend
 from civ5rl.engine.ppo.enemy_trace import TraceTargets
 from civ5rl.engine.runtime.sequence import prefixes
 from civ5sim import Battle
-from civ5rl.protocols.enemy_trace import trace_anchors
-from civ5rl.experiments.enemy_trace_probe import paired_results
+from civ5rl.protocols.diagnostic.enemy_trace import trace_anchors
+from civ5rl.protocols.analysis.enemy_trace import paired_results
 from tests.test_rl import context, scenario
 
 

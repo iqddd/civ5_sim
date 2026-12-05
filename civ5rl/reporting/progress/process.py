@@ -14,11 +14,12 @@ from uuid import uuid4
 from civ5rl.provenance.common import write_json
 from civ5rl.reporting.progress.adapters import adapter_for
 from civ5rl.reporting.progress.formatter import format_progress
-from civ5rl.reporting.progress.model import Adapter, estimate
+from civ5rl.reporting.progress.lifecycle import TERMINAL, apply_heartbeat
+from civ5rl.reporting.progress.model import Adapter, ProgressEstimate, estimate
 from civ5rl.reporting.progress.source import ArtifactSource
 
 
-def collect_progress(source, *, alpha=0.1, exclude_compilation=False):
+def collect_progress(source, *, alpha=0.1, exclude_compilation=False, _include_heartbeat=True) -> ProgressEstimate:
     observation = adapter_for(source.config.get("kind", "")).observe(source)
     result = estimate(observation, alpha=alpha, exclude_compilation=exclude_compilation)
     result["kind"] = source.config.get("kind")
@@ -27,25 +28,12 @@ def collect_progress(source, *, alpha=0.1, exclude_compilation=False):
         "requested_revision": len(extension.get("requests", [])),
         "applied": source.read("budget-applied.json"),
     }
-    latest = source.read("derived/progress/latest.json", {})
-    process = latest.get("process", {})
-    if process.get("id") == source.session.get("id") and process:
-        result["process"] = process
-        age = (datetime.now(UTC) - datetime.fromisoformat(latest["observed_at"])).total_seconds()
-        stale = process.get("running") and age > max(90, 3 * process["interval_seconds"])
-        result["process_heartbeat_age_seconds"] = age
-        result["process_state"] = "stale" if stale else "running" if process.get("running") else "stopped"
-        if process.get("error") and not process.get("running"):
-            result["details"]["artifact_status"] = result["status"]
-            result["status"] = "interrupted" if process["error"] == "KeyboardInterrupt" else "technical_error"
-        if stale or not process.get("running"):
-            if result["status"] != "complete":
-                result["estimated_finish_at"] = None
-                result["eta_assumes_resume"] = True
-            if stale:
-                result["warnings"].append(
-                    "Process heartbeat is stale; a fresh artifact read does not confirm that training is alive."
-                )
+    if _include_heartbeat:
+        latest = source.read("derived/progress/latest.json", {})
+        process = latest.get("process", {})
+        if process and process.get("id") == source.session.get("id"):
+            age = (datetime.now(UTC) - datetime.fromisoformat(latest["observed_at"])).total_seconds()
+            apply_heartbeat(result, process, age)
     return result
 
 
@@ -106,19 +94,8 @@ class ProcessProgress:
         if not self.published:
             write_json(directory / "session.json", self.session)
             self.published = True
-        result = collect_progress(self.source)
-        result["process"] = {**self.session, "running": running, "error": error}
-        result["process_heartbeat_age_seconds"] = 0.0
-        result["process_state"] = "running" if running else "stopped"
-        if running:
-            result["eta_assumes_resume"] = result["status"] in {"paused", "technical_error", "closed_by_user"}
-        elif result["status"] != "complete":
-            result["estimated_finish_at"] = None
-            result["eta_assumes_resume"] = True
-        if error:
-            result["status"] = "interrupted" if error == "KeyboardInterrupt" else "technical_error"
-            result["eta_assumes_resume"] = True
-            result["estimated_finish_at"] = None
+        result = collect_progress(self.source, _include_heartbeat=False)
+        apply_heartbeat(result, {**self.session, "running": running, "error": error}, 0.0)
         write_json(directory / "latest.json", result)
 
     def _safe_publish(self, running, error=None):
@@ -174,13 +151,7 @@ def watch_progress(
                 print(format_progress(result, badges=format_badges(result["details"])), flush=True)
                 for warning in result["warnings"]:
                     print(f"  {warning}", flush=True)
-            if not watch or result["status"] in {
-                "complete",
-                "paused",
-                "technical_error",
-                "closed_by_user",
-                "interrupted",
-            }:
+            if not watch or result["status"] in TERMINAL:
                 break
             time.sleep(interval)
     except KeyboardInterrupt:

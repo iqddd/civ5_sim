@@ -5,7 +5,7 @@ import pytest
 
 from civ5rl.core.env import DecisionBoundary, DecisionEnv
 from civ5rl.engine.evaluation.policy_agent import restore_prefix
-from civ5rl.memory import flat_map
+from civ5rl.protocols.common import flat_map
 from civ5sim import Action
 
 

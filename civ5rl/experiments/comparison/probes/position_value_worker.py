@@ -11,7 +11,7 @@ import numpy as np
 from civ5rl.core.env import DecisionBoundary, DecisionEnv, learner_outcome
 from civ5rl.engine.evaluation.policy_agent import policy_agent, restore_prefix
 from civ5rl.core.observation import ordered_actions
-from civ5rl.provenance.common import choose
+from civ5rl.core.selection import choose
 from civ5sim.engine import digest
 
 def act(env, agent, state):

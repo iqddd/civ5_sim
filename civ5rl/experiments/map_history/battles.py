@@ -4,7 +4,7 @@ from collections import Counter
 from os.path import relpath
 
 from civ5rl.provenance.common import ROOT, atomic_output, file_sha256, read_json, write_json
-from civ5rl.protocols import three_opponents
+from civ5rl.protocols.evaluation import three_opponents
 from civ5sim import Action, Battle
 
 
@@ -100,7 +100,7 @@ def _maneuvers(out, series, cases):
 def diagnostic_series(config, out, *, device, workers):
     from civ5rl.engine.evaluation.executor import evaluation_options, evaluation_session
     from civ5rl.experiments.evaluation.matches import evaluate_target_scale
-    from civ5rl.experiments.map_pool_series import _training_match
+    from civ5rl.experiments.architecture_probes.map_pool_series import _training_match
 
     exp = config["experiment"]
     probe = exp["map_history_probe"]

@@ -10,7 +10,7 @@ from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
-from civ5rl.protocols.imitation_target_scale import C2_KIND, MORE_DATA_KIND
+from civ5rl.protocols.imitation.target_scale import C2_KIND, MORE_DATA_KIND
 from civ5rl.provenance.common import read_json
 from civ5rl.reporting.core.fmt import fmt_pair, fmt_wdl
 from civ5rl.reporting.core.markdown import Col, MarkdownReport

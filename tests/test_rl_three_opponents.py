@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 import torch
 
-from civ5rl.engine.collection.opponents import select_opponent
-from civ5rl.protocols import three_opponents as protocol
+from civ5rl.protocols.ppo.opponents import select_opponent
+from civ5rl.protocols.evaluation import three_opponents as protocol
 
 
 def entry(step, v2, cp, balance, *, cp_contact=None):
@@ -48,7 +48,7 @@ class ThreeOpponentTests(unittest.TestCase):
 
     def test_pre_gelu_pilot_uses_committed_r3_and_can_recover_missing_diagnostic(self):
         from civ5rl.experiments.ppo.after_target_bc import diagnostic
-        from civ5rl.reporting.reports.ppo.pilot import pilot_report
+        from civ5rl.experiments.ppo.pilot_evidence import evaluate_pilot_evidence
         from civ5rl.core.model import Policy
         from civ5rl.provenance.common import file_sha256, read_json, write_json
         from civ5rl.provenance.jsonl import append_jsonl
@@ -77,7 +77,7 @@ class ThreeOpponentTests(unittest.TestCase):
             session = SimpleNamespace(out=out, policy=policy, device="cpu", shuffle=Random(17), state={
                 "rollouts": 3, "phase": "collect", "latest": "checkpoints/update-0003.pt", "optimizer_steps": 171,
             })
-            self.assertFalse(pilot_report(out)["passed"])
+            self.assertFalse(evaluate_pilot_evidence(out)["passed"])
             with patch.object(diagnostic, "action_context_metrics", side_effect=RuntimeError("interrupted")):
                 with self.assertRaisesRegex(RuntimeError, "interrupted"):
                     diagnostic.record_post_r3(session)
@@ -91,7 +91,7 @@ class ThreeOpponentTests(unittest.TestCase):
                 diagnostic.record_post_r3(session)
                 diagnostic.record_post_r3(session)
                 measure.assert_called_once()
-            report = pilot_report(out)
+            report = evaluate_pilot_evidence(out)
             self.assertTrue(report["passed"])
             self.assertEqual(report["R3_post"]["accepted_steps"], 171)
             self.assertEqual(report["R3_post"]["checkpoint_sha256"], file_sha256(checkpoint))
@@ -102,7 +102,7 @@ class ThreeOpponentTests(unittest.TestCase):
 
         from civ5rl.config import load_config
         from civ5rl.core.model import Policy
-        from civ5rl.protocols.ppo_after_target_bc import check_counters, grouped_optimizer
+        from civ5rl.engine.ppo.grouped_adam import check_counters, grouped_optimizer
         from civ5rl.experiments.ppo.after_target_bc import critic_boundary as critic
         from civ5rl.experiments.ppo.session import ActiveClock
         from civ5rl.provenance.common import write_json
@@ -221,7 +221,7 @@ class ThreeOpponentTests(unittest.TestCase):
         self.assertEqual(protocol.stop_reason(points, milestones, **opts), protocol.NO_DEVELOPMENT_GAIN)
 
     def test_round_exchange_pilot_requires_a_verified_epoch_and_36_steps_in_every_rollout(self):
-        from civ5rl.reporting.reports.ppo.pilot import pilot_report
+        from civ5rl.experiments.ppo.pilot_evidence import evaluate_pilot_evidence
         from civ5rl.provenance.common import write_json
         from civ5rl.provenance.jsonl import append_jsonl
 
@@ -247,12 +247,12 @@ class ThreeOpponentTests(unittest.TestCase):
                     middle["epochs_completed"] = epochs
                 for rollout, ppo in enumerate((complete, middle, complete), start=1):
                     append_jsonl(out / "updates.jsonl", {"rollout": rollout, "ppo": ppo})
-                report = pilot_report(out)
+                report = evaluate_pilot_evidence(out)
                 self.assertEqual(report["passed"], passed)
                 self.assertEqual(report["retry_for_update_completeness"], retry)
 
     def test_soft_critic_gate_uses_strict_mse_and_both_ev_floors(self):
-        from civ5rl.protocols.ppo_after_target_bc import mse_ev_gate
+        from civ5rl.protocols.ppo.after_target_bc import mse_ev_gate
 
         for ev_before, ev_after, mse, expected in (
             (0.52, 0.50, 0.14, (True, True)),
@@ -274,7 +274,7 @@ class ThreeOpponentTests(unittest.TestCase):
     def test_adaptive_gain_threshold_and_saved_stop(self):
         from civ5rl.provenance.common import write_json
         from civ5rl.provenance.jsonl import append_jsonl
-        from civ5rl.provenance.audit import _three_opponent_confirmation_check
+        from civ5rl.engine.audit.saved_run import _three_opponent_confirmation_check
 
         rule = protocol.ADAPTIVE_CPV2_GAIN
         for baseline, required in ((245, 285), (255, 288), (275, 303), (300, 321), (320, 340), (390, 384)):
@@ -318,7 +318,7 @@ class ThreeOpponentTests(unittest.TestCase):
                 _three_opponent_confirmation_check(directory, {**state, "decisions": 4}, confirmation, config)
 
     def test_confirmation_uses_the_evaluation_reference_for_branches_and_extensions(self):
-        from civ5rl.provenance import audit
+        from civ5rl.engine.audit import saved_run as audit
         from civ5rl.provenance.common import write_json
 
         points = {"0": entry(0, 273, 394, 0), "1": entry(1, 302, 395, 2)}
@@ -363,7 +363,7 @@ class ThreeOpponentTests(unittest.TestCase):
 
     def test_audit_rejects_a_conflicting_cpv2_milestone_summary(self):
         from civ5rl.provenance.common import write_json
-        from civ5rl.provenance.audit import _evaluation_check
+        from civ5rl.engine.audit.saved_run import _evaluation_check
 
         point = entry(0, 255, 393, 0)
         series = point["cpv2"]["runs"]["argmax"]["cpv2"]

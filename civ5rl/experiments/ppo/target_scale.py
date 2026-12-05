@@ -22,7 +22,8 @@ from civ5rl.engine.ppo.backend import BatchedBackend
 from civ5rl.engine.ppo.core import token_minibatches
 from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.engine.ppo.storage import load_rollout, save_rollout
-from civ5rl.engine.runtime.control import RunLock, TrainingCounters, assert_not_closed
+from civ5rl.provenance.lock import RunLock
+from civ5rl.engine.runtime.control import TrainingCounters, assert_not_closed
 from civ5rl.experiments._shared.lifecycle import record_experiment_errors
 from civ5rl.experiments.evaluation.matches import evaluate_target_scale as evaluate
 from civ5rl.experiments.evaluation.paired import paired_confirmation
@@ -30,17 +31,18 @@ from civ5rl.experiments.imitation.helpers import assert_equal, isolated_rng
 from civ5rl.experiments.ppo.inherited import InheritedRun, train_inherited
 from civ5rl.experiments.ppo.policy import load_parent
 from civ5rl.experiments.ppo.session import PpoSession
-from civ5rl.protocols.corpus import validate_corpus
-from civ5rl.protocols.ppo_target_scale import (
+from civ5rl.protocols.corpus.scenarios import validate_corpus
+from civ5rl.protocols.corpus.worlds import CROP_SIZES
+from civ5rl.protocols.ppo.target_scale import (
     BINS,
     KIND,
-    SIZES,
-    InvalidDataset,
+    UnplaceableTargetDataset,
     TargetFactory,
     evaluation_cases,
     validate_profile,
 )
-from civ5rl.provenance import bound_cases, case_manifest, checkpoint
+from civ5rl.protocols.corpus.manifest import bound_cases, case_manifest
+from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import (
     ROOT,
     configure,
@@ -49,7 +51,7 @@ from civ5rl.provenance.common import (
     seed_for,
     write_json,
 )
-from civ5rl.provenance.ppo import verify_target_scale_results
+from civ5rl.engine.ppo.result_validation import verify_target_scale_results
 from civ5rl.reporting.reports.ppo.target_scale import report, write_invalid_dataset_report
 from civ5sim.engine import UNIT_TYPES, digest
 
@@ -157,7 +159,7 @@ def prepare(config, out):
     ]
     for split, expected in (("train", training_worlds), ("validation", validation_worlds)):
         if {(entry["parent_seed"], entry["size"]) for entry in maps if entry["split"] == split} != {
-            (world, size) for world in expected for size in SIZES
+            (world, size) for world in expected for size in CROP_SIZES
         }:
             raise ValueError(f"Target-scale {split} crops do not cover the world/size grid")
     validate_corpus({"maps": maps})
@@ -189,7 +191,7 @@ def prepare(config, out):
                     crop=options.index(entry),
                     n=CALIBRATION_ARMY_SIZE,
                 )
-            except InvalidDataset:
+            except UnplaceableTargetDataset:
                 write_json(out / "capacity-checks.json", capacity)
                 raise
             capacity.append(
@@ -356,7 +358,7 @@ def _verify_mixed_rollout_replay(
         factory.case(
             MIXED_CASE_START + index,
             plan["base"]["worlds"]["training"][index % len(plan["base"]["worlds"]["training"])],
-            SIZES[index % len(SIZES)],
+            CROP_SIZES[index % len(CROP_SIZES)],
             index % len(BINS),
             index % 2,
             index % 2,
@@ -408,7 +410,7 @@ def calibrate(config: dict[str, Any], plan: dict[str, Any], out: Path, device: s
             factory.case(
                 CAPACITY_CASE_START + index,
                 plan["base"]["worlds"]["training"][index % len(plan["base"]["worlds"]["training"])],
-                max(SIZES),
+                max(CROP_SIZES),
                 LARGEST_ARMY_BIN,
                 index % 2,
                 index % 2,
@@ -622,7 +624,7 @@ def run(phase, config, out, device):
                 out,
                 phase=phase,
                 on_error_report=lambda: report(config, out) if (out / "state.json").exists() else None,
-                passthrough=(InvalidDataset,),
+                passthrough=(UnplaceableTargetDataset,),
             ):
                 if phase == "resume":
                     (out / "pause.request").unlink(missing_ok=True)
@@ -671,7 +673,7 @@ def run(phase, config, out, device):
                     )
                 if (out / "state.json").exists():
                     report(config, out)
-        except InvalidDataset as error:
+        except UnplaceableTargetDataset as error:
             write_json(out / "invalid-dataset.json", error.details)
             write_json(
                 out / "status.json",

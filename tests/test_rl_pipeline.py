@@ -9,7 +9,7 @@ import numpy as np
 import torch
 from civ5rl.collector import Collector
 from civ5rl.common import configure
-from civ5rl.corpus import context_for
+from civ5rl.core.context import context_for
 from civ5rl.model import Policy
 from civ5rl.observation import ObservationEncoder, ordered_actions
 from civ5rl.engine.ppo.encoding import encode_episode
@@ -82,7 +82,7 @@ class PipelineTests(unittest.TestCase):
         config = load_config("configs/rl-v1-throughput.json")
         config["collection"].update(num_envs=4, cpu_workers=2, envs_per_worker=2)
         specs = self.specs(7)
-        from civ5rl.provenance import bound_cases, case_manifest
+        from civ5rl.protocols.corpus.manifest import bound_cases, case_manifest
 
         manifest = case_manifest(
             specs, source="test", split="train", namespace="unit_test"
@@ -227,7 +227,7 @@ class PipelineTests(unittest.TestCase):
     def test_training_tail_wave_preserves_complete_episode_prefix_and_history(self):
         # Fixed-case checks miss training-only overcollection and stale GRU state
         # when a reduced final wave is followed by another collect on the same slots.
-        from civ5rl.provenance import bound_cases, case_manifest
+        from civ5rl.protocols.corpus.manifest import bound_cases, case_manifest
 
         config = load_config("configs/rl-v1-throughput.json")
         manifest = case_manifest(
@@ -353,7 +353,7 @@ class PipelineTests(unittest.TestCase):
     def test_large_streaming_refills_preserve_all_episode_histories(self):
         # Large scenario refills and replies can fill both directions of a Pipe.
         # The former deadlock only appears with several slots on one worker.
-        from civ5rl.provenance import bound_cases, case_manifest
+        from civ5rl.protocols.corpus.manifest import bound_cases, case_manifest
 
         specs = self.specs(40)
         manifest = case_manifest(

@@ -20,7 +20,7 @@ def main():
     from civ5rl import checkpoint
     from civ5rl.config import load_config
     from civ5rl.common import read_json, write_json
-    from civ5rl.control import is_active
+    from civ5rl.provenance.lock import is_active
     from civ5rl.migration import validate_audit_migration, validate_pipeline_migration
 
     parser = argparse.ArgumentParser(description=__doc__)

@@ -15,13 +15,13 @@ from civ5rl.engine.evaluation.runtime import (
     _self_play_evaluation_workers,
     evaluation_precision,
 )
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
-from civ5rl.experiments.critic_heads import critic_adam
-from civ5rl.experiments.position_value_heads import fit, head_from_parent, predict
-from civ5rl.protocols.position_value_metrics import decide, summarize
-from civ5rl.protocols.position_value import design
-from civ5rl.protocols.ppo_target_scale import TargetFactory
+from civ5rl.engine.analysis.critic import critic_adam
+from civ5rl.engine.analysis.position_value import fit, head_from_parent, predict
+from civ5rl.protocols.comparison.position_value_metrics import decide, summarize
+from civ5rl.protocols.comparison.position_value import design
+from civ5rl.protocols.ppo.target_scale import TargetFactory
 from civ5rl.provenance.common import configure, file_sha256, read_json, write_json
 from civ5rl.provenance.execution import execution_session
 from civ5rl.reporting.reports.comparison.position_value import render_report
@@ -72,7 +72,7 @@ def analyze(cfg, plan, db, out, scope, device):
     sets = (["validation", "test"] if initial else []) + (["reserve"] if extra else [])
     rows = db.corpus(plan, sets)
     args = (cfg["bootstrap_samples"], cfg["seed"])
-    m6 = [np.array([r["m6"] for r in rows])]
+    m6 = {"M6": np.array([r["m6"] for r in rows])}
     base = summarize(rows, m6, *args)
     paired_rows = [r for r in rows if r["split"] != "validation"]
     predictions = predict(cfg, paired_rows, out, device)

@@ -20,8 +20,8 @@ from civ5rl.experiments.imitation.helpers import (
 )
 from civ5rl.experiments.ppo.inherited import InheritedRun, train_inherited
 from civ5rl.experiments.ppo.policy import load_parent
-from civ5rl.protocols.corpus import validate_corpus
-from civ5rl.protocols.ppo_scale_up import KIND, ScaleUpFactory
+from civ5rl.protocols.corpus.scenarios import validate_corpus
+from civ5rl.protocols.ppo.scale_up import KIND, ScaleUpFactory
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import (
     ROOT,
@@ -31,7 +31,7 @@ from civ5rl.provenance.common import (
     seed_for,
     write_json,
 )
-from civ5rl.provenance.ppo import verify_scale_up_results
+from civ5rl.engine.ppo.result_validation import verify_scale_up_results
 from civ5rl.reporting.reports.ppo.scale_up import report
 from civ5sim.engine import digest
 

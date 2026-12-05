@@ -20,7 +20,7 @@ from civ5rl.experiments.comparison.rollout.data import (
     prepare_comparison_dataset,
     write_labels_and_collect_pairs,
 )
-from civ5rl.protocols.comparison_rollout import (
+from civ5rl.protocols.comparison.rollout import (
     ALTERNATIVES,
     MAX_FORKS_PER_SOURCE,
     REPETITIONS,
@@ -29,7 +29,7 @@ from civ5rl.protocols.comparison_rollout import (
     preference,
     select_forks,
 )
-from civ5rl.protocols.ppo_target_scale import TargetFactory
+from civ5rl.protocols.ppo.target_scale import TargetFactory
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
 

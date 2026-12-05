@@ -32,14 +32,9 @@ from civ5rl.experiments.imitation.helpers import (
     load_policy,
     update_selection,
 )
-from civ5rl.protocols.imitation import (
-    load_episode,
-    match_task,
-    prepare_manifest,
-    task_for,
-    validate_case,
-)
-from civ5rl.protocols.imitation_invariants import (
+from civ5rl.engine.imitation.matches import load_episode, match_task, task_for
+from civ5rl.protocols.imitation.design import prepare_manifest, validate_case
+from civ5rl.protocols.imitation.invariants import (
     MORE_DATA_BUDGET,
     MORE_DATA_CHANGES,
     require_changes,
@@ -49,12 +44,13 @@ from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.lineage import current_parent_lineage, verify_existing_run
 from civ5rl.engine.evaluation.replay import verify_replay
-from civ5rl.protocols.evaluation_outcomes import (
+from civ5rl.protocols.evaluation.outcomes import (
     OUTCOME_ORDER,
     collect_summary,
     load_eval_rows,
     select_outcome_representatives,
 )
+from civ5rl.experiments.imitation.result_artifacts import publish_coverage, publish_expanded_battles
 from civ5rl.reporting.reports.imitation.more_data import report
 from civ5sim.engine import digest
 
@@ -202,8 +198,9 @@ def collect(config, out, parent, data, manifest, workers):
         "overflow": max(0, labels - 100000),
         "wall_seconds": perf_counter() - start,
     }
-    write_json(out / "collection.json", result)
     freeze_dataset(config, out, manifest)
+    publish_coverage(config, out, manifest)
+    write_json(out / "collection.json", result)
     write_json(out / "status.json", {"status": result["status"], "phase": "collect"})
 
 
@@ -709,7 +706,7 @@ def run(phase, config, out, workers, device):
         manifest = read_json(out / "manifest.json")
         if (out / "passport.json").exists():
             checkpoint.verify_frozen_passport(out, config=config, manifest=manifest)
-        return report(config, out, ROOT / config["more_data"]["parent_run"], manifest)
+        return report(config, out)
     parent, data, manifest, identity = initialize(config, out)
     start = perf_counter()
     try:
@@ -721,6 +718,7 @@ def run(phase, config, out, workers, device):
             train(config, out, parent, data, manifest, identity)
         elif phase == "evaluate":
             evaluate(config, out, parent, data, manifest, workers)
+            publish_expanded_battles(config, out, parent)
             finalize_run(out)
         write_json(
             out / f"{phase}-execution.json",

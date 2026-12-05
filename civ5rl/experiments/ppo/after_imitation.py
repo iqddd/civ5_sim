@@ -39,23 +39,23 @@ from civ5rl.experiments.ppo.session import (
     run_rollouts,
     skipped_metrics,
 )
-from civ5rl.protocols.corpus import validate_corpus
-from civ5rl.protocols.ppo_after_imitation import (
+from civ5rl.protocols.corpus.scenarios import validate_corpus
+from civ5rl.protocols.ppo.after_imitation import (
     CONTROLLED_KIND,
     KIND,
     TrainingFactory,
-    advance_controlled_rollout,
     controlled,
     prepare_cases,
 )
+from civ5rl.engine.ppo.progress import advance_controlled_rollout
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.checks import verify_manifest_digest
 from civ5rl.provenance.common import ROOT, configure, read_json, write_json
 from civ5rl.provenance.common import file_sha256 as file_hash
 from civ5rl.provenance.identity import policy_hash
 from civ5rl.provenance.jsonl import append_jsonl
-from civ5rl.provenance.ppo import audit_imitation_replays
-from civ5rl.provenance.validation import validate_config
+from civ5rl.engine.ppo.result_validation import audit_imitation_replays
+from civ5rl.protocols.ppo.config import validate_config
 from civ5rl.reporting.reports.ppo.after_imitation import report
 from civ5sim.engine import digest
 

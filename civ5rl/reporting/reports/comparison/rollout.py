@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from civ5rl.provenance.common import read_json
-from civ5rl.reporting.core.fmt import fmt_ci95, fmt_pp
+from civ5rl.reporting.core.fmt import fmt_ci95, fmt_num, fmt_pct, fmt_pp
+from civ5rl.reporting.core.markdown import Col, MarkdownReport
 
 
 Record = dict[str, Any]
@@ -19,15 +20,18 @@ class ReportData:
 
     @classmethod
     def load(cls, out: Path) -> ReportData:
-        return cls({
+        artifacts = {
             name: read_json(out / name)
             for name in ("collection.json", "dataset.json", "training.json", "result.json")
             if (out / name).is_file()
-        })
+        }
+        if not artifacts:
+            raise FileNotFoundError(f"No rollout comparison artifacts in {out}")
+        return cls(artifacts)
 
 
 def render_report(data: ReportData) -> str:
-    sections = []
+    sections = MarkdownReport().h1("Rollout comparison")
     keys = (
         "status",
         "phase",
@@ -69,33 +73,42 @@ def render_report(data: ReportData) -> str:
     if training.get("learning"):
         baseline = training["baseline_learning"]
         current = training["learning"]
-        sections.extend(
-            [
-                "## Pair learning",
-                "",
-                "| Group | Pairs | Loss baseline → accepted | Preferred baseline → accepted | Better argmax baseline → accepted | Preference gained / lost | Argmax gained / lost |",
-                "|---|---:|---:|---:|---:|---:|---:|",
-            ]
-        )
-        for label, row in current["pairs"].items():
-            before = baseline["pairs"][label]
-            sections.append(
-                f"| {label} | {row['count']} | {before['pair_loss']:.6f} → {row['pair_loss']:.6f} | "
-                f"{before['preferred']} → {row['preferred']} | {before['better_argmax']} → {row['better_argmax']} | "
-                f"{row['preference_gained']} / {row['preference_lost']} | {row['argmax_gained']} / {row['argmax_lost']} |"
-            )
-        sections.extend(
-            ["", "## Anchor changes", "", "| Positions | Changed argmax | Fraction |", "|---|---:|---:|"]
-        )
-        for label, row in current["anchors"].items():
-            sections.append(f"| {label} | {row['changed']} / {row['count']} | {row['fraction']:.2%} |")
+        sections.h2("Pair learning")
+
+        def pair_change(label, key, spec=None):
+            left, right = baseline["pairs"][label][key], current["pairs"][label][key]
+            return f"{left} → {right}" if spec is None else f"{fmt_num(left, spec)} → {fmt_num(right, spec)}"
+
+        def pair_counts(label, key):
+            row = current["pairs"][label]
+            return f"{row[key + '_gained']} / {row[key + '_lost']}"
+
+        sections.records_table(current["pairs"], (
+            Col("Group"), Col("Pairs", "right", lambda label: current["pairs"][label]["count"]),
+            Col("Loss baseline → accepted", "right", lambda label: pair_change(label, "pair_loss", ".6f")),
+            Col("Preferred baseline → accepted", "right", lambda label: pair_change(label, "preferred")),
+            Col("Better argmax baseline → accepted", "right", lambda label: pair_change(label, "better_argmax")),
+            Col("Preference gained / lost", "right", lambda label: pair_counts(label, "preference")),
+            Col("Argmax gained / lost", "right", lambda label: pair_counts(label, "argmax")),
+        ))
+        sections.append("")
+        sections.h2("Anchor changes")
+        sections.records_table(current["anchors"].items(), (
+            Col("Positions", render=lambda item: item[0]),
+            Col("Changed argmax", "right", lambda item: f"{item[1]['changed']} / {item[1]['count']}"),
+            Col("Fraction", "right", lambda item: fmt_pct(item[1]["fraction"])),
+        ))
         sections.append("")
     result = data.artifacts.get("result.json", {})
     if "parent_development" in result and "development" in result:
-        sections.extend(["## Paired Development", "", "| Policy | W / D / L | Win rate |", "|---|---:|---:|"])
-        for label, key in (("Parent", "parent_development"), ("Candidate", "development")):
-            row = result[key]["runs"]["argmax"]["cp"]["summary"]
-            sections.append(f"| {label} | {row['W']} / {row['D']} / {row['L']} | {row['win_rate']:.2%} |")
+        sections.h2("Paired Development")
+        rows = ((label, result[key]["runs"]["argmax"]["cp"]["summary"])
+                for label, key in (("Parent", "parent_development"), ("Candidate", "development")))
+        sections.records_table(rows, (
+            Col("Policy", render=lambda item: item[0]),
+            Col("W / D / L", "right", lambda item: " / ".join(str(item[1][k]) for k in "WDL")),
+            Col("Win rate", "right", lambda item: fmt_pct(item[1]["win_rate"])),
+        ))
         comparison = result["comparison"]
         sections.extend(
             [
@@ -104,7 +117,7 @@ def render_report(data: ReportData) -> str:
                 "",
             ]
         )
-    return "# Rollout comparison\n\n" + "\n".join(sections)
+    return sections.render(trailing_newline=False)
 
 
 def report(out):

@@ -8,7 +8,7 @@ from typing import Any
 
 from civ5rl.core.observation import ordered_actions
 from civ5rl.engine.evaluation.replay import apply_replay_step, verify_replay
-from civ5rl.protocols.imitation import search_config
+from civ5rl.protocols.imitation.design import search_config
 from civ5rl.provenance.common import configure, file_sha256, read_json, write_json
 from civ5sim import Action, Battle, MatchConfig, run_match
 from civ5sim.cp_agent import CPAgent

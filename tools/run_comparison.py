@@ -26,7 +26,7 @@ def _parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "phase",
-        choices=("prepare", "collect", "train", "evaluate", "resume", "precheck"),
+        choices=("prepare", "collect", "train", "evaluate", "resume", "precheck", "report"),
     )
     parser.add_argument(
         "--config", type=Path, default=Path("configs/rl-c2p-rollout-comparison.json")
@@ -62,7 +62,7 @@ def _check_output(parser, args, cfg):
 
 
 def _smoke(config, out, check, *, require_cuda=False, **options):
-    from civ5rl.engine.runtime.control import RunLock
+    from civ5rl.provenance.lock import RunLock
     from civ5rl.provenance.common import configure
 
     configure(config["seed"], "cuda")
@@ -94,15 +94,44 @@ def _launch(
         return module.run(args.phase, cfg, out, **options)
 
 
+def _report(parser, args, config, kind):
+    from importlib import import_module
+
+    if args.runtime_config or any(getattr(args, name) is not None for name in RUNTIME_FLAGS):
+        parser.error("report reads existing artifacts and takes no runtime options")
+    if args.history_microbatch is not None or args.compile is not None:
+        parser.error("report reads existing artifacts and takes no training options")
+    modules = {
+        "rl01.action_value": "action_value",
+        "rl01.rollout_comparison": "rollout",
+        "rl01.rollout_comparison_collection": "rollout",
+        "rl01.position_value": "position_value",
+        "rl01.temperature_turn_diagnostic": "temperature_turn",
+        "rl01.contact_ranker": "contact_ranker",
+    }
+    renderer = modules.get(kind)
+    if kind == "rl01.turn_comparison_collection":
+        renderer = {
+            "m4_contact_cpv2": "contact_diagnostic",
+            "m4_contact_cpv2_single_action": "contact_single_action",
+        }.get(config.get("protocol"), "turn")
+    if renderer is None:
+        parser.error(f"No report available for {kind}")
+    out = (args.out or ROOT / config["output"]).resolve()
+    return import_module(f"civ5rl.reporting.reports.comparison.{renderer}").report(out)
+
+
 def main():
     parser = _parser()
     args = parser.parse_args()
     started = perf_counter()
     config = json.loads(args.config.read_text(encoding="utf-8"))
     kind = config.get("kind")
+    if args.phase == "report":
+        return _report(parser, args, config, kind)
     if kind == "rl01.memory_capacity":
         from civ5rl.deploy.remote import _resolve_config
-        from civ5rl.experiments.memory_capacity import run
+        from civ5rl.experiments.memory_capacity.run import run
 
         config, _ = _resolve_config(ROOT, args.config.resolve().relative_to(ROOT).as_posix())
         if args.phase not in ("precheck", "train", "evaluate"):
@@ -113,7 +142,7 @@ def main():
             _check_output(parser, args, config)
         return run(config, args.phase, (args.out or ROOT / config["output"]).resolve())
     if kind == "rl01.hidden_enemy_probe":
-        from civ5rl.experiments.hidden_enemy_probe import run
+        from civ5rl.experiments.hidden_enemy.run import run
 
         if args.phase != "resume":
             parser.error("hidden enemy probe uses resume for the local workflow")
@@ -125,7 +154,7 @@ def main():
             _check_output(parser, args, config)
         return run(config, args.phase, (args.out or ROOT / config["output"]).resolve(), args.workers)
     if kind == "rl01.frozen_critic_probe":
-        from civ5rl.experiments.critic_probe import run
+        from civ5rl.experiments.critic_probe.run import run
 
         if args.phase == "precheck":
             _check_output(parser, args, config)

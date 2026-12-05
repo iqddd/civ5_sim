@@ -11,8 +11,8 @@ from civ5rl import checkpoint
 class ProvenanceRefactorTests(unittest.TestCase):
     def test_diagnostic_limit_cannot_cross_trusted_provenance(self):
         # A signed case with the wrong source must not silently alter the horizon.
-        from civ5rl.protocols.diagnostic import DiagnosticFactory
-        from civ5rl.provenance import bound_cases, case_manifest
+        from civ5rl.protocols.diagnostic.design import DiagnosticFactory
+        from civ5rl.protocols.corpus.manifest import bound_cases, case_manifest
         from civ5sim.engine import digest
 
         spec = {"scenario": {"seed": 1}, "learner_decision_limit": 1}

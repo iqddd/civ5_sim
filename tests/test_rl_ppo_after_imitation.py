@@ -14,11 +14,11 @@ from tests.ppo_backend_fixture import OnDemandCache, ScriptedBackend
 from civ5rl.engine.ppo.replay import measure_replay
 from civ5rl.engine.ppo.core import token_minibatches, update
 from civ5rl.engine.ppo.metrics import StepReplay
-from civ5rl.protocols.ppo_after_imitation import TrainingFactory, prepare_cases
+from civ5rl.protocols.ppo.after_imitation import TrainingFactory, prepare_cases
 from civ5rl.provenance.common import ROOT, configure, read_json
-from civ5rl.provenance.validation import validate_config
-from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
-from civ5rl.protocols.evaluation_outcomes import CaseKey
+from civ5rl.protocols.ppo.config import validate_config
+from civ5rl.protocols.evaluation.bootstrap import paired_world_bootstrap
+from civ5rl.protocols.evaluation.outcomes import CaseKey
 
 
 class PPOAfterTests(unittest.TestCase):
@@ -81,7 +81,7 @@ class PPOAfterTests(unittest.TestCase):
         plan = prepare_cases(self.config)
         self.assertEqual(len(plan["development"]), 64)
         self.assertEqual(len(plan["confirmation"]), 256)
-        from civ5rl.protocols.imitation_own_states import own_state_physical_hash
+        from civ5rl.protocols.imitation.own_states import own_state_physical_hash
 
         old = {own_state_physical_hash(c["scenario"]) for c in plan["development"]}
         new = {c["physical_hash"] for c in plan["confirmation"]}

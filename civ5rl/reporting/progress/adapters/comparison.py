@@ -51,7 +51,7 @@ class RolloutComparisonAdapter(Adapter):
                 ],
                 budgets={
                     "collection": {
-                        "limit_seconds": 7200,
+                        "limit_seconds": source.config.get("collection_seconds", 7200),
                         "spent_seconds": spent_seconds,
                         "work_estimate_complete": False,
                     }

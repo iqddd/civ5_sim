@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from civ5rl.provenance.common import ROOT, read_json
-from civ5rl.protocols.evaluation_outcomes import collect_summary, select_outcome_representatives
+from civ5rl.protocols.evaluation.outcomes import collect_summary, select_outcome_representatives
 from civ5rl.reporting.core.fmt import fmt_wdl
 from civ5rl.reporting.core.markdown import MarkdownReport
 from civ5rl.reporting.stats.telemetry import (

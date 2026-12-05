@@ -20,8 +20,9 @@ from civ5rl.engine.ppo.adam import optimizer_for
 from civ5rl.engine.ppo.backend import BatchedBackend
 from civ5rl.experiments.imitation.helpers import load_policy
 from civ5rl.experiments.ppo.policy import create_policy
-from civ5rl.protocols.imitation import load_episode, search_config
-from civ5rl.protocols.ppo_after_imitation import TrainingFactory
+from civ5rl.engine.imitation.matches import load_episode
+from civ5rl.protocols.imitation.design import search_config
+from civ5rl.protocols.ppo.after_imitation import TrainingFactory
 from civ5rl.provenance.common import ROOT, configure, read_json, write_json
 from civ5sim import Action, Battle, MatchConfig
 from civ5sim.cp_agent import CPAgent

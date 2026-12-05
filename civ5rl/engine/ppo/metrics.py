@@ -8,8 +8,6 @@ from typing import Any, TypedDict
 import numpy as np
 from numpy.typing import ArrayLike
 
-ADAPTIVE_KL = "whole_rollout_adaptive_kl_rollback"
-
 REPLAY_DIAGNOSTIC_KEYS = (
     "sampled_kl",
     "sampled_kl_free",

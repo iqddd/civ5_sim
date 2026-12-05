@@ -30,13 +30,11 @@ from civ5rl.experiments.imitation.helpers import (
     isolated_rng,
     load_policy,
 )
-from civ5rl.protocols import imitation_own_states as own
-from civ5rl.protocols.imitation import (
-    load_episode,
-    prepare_manifest,
-    validate_case,
-)
-from civ5rl.protocols.imitation_invariants import (
+from civ5rl.engine.imitation.matches import AdvisedContender, MatchTask, match_task
+from civ5rl.protocols.imitation import own_states as own
+from civ5rl.engine.imitation.matches import load_episode
+from civ5rl.protocols.imitation.design import prepare_manifest, validate_case
+from civ5rl.protocols.imitation.invariants import (
     OWN_PARENT_FIELDS,
     OWN_ROOT,
     OWN_SETTINGS,
@@ -53,7 +51,8 @@ from civ5rl.provenance.common import (
 )
 from civ5rl.provenance.lineage import current_parent_lineage, verify_existing_run
 from civ5rl.engine.evaluation.replay import verify_replay
-from civ5rl.protocols.evaluation_outcomes import collect_summary, select_outcome_representatives
+from civ5rl.protocols.evaluation.outcomes import collect_summary, select_outcome_representatives
+from civ5rl.experiments.imitation.result_artifacts import publish_own_state_battles
 from civ5rl.reporting.reports.imitation.own_states import report as write_report
 from civ5sim.engine import digest
 
@@ -282,16 +281,13 @@ def collect_split(config, plan, out, split, behavior):
                     raise RuntimeError("invalid_dataset: 100 duplicate placement attempts")
                 cases.append(case)
                 jobs.append(
-                    (
-                        config,
-                        plan["base"],
-                        case,
-                        str(ROOT / behavior),
-                        str(directory / f"match-{case_id:06}"),
+                    MatchTask(
+                        config, plan["base"], case, directory / f"match-{case_id:06}",
+                        AdvisedContender(ROOT / behavior), case["opponent"],
                     )
                 )
             write_json(directory / "planned-cases.json", cases)
-            completed = list(executor.map(own.match_task, jobs))
+            completed = list(executor.map(match_task, jobs))
             for row in completed:
                 path = directory / f"match-{row['case_id']:06}" / "demonstration.json.gz"
                 files[relative(path)] = row["demonstration_sha256"]
@@ -868,6 +864,7 @@ def evaluate_cycle(config, plan, out, parent, cycle):
         recorded["runs"][key] = run
         result["runs"][mode] = run
         write_json(cache_path, recorded)
+    publish_own_state_battles(config, out, parent, cycle, result)
     write_json(directory / "evaluation.json", result)
     return result
 
@@ -932,12 +929,12 @@ def _record_artifact_hashes(out):
 
 
 def run(phase, config, out, workers, device, cycle=None):
-    if workers != 4:
-        raise ValueError("Own-state protocol requires four workers")
     if phase == "report":
         if (out / "passport.json").exists():
             checkpoint.verify_frozen_passport(out, config=config, manifest=read_json(out / "manifest.json"))
-        return write_report(config, out, ROOT / config["own_states"]["parent_run"])
+        return write_report(out, ROOT / config["own_states"]["parent_run"])
+    if workers != 4:
+        raise ValueError("Own-state protocol requires four workers")
     parent, plan, identity = initialize(config, out)
     if phase in ("collect", "train", "evaluate") and cycle not in (1, 2):
         raise ValueError("Own-state phase requires --cycle 1 or 2")
@@ -1026,7 +1023,7 @@ def run(phase, config, out, workers, device, cycle=None):
             _record_replay_and_checkpoint_evidence(out)
             if finished:
                 write_json(out / "status.json", {"status": "complete", "cycles": 2})
-            write_report(config, out, parent)
+            write_report(out, parent)
             _record_artifact_hashes(out)
         write_json(
             out / f"{phase}-execution.json",
@@ -1039,7 +1036,7 @@ def run(phase, config, out, workers, device, cycle=None):
             {"status": "technical_error", "phase": current_phase, "cycle": cycle},
         )
         try:
-            write_report(config, out, parent)
+            write_report(out, parent)
         except Exception:  # noqa: BLE001 -- record report failure before propagating
             (out / "report-error.txt").write_text(traceback.format_exc(), encoding="utf-8")
         raise

@@ -12,9 +12,9 @@ from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.experiments.benchmarks.profiling import top_cuda_operators
 from civ5rl.engine.comparison.executor import ProposalExecutor
 from civ5rl.engine.comparison.worker import MatchTask, match_task
-from civ5rl.reporting.reports.comparison.turn import summarize_confirmation
+from civ5rl.experiments.comparison.turn.results import summarize_confirmation
 from civ5rl.engine.comparison.turn_executor import TurnExecutor
-from civ5rl.protocols.comparison_turn import SCREENING_REPETITIONS, SCREENING_VARIANTS, branch_spec, position_candidates
+from civ5rl.protocols.comparison.turn import SCREENING_REPETITIONS, SCREENING_VARIANTS, branch_spec, position_candidates
 from civ5rl.provenance.common import ROOT, read_json, write_json
 from civ5sim.engine import digest
 

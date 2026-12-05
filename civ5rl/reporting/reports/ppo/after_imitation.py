@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from civ5rl.protocols.ppo_after_imitation import controlled
+from civ5rl.protocols.ppo.after_imitation import controlled
 from civ5rl.provenance.common import read_json
 from civ5rl.provenance.jsonl import read_jsonl
 from civ5rl.reporting.core.fmt import fmt_wdl

@@ -104,17 +104,6 @@ def configure(seed, device="cpu"):
         torch.cuda.manual_seed_all(seed)
 
 
-def choose(probabilities, rng):
-    # One independent CPU draw per decision: unaffected by inference batching.
-    cumulative = np.cumsum(np.asarray(probabilities, dtype=np.float64))
-    if not np.isfinite(cumulative).all() or cumulative[-1] <= 0:
-        raise FloatingPointError("Invalid action probabilities")
-    return min(
-        int(np.searchsorted(cumulative, rng.random() * cumulative[-1], side="right")),
-        len(cumulative) - 1,
-    )
-
-
 def file_sha256(path):
     value = hashlib.sha256()
     with Path(path).open("rb") as stream:

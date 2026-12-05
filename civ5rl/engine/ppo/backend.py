@@ -16,7 +16,8 @@ from civ5rl.core.distributions import require_rollout_temperature, validate_temp
 from civ5rl.core.schema import MIN_FREE_ACTIONS
 from civ5rl.engine.ppo.cache import RolloutCache
 from civ5rl.engine.ppo.auxiliary import AuxiliaryObjectives
-from civ5rl.engine.ppo.metrics import ADAPTIVE_KL, REPLAY_DIAGNOSTIC_KEYS, StepReplay
+from civ5rl.engine.ppo.metrics import REPLAY_DIAGNOSTIC_KEYS, StepReplay
+from civ5rl.protocols.ppo.rules import ADAPTIVE_KL
 from civ5rl.engine.ppo.objective import objective
 from civ5rl.engine.ppo.replay import (
     measure_replay,

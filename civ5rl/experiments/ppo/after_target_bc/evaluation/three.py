@@ -5,8 +5,8 @@ from civ5rl.engine.collection.opponents import u0_checkpoint
 from civ5rl.engine.runtime.control import target_bc_evaluation_due
 from civ5rl.experiments.evaluation.h2h import evaluate_h2h
 from civ5rl.experiments.evaluation.matches import evaluate_target_scale as evaluate
-from civ5rl.protocols import three_opponents as triple
-from civ5rl.protocols.evaluation_bootstrap import bot_comparison
+from civ5rl.protocols.evaluation import three_opponents as triple
+from civ5rl.protocols.evaluation.bootstrap import bot_comparison
 from civ5rl.provenance.common import read_json, write_json
 from civ5rl.provenance.jsonl import read_jsonl
 from civ5rl.provenance.model_registry import ModelRegistry
@@ -41,7 +41,7 @@ def select(config, plan, state, entry, purpose):
     if not state["decisions"]:
         points["0"] = entry
         state["early_gain_required_wins"] = triple.required_gain_wins(
-            triple.results(entry)[0], experiment.get("early_gain_min_wins"),
+            triple.results(entry).cpv2_wins, experiment.get("early_gain_min_wins"),
             gain_rule=experiment.get("early_gain_rule"),
         )
     profile = config["ppo"].get("reward_profile")

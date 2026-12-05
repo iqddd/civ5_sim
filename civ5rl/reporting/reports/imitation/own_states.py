@@ -6,19 +6,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from civ5rl.protocols.imitation import load_episode
-from civ5rl.provenance.common import ROOT, read_json, write_json
-from civ5rl.protocols.evaluation_bootstrap import compare_paired_directories
-from civ5rl.protocols.evaluation_outcomes import classify_outcome
-from civ5rl.reporting.core.fmt import fmt_ci95, fmt_pp, fmt_wdl
+from civ5rl.provenance.common import ROOT, read_gzip_json, read_json
+from civ5rl.protocols.evaluation.bootstrap import compare_paired_directories
+from civ5rl.protocols.evaluation.outcomes import classify_outcome
+from civ5rl.reporting.core.fmt import fmt_ci95, fmt_pct, fmt_pp, fmt_wdl
 from civ5rl.reporting.core.markdown import MarkdownReport
 from civ5rl.reporting.core.plot import save_subplots
 
 
 Record = dict[str, Any]
-# Own-state comparison files are included in the run's artifact hashes.
-# Keep their side labels at the write boundary, using canonical labels internally.
-SAVED_SLICE_NAMES = {"side0": "side-0", "side1": "side-1"}
 
 
 @dataclass(frozen=True)
@@ -35,19 +31,6 @@ class BattleComparison:
     before: Record
     after: Record
     result: Record
-
-    @property
-    def group(self) -> str:
-        return f"cycle-{self.cycle}-{self.mode}-{self.enemy}"
-
-    def saved_record(self) -> Record:
-        return {
-            **self.result,
-            "slices": {
-                SAVED_SLICE_NAMES.get(name, name): counts
-                for name, counts in self.result["slices"].items()
-            },
-        }
 
 
 @dataclass(frozen=True)
@@ -80,26 +63,11 @@ class ReportData:
     examples: list[SavedExample]
 
 
-def _compare_battles(config, before_path, after_path):
-    settings = config["own_states"]
-    result, slices, _, _ = compare_paired_directories(
-        before_path,
-        after_path,
-        samples=settings["bootstrap_samples"],
-        seed=settings["bootstrap_seed"],
-    )
-    return {
-        **result,
-        "slices": {
-            name: {
-                key: value[key] for key in ("matches", "baseline_wins", "candidate_wins")
-            }
-            for name, value in slices.items()
-        },
-    }
-
-
-def _load_battles(config: Record, out: Path, parent: Path) -> list[BattleComparison]:
+def _load_battles(out: Path, parent: Path) -> list[BattleComparison]:
+    files = [out / f"cycle-{cycle:02}/evaluation.json" for cycle in (1, 2)]
+    if not any(path.is_file() for path in files):
+        return []
+    saved = read_json(out / "battle-comparisons.json")
     baseline = read_json(parent / "evaluations.json")["runs"]
     comparisons = []
     for cycle in (1, 2):
@@ -108,8 +76,8 @@ def _load_battles(config: Record, out: Path, parent: Path) -> list[BattleCompari
             continue
         for mode, run in read_json(path)["runs"].items():
             previous = baseline[mode]
-            for enemy, directory in run["directories"].items():
-                comparison = _compare_battles(config, previous["directories"][enemy], directory)
+            for enemy in run["directories"]:
+                comparison = saved[f"cycle-{cycle}-{mode}-{enemy}"]
                 comparisons.append(BattleComparison(
                     cycle, mode, enemy, previous["opponents"][enemy], run["opponents"][enemy], comparison,
                 ))
@@ -132,7 +100,7 @@ def _load_example(path: Path) -> SavedExample:
     difference = None
     demonstration = path / "demonstration.json.gz"
     if demonstration.is_file():
-        for index, row in enumerate(load_episode(demonstration)["decisions"]):
+        for index, row in enumerate(read_gzip_json(demonstration)["decisions"]):
             if row["teacher_action"] != row["executed_action"]:
                 difference = CommandDifference(
                     index, row["actions"][row["teacher_action"]], row["actions"][row["executed_action"]],
@@ -145,7 +113,7 @@ def _load_example(path: Path) -> SavedExample:
     )
 
 
-def load_report_data(config: Record, out: Path, parent: Path) -> ReportData:
+def load_report_data(out: Path, parent: Path) -> ReportData:
     state = read_json(out / "state.json")
     collections = {
         split: read_json(out / split / "collection.json")
@@ -169,7 +137,7 @@ def load_report_data(config: Record, out: Path, parent: Path) -> ReportData:
         measurements,
         initial,
         chosen,
-        _load_battles(config, out, parent),
+        _load_battles(out, parent),
         len(checks),
         [_load_example(ROOT / check["directory"]) for check in checks[:12]],
     )
@@ -247,17 +215,17 @@ def _append_accuracy(lines: MarkdownReport, initial: Record, chosen: Record) -> 
     for dataset in ("old_holdout", "own_state_dev"):
         before, after = initial[dataset], chosen[dataset]
         lines.append(
-            f"| {dataset} | all | {100 * before['accuracy']:.2f}% | {100 * after['accuracy']:.2f}% |"
+            f"| {dataset} | all | {fmt_pct(before['accuracy'])} | {fmt_pct(after['accuracy'])} |"
         )
         for kind in sorted(before["by_kind"].keys() | after["by_kind"].keys()):
             aa, bb = (
                 before["by_kind"].get(kind, {}).get("accuracy"),
                 after["by_kind"].get(kind, {}).get("accuracy"),
             )
-            lines.append(f"| {dataset} | {kind} | {100 * aa:.2f}% | {100 * bb:.2f}% |")
+            lines.append(f"| {dataset} | {kind} | {fmt_pct(aa)} | {fmt_pct(bb)} |")
         for detail in ("type", "type_unit", "exact"):
             lines.append(
-                f"| {dataset} | move {detail} | {100 * before['move'][detail]:.2f}% | {100 * after['move'][detail]:.2f}% |"
+                f"| {dataset} | move {detail} | {fmt_pct(before['move'].get(detail))} | {fmt_pct(after['move'].get(detail))} |"
             )
 
 
@@ -293,7 +261,7 @@ def _plot_learning_curves(out: Path, measurements: list[CycleMeasurement]) -> No
                     )
                     axes[1].plot(
                         [measurement["steps_performed"] for measurement in points],
-                        [100 * measurement[dataset]["accuracy"] for measurement in points],
+                        [None if (value := measurement[dataset]["accuracy"]) is None else 100 * value for measurement in points],
                         marker="o",
                         label=f"{label}, cycle {cycle_number}",
                     )
@@ -304,11 +272,8 @@ def _plot_learning_curves(out: Path, measurements: list[CycleMeasurement]) -> No
         figure.tight_layout()
 
 
-def report(config: Record, out: Path, parent: Path) -> None:
-    data = load_report_data(config, out, parent)
+def report(out: Path, parent: Path) -> None:
+    data = load_report_data(out, parent)
     if data.measurements:
         _plot_learning_curves(out, data.measurements)
-    write_json(out / "battle-comparisons.json", {
-        battle.group: battle.saved_record() for battle in data.battles
-    })
     render_report(data).write(out / "report.md")

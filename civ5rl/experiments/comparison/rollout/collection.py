@@ -30,9 +30,9 @@ from typing import Any, NotRequired, Protocol, TypedDict
 
 from civ5rl.engine.comparison.storage import archive_tree
 from civ5rl.engine.evaluation.executor import EvaluationRuntime, evaluation_precision
-from civ5rl.engine.runtime import is_int_at_least
+from civ5rl.protocols.common import is_int_at_least
 from civ5rl.engine.runtime.budget import PhaseBudget
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 from civ5rl.experiments._shared.lifecycle import record_experiment_errors
 from civ5rl.engine.comparison.executor import CollectionExecutor
 from civ5rl.engine.comparison.worker import ActionBranch, ActionRecord, MatchCase, MatchConfigRecord, MatchTask, match_task
@@ -42,7 +42,7 @@ from civ5rl.experiments.comparison.rollout.data import (
     write_labels_and_collect_pairs,
 )
 from civ5rl.engine.comparison.scheduler import Scheduler
-from civ5rl.protocols.comparison_rollout import (
+from civ5rl.protocols.comparison.rollout import (
     ALTERNATIVES,
     MAX_FORKS_PER_SOURCE,
     REPETITIONS,
@@ -52,7 +52,7 @@ from civ5rl.protocols.comparison_rollout import (
     select_forks,
     two_stage_label,
 )
-from civ5rl.protocols.ppo_target_scale import TargetFactory
+from civ5rl.protocols.ppo.target_scale import TargetFactory
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import (
     ROOT,

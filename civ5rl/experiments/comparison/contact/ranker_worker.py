@@ -6,7 +6,7 @@ from dataclasses import asdict
 
 from civ5rl.core.env import DecisionEnv
 from civ5rl.engine.evaluation.policy_agent import policy_agent
-from civ5rl.protocols.contact_ranker import contact_kind
+from civ5rl.protocols.comparison.contact_ranker import contact_kind
 from civ5rl.provenance.common import seed_for
 from civ5sim.engine import digest
 

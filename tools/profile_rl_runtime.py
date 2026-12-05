@@ -305,13 +305,13 @@ def main():
                 from civ5rl.config import load_config
                 from civ5rl.engine.collection.collector import Collector
                 from civ5rl.engine.runtime.telemetry import CompilationClock
-                from civ5rl.provenance import bound_cases, case_manifest
+                from civ5rl.protocols.corpus.manifest import bound_cases, case_manifest
                 from civ5sim.engine import digest
 
                 config = load_config(args.config)
                 from copy import deepcopy
 
-                from civ5rl.protocols.turn_reset import mode
+                from civ5rl.protocols.corpus.turn_reset import mode
 
                 selected_mode = mode(config)
                 # Saved episodes carry layouts only in collection benchmarks, never replay labels.
@@ -320,8 +320,9 @@ def main():
                 self_play = bool(config.get("self_play", {}).get("enabled"))
                 synthetic_archive = []
                 if self_play:
+                    from civ5rl.protocols.ppo.opponents import select_opponent
                     from civ5rl.engine.collection.opponents import (
-                        U0_CHECKPOINT, OpponentPool, select_opponent, u0_checkpoint,
+                        U0_CHECKPOINT, OpponentPool, u0_checkpoint,
                     )
 
                     if float(config["self_play"].get("archive_share", 0.0)) > 0:

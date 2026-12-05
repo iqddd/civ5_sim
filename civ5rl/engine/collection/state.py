@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from civ5rl.core.contracts import Episode, ScenarioSpec, WorkerState
 from civ5rl.core.schema import GLOBAL
-from civ5rl.protocols.diagnostic_metrics import decision_metrics
+from civ5rl.protocols.diagnostic.metrics import decision_metrics
 
 if TYPE_CHECKING:
     from torch import Tensor

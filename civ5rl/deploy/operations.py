@@ -22,7 +22,7 @@ from civ5rl.deploy.remote import (
     inspect_remote,
     stage_inputs,
 )
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 
 CAPABILITIES = {
     "rl01.memory_capacity": {"run", "resume"},
@@ -374,13 +374,17 @@ print(json.dumps(runtime, allow_nan=False))
         connection = _connection(deployment["instance"])
         code = """
 import json, sys
+from importlib.util import find_spec
 from pathlib import Path
 p=json.load(sys.stdin)
 sys.path.insert(0,p['root'])
 from civ5rl.deploy.archive import pack
 from civ5rl.deploy.remote import _sha
 from civ5rl.deploy.remote import _read
-from civ5rl.engine.runtime.control import RunLock
+if find_spec('civ5rl.provenance.lock') is None:
+    from civ5rl.engine.runtime.control import RunLock
+else:
+    from civ5rl.provenance.lock import RunLock
 if not Path(p['source']).is_dir() or _read(Path(p['upload'])/'applied.json').get('token') != p['token']:
     raise ValueError('Scientific upload was not applied; refusing to replace local results')
 with RunLock(p['source']):
@@ -690,7 +694,7 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
             transfer_dir = directory / "transfers" / f"job-{sequence}"
             local_sync_dir = transfer_dir / "upload"
             remote_sync_dir = deployment["remote_root"] + f"/transport/job-{sequence}/upload"
-            from civ5rl.engine.runtime.control import is_active
+            from civ5rl.provenance.lock import is_active
 
             if mode != "tune" and is_active(scientific_destination):
                 raise ValueError("Cannot transfer an actively written local training run")
@@ -885,7 +889,7 @@ def pull(directory, *, delete_instance=False, transport=None):
             if final_run:
                 audit = _read(audit_dir / "audit.json")
             else:
-                from civ5rl.reporting.snapshots.audit_report import audit_run
+                from civ5rl.experiments._shared.audit import audit_run
 
                 audit = audit_run(destination, audit_dir)
                 if (deployment["kind"] not in COMPARISON_AUDIT_KINDS and audit["status"] == "passed"

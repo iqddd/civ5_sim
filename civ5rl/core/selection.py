@@ -7,7 +7,17 @@ import numpy as np
 
 from civ5rl.core.observation import ObservationEncoder
 from civ5rl.core.variants import PolicyVariant
-from civ5rl.provenance.common import choose
+
+
+def choose(probabilities, rng):
+    # One independent CPU draw per decision: unaffected by inference batching.
+    cumulative = np.cumsum(np.asarray(probabilities, dtype=np.float64))
+    if not np.isfinite(cumulative).all() or cumulative[-1] <= 0:
+        raise FloatingPointError("Invalid action probabilities")
+    return min(
+        int(np.searchsorted(cumulative, rng.random() * cumulative[-1], side="right")),
+        len(cumulative) - 1,
+    )
 
 
 class ActionSelection:

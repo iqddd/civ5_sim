@@ -9,14 +9,15 @@ from unittest.mock import patch
 import numpy as np
 import torch
 from civ5rl.common import configure, read_json
-from civ5rl.diagnostic import DiagnosticFactory
-from civ5rl.diagnostic_one import gate_one, load_initial_weights, next_state_one
+from civ5rl.protocols.diagnostic.design import DiagnosticFactory
+from civ5rl.protocols.diagnostic.one import gate_one, next_state_one
+from civ5rl.experiments.diagnostic.one import load_initial_weights
 from civ5rl.model import Policy
 from civ5rl.validation import validate_config
 
 from civ5rl.config import load_config
 from civ5rl.core.env import DecisionEnv
-from civ5rl.provenance import bound_cases, validate_cases
+from civ5rl.protocols.corpus.manifest import bound_cases, validate_cases
 from civ5sim import Action
 
 

@@ -10,8 +10,8 @@ import torch
 
 from civ5rl.experiments.comparison.rollout import collection as rollout_collection
 from civ5rl.experiments.comparison.rollout import legacy_collection
-from civ5rl.protocols.comparison_turn import select_positions
-from civ5rl.reporting.reports.comparison.turn import paired_statistics
+from civ5rl.protocols.comparison.turn import select_positions
+from civ5rl.experiments.comparison.turn.results import paired_statistics
 from civ5rl.provenance.identity import policy_hash
 
 EXPECTED_POLICY_HASH = (

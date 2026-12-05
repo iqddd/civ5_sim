@@ -11,14 +11,14 @@ from civ5rl.engine.evaluation.matches import run_policy_match
 from civ5rl.engine.evaluation.runtime import EVALUATOR_VERSION
 from civ5rl.engine.runtime.shared import pool
 from civ5rl.experiments.evaluation.paired import run_chunked_pool
-from civ5rl.protocols.evaluation_outcomes import (
+from civ5rl.protocols.evaluation.outcomes import (
     MatchRow,
     classify_outcome,
     match_summary,
     summarize_wdl,
 )
-from civ5rl.protocols.imitation import MatchTask, match_task
-from civ5rl.protocols.turn_reset import validate_case
+from civ5rl.engine.imitation.matches import CheckpointContender, MatchTask, match_task
+from civ5rl.protocols.corpus.turn_reset import validate_case
 from civ5rl.provenance.common import read_json, write_json
 from civ5rl.provenance.identity import policy_hash
 from civ5sim.agents import CPV2_VARIANTS
@@ -110,7 +110,7 @@ def run_validation_cases(
                         manifest=manifest,
                         case=case,
                         output_dir=str(directory / f"case-{case['case_id']:03}-side-{side}"),
-                        contender={"checkpoint": str(checkpoint), "mode": mode},
+                        contender=CheckpointContender(checkpoint, mode),
                         opponent=enemy,
                         device="cpu",
                     )

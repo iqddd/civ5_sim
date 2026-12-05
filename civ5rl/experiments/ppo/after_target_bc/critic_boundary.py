@@ -26,7 +26,7 @@ from civ5rl.engine.ppo.critic import (
 from civ5rl.engine.ppo.metrics import critic_statistics
 from civ5rl.engine.ppo.targets import episode_equal_weights, episode_returns, raw_gae_advantages
 from civ5rl.engine.runtime.transactions import atomic_legacy_torch_save as atomic_save, cpu_snapshot
-from civ5rl.protocols.ppo_after_target_bc import expected_counters
+from civ5rl.protocols.ppo.after_target_bc import expected_counters
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.identity import policy_hash as actor_hash
 

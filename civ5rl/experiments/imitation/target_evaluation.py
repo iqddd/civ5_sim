@@ -17,10 +17,10 @@ from civ5rl.experiments.imitation.selection import (
     select_best_c2_candidate,
     select_best_candidate,
 )
-from civ5rl.protocols.imitation_target_scale import C2_KIND, MORE_DATA_KIND
+from civ5rl.protocols.imitation.target_scale import C2_KIND, MORE_DATA_KIND
 from civ5rl.provenance.common import ROOT, read_json, write_json
-from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
-from civ5rl.protocols.evaluation_outcomes import (
+from civ5rl.protocols.evaluation.bootstrap import paired_world_bootstrap
+from civ5rl.protocols.evaluation.outcomes import (
     CaseKey,
     EvaluationPlan,
     collect_paired_outcomes,
@@ -195,8 +195,8 @@ def baseline(config: EvaluationData, plan: EvaluationData, out: Path) -> None:
 def _outcomes_from_dir(
     directory: str | Path,
 ) -> tuple[dict[CaseKey, int], dict[CaseKey, EvaluationData]]:
-    outcomes, cases, _ = collect_paired_outcomes(directory)
-    return outcomes, cases
+    loaded = collect_paired_outcomes(directory)
+    return loaded.wins, loaded.cases
 
 
 def _evaluate_c2(

@@ -3,9 +3,9 @@ from time import perf_counter
 import numpy as np
 import torch
 
-from civ5rl.experiments.hidden_enemy_corpus import sector_ids
-from civ5rl.experiments.hidden_enemy_fit import SectorProbe
-from civ5rl.experiments.hidden_enemy_metrics import recall, summarize, verdict
+from civ5rl.experiments.hidden_enemy.collection import sector_ids
+from civ5rl.engine.analysis.hidden_enemy import SectorProbe
+from civ5rl.protocols.analysis.hidden_enemy import recall, summarize, verdict
 
 
 def test_sectors_ring_edges_and_tied_recall():

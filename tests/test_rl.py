@@ -10,12 +10,14 @@ from pathlib import Path
 import numpy as np
 import torch
 from civ5rl.common import configure, read_json, seed_for
-from civ5rl.corpus import ScenarioFactory, context_for, validate_corpus
+from civ5rl.protocols.corpus.scenarios import ScenarioFactory, validate_corpus
+from civ5rl.core.context import context_for
 from civ5rl.core.schema import GLOBAL, TILE
 from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.env import DecisionEnv
-from civ5rl.evaluation import require_split
-from civ5rl.memory import _history, flat_map
+from civ5rl.protocols.evaluation.design import require_split
+from civ5rl.protocols.diagnostic.memory import _history
+from civ5rl.protocols.common import flat_map
 from civ5rl.model import Policy, batch_inputs, distribution_stats
 from civ5rl.observation import ObservationEncoder, distance, ordered_actions
 from civ5rl.engine.ppo.objective import objective
@@ -734,8 +736,8 @@ class RLTests(unittest.TestCase):
 
     def test_wdl_summaries_are_invariant_to_reward_profile(self):
         from civ5rl.core.env import _terminal_reward, learner_outcome
-        from civ5rl.protocols.diagnostic import outcome_summary
-        from civ5rl.protocols.evaluation import summarize
+        from civ5rl.protocols.diagnostic.design import outcome_summary
+        from civ5rl.protocols.evaluation.design import summarize
 
         outcomes = ((0, 0, "W"), (None, 0, "D"), (0, 1, "L"))
         for winner, side, expected in outcomes:
@@ -811,7 +813,7 @@ class RLTests(unittest.TestCase):
                 np.testing.assert_array_equal(outputs[0].globals, outputs[1].globals)
 
     def test_training_run_lock_prevents_concurrent_writer_and_releases(self):
-        from civ5rl.control import RunLock, is_active
+        from civ5rl.provenance.lock import RunLock, is_active
 
         with tempfile.TemporaryDirectory() as tmp:
             with RunLock(tmp):
@@ -858,7 +860,7 @@ class RLTests(unittest.TestCase):
         self.assertIsNone(unavailable["gpu_power_percent_tdp"])
 
     def test_corpus_disjoint_hashes_and_scenario_repeatability(self):
-        from civ5rl.protocols.corpus import map_path
+        from civ5rl.protocols.corpus.scenarios import map_path
 
         path = Path("artifacts/rl/corpus/manifest.json")
         if not path.is_file():
@@ -872,7 +874,7 @@ class RLTests(unittest.TestCase):
         factory = ScenarioFactory(self.config, manifest)
         a = factory.make(17, self.config["curriculum"][0])
         self.assertEqual(a, factory.make(17, self.config["curriculum"][0]))
-        from civ5rl.evaluation import validation_specs
+        from civ5rl.protocols.evaluation.design import validation_specs
 
         specs = validation_specs(factory, self.config)
         self.assertEqual(len(specs), 256)

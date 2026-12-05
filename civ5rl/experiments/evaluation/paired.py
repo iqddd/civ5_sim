@@ -10,8 +10,12 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict, TypeVar
 
 from civ5rl.engine.evaluation.storage import readable_evaluations
-from civ5rl.protocols.evaluation_bootstrap import clustered_paired_bootstrap, paired_world_bootstrap
-from civ5rl.protocols.evaluation_outcomes import EvaluationPlan, collect_paired_outcomes, load_eval_rows
+from civ5rl.protocols.evaluation.bootstrap import clustered_paired_bootstrap, paired_world_bootstrap
+from civ5rl.protocols.evaluation.outcomes import (
+    EvaluationPlan,
+    collect_paired_outcomes,
+    load_eval_rows,
+)
 from civ5rl.provenance.common import ROOT, file_sha256
 
 Task = TypeVar("Task")
@@ -141,13 +145,13 @@ def paired_confirmation(
             side_source=side_source, check_duplicates=check_duplicates, sort=sort,
         )
 
-    before, cases, before_wdl = outcomes(baseline)
-    after, paired, after_wdl = outcomes(candidate)
-    if cases != paired:
+    before, after = outcomes(baseline), outcomes(candidate)
+    if before.cases != after.cases:
         raise ValueError(pairing_error)
     same = suppress_same and baseline["policy_hash"] == candidate["policy_hash"]
     comparison = None if same else paired_world_bootstrap(
-        before, after, samples=samples, seed=seed, cases=cases, cases_per_world=CONFIRMATION_WORLD_CASES,
+        before.wins, after.wins, samples=samples, seed=seed, cases=before.cases,
+        cases_per_world=CONFIRMATION_WORLD_CASES,
     )
     result = {
         "baseline": baseline, "candidate": candidate, "comparison": comparison,
@@ -159,13 +163,13 @@ def paired_confirmation(
             ("contact", "placement", "contact"), ("separated", "placement", "separated"),
             ("side0", "learner_side", 0), ("side1", "learner_side", 1),
         ):
-            keys = [key for key, case in cases.items() if case[field] == value]
+            keys = [key for key, case in before.cases.items() if case[field] == value]
             slices[name] = {
                 "matches": len(keys),
-                "baseline_wins": sum(before[key] for key in keys),
-                "candidate_wins": sum(after[key] for key in keys),
-                "baseline_WDL": dict(Counter(before_wdl[key] for key in keys)),
-                "candidate_WDL": dict(Counter(after_wdl[key] for key in keys)),
+                "baseline_wins": sum(before.wins[key] for key in keys),
+                "candidate_wins": sum(after.wins[key] for key in keys),
+                "baseline_WDL": dict(Counter(before.outcomes[key] for key in keys)),
+                "candidate_WDL": dict(Counter(after.outcomes[key] for key in keys)),
             }
         result["slices"] = slices
     return result

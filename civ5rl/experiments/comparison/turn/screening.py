@@ -11,8 +11,8 @@ from time import perf_counter
 from typing import Any
 
 from civ5rl.engine.comparison.storage import readable_tree
-from civ5rl.engine.runtime import is_int_at_least
-from civ5rl.protocols.comparison_turn import (
+from civ5rl.protocols.common import is_int_at_least
+from civ5rl.protocols.comparison.turn import (
     KIND,
     NAMESPACE,
     SCREENING_REPETITIONS,

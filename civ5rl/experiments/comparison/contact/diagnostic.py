@@ -10,11 +10,12 @@ from civ5rl.engine.evaluation.executor import (
     evaluation_precision,
     load_evaluation_policy,
 )
-from civ5rl.engine.runtime.control import RunLock
-from civ5rl.protocols.ppo_target_scale import InvalidDataset, TargetFactory
+from civ5rl.provenance.lock import RunLock
+from civ5rl.protocols.ppo.target_scale import UnplaceableTargetDataset, TargetFactory
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.execution import execution_session
-from civ5rl.reporting.contact_diagnostic import analyse
+from civ5rl.protocols.comparison.contact_diagnostic import analyse
+from civ5rl.reporting.reports.comparison.contact_diagnostic import report
 
 from .branches import NS, continuation, seed, source
 from .values import evaluate
@@ -51,7 +52,7 @@ def select(cfg, executor, small, out):
                         NS,
                         crop=index // len(worlds),
                     )
-                except InvalidDataset:
+                except UnplaceableTargetDataset:
                     rejected["placement"] += 1
                     index += 1
                     continue
@@ -80,7 +81,7 @@ def run(phase, cfg, out, workers=None):
             ids = [p["case"]["episode_id"] for p in positions]
             results = {i: read_json(out / "continuations" / f"{i}.json") for i in ids}
             exams = {i: read_json(out / "public-route-values" / f"{i}.json") for i in ids}
-            analyse(out, positions, results, exams)
+            publish(out, positions, results, exams)
         return
     if small and out == (ROOT / cfg["output"]).resolve():
         raise ValueError("Separate output directory required for smoke")
@@ -146,4 +147,11 @@ def run(phase, cfg, out, workers=None):
                     )
                     done += 1
                     print(f"Contact positions {done}/{len(positions)}", flush=True)
-            analyse(out, positions, results, exams)
+            publish(out, positions, results, exams)
+
+
+def publish(out, positions, results, exams):
+    rows, result = analyse(positions, results, exams)
+    write_json(out / "position-results.json", rows)
+    write_json(out / "result.json", result)
+    report(out)

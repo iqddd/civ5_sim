@@ -2,7 +2,11 @@
 
 from civ5rl.engine.collection.opponents import u0_checkpoint
 from civ5rl.experiments.evaluation.h2h import evaluate_h2h
-from civ5rl.protocols.dual_selection import dual_candidates, dual_promotion_decision, select_dual_milestone
+from civ5rl.protocols.evaluation.selection import (
+    dual_candidates,
+    dual_promotion_decision,
+    select_dual_milestone,
+)
 
 
 def measure_development(config, plan, out, path, purpose):

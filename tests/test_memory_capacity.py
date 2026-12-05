@@ -1,12 +1,12 @@
 import numpy as np
 import torch
 
-from civ5rl.experiments.memory_capacity_metrics import analyze
-from civ5rl.experiments.memory_capacity_models import prefix_loss
+from civ5rl.protocols.analysis.memory_capacity import analyze
+from civ5rl.engine.analysis.memory_capacity import prefix_loss
 
 
 def test_cell_supervision_weights_prefixes_and_ignores_empty_steps():
-    from civ5rl.experiments.memory_capacity_models import cell_prefix_loss
+    from civ5rl.engine.analysis.memory_capacity import cell_prefix_loss
 
     z = torch.tensor(
         [[[1.0, 2.0], [3.0, 4.0]], [[5.0, 6.0], [7.0, 8.0]], [[9.0, 10.0], [11.0, 12.0]]], requires_grad=True
@@ -24,7 +24,7 @@ def test_cell_supervision_weights_prefixes_and_ignores_empty_steps():
 
 
 def test_cleared_recall_uses_full_hidden_budget_and_fractional_ties():
-    from civ5rl.experiments.cell_memory_metrics import metrics
+    from civ5rl.protocols.analysis.cell_memory import metrics
 
     y = np.array([1, 0, 1, 0], bool)
     cleared = np.array([0, 0, 1, 0], bool)
@@ -43,7 +43,7 @@ def test_prefix_weight_and_unlabelled_frames():
 
 
 def test_f2_fallback_repairs_each_failed_transfer_within_world_pairs():
-    from civ5rl.experiments.cell_memory_metrics import choose_form
+    from civ5rl.protocols.analysis.cell_memory import choose_form
 
     # Identical world effects make paired improvements precise even where marginal CIs overlap.
     world = np.array([0.0, -0.02, 0.02, -0.02, 0.02])

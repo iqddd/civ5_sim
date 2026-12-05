@@ -13,7 +13,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from civ5rl.core.schema import ACTION_INPUT_DIM, ATTACK_PREVIEW_DIM, HEX_DIM
-from civ5rl.protocols.comparison_stats import equal_world_bootstrap, world_means
+from civ5rl.protocols.evaluation.comparison_stats import equal_world_bootstrap, world_means
 
 HEAD_WIDTHS = (ACTION_INPUT_DIM + ATTACK_PREVIEW_DIM, 128, 1)
 

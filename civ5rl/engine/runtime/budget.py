@@ -12,8 +12,8 @@ from time import monotonic, perf_counter, sleep
 from typing import Protocol
 from uuid import uuid4
 
-from civ5rl.engine.runtime import is_int_at_least
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.protocols.common import is_int_at_least
+from civ5rl.provenance.lock import RunLock
 from civ5rl.provenance.common import read_json, write_json
 
 

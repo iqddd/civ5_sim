@@ -24,20 +24,20 @@ from civ5rl.experiments.imitation.helpers import assert_equal
 from civ5rl.experiments.ppo.after_imitation import train as ordinary_ppo_train
 from civ5rl.experiments.ppo.after_target_bc import run
 from civ5rl.experiments.ppo.after_target_bc.boundary import heal_interrupted_update
-from civ5rl.protocols.ppo_after_imitation import KIND as ORDINARY_PPO_KIND
-from civ5rl.protocols.ppo_after_target_bc import (
+from civ5rl.protocols.ppo.after_imitation import KIND as ORDINARY_PPO_KIND
+from civ5rl.protocols.ppo.budget import compute_time_budget_check
+from civ5rl.protocols.ppo.after_target_bc import (
     KIND,
-    TargetBcProgress,
     check_development_gain,
-    compute_time_budget_check,
+)
+from civ5rl.engine.ppo.target_bc_progress import (
+    TargetBcProgress,
     record_collection,
     record_optimization,
 )
-from civ5rl.protocols.ppo_after_target_bc import (
-    load_config as load_target_bc_config,
-)
+from civ5rl.protocols.ppo.after_target_bc import load_config as load_target_bc_config
 from civ5rl.provenance import checkpoint
-from civ5rl.provenance.audit import verify_ppo_ledger
+from civ5rl.engine.audit.saved_run import verify_ppo_ledger
 from civ5rl.provenance.common import configure, write_json
 from civ5sim import Battle
 

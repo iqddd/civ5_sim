@@ -40,9 +40,9 @@ def evaluate_stage(policy, collector, dataset, stage, directory, monitor):
 
 def _evaluate_stage(policy, collector, dataset, stage, directory, monitor):
     from civ5rl.common import read_json, write_json
-    from civ5rl.diagnostic import episode_rows, outcome_summary
+    from civ5rl.protocols.diagnostic.design import episode_rows, outcome_summary
 
-    from civ5rl.provenance import bound_cases
+    from civ5rl.protocols.corpus.manifest import bound_cases
 
     directory = Path(directory)
     manifest = dataset[stage]["dev"]
@@ -83,7 +83,7 @@ def _evaluate_stage(policy, collector, dataset, stage, directory, monitor):
         manifest_hash=manifest["hash"],
         policy_hash=policy_hash,
     )
-    from civ5rl.evaluation import save_training_replay
+    from civ5rl.engine.evaluation.training import save_training_replay
 
     selected = []
     for reward in (1, 0, -1):
@@ -104,19 +104,15 @@ def run_seed(base_config, dataset, directory, seed, device="cuda", resume=False)
     from civ5rl.collector import Collector
     from civ5rl.common import configure, read_json, write_json
     from tools.archive._training_control import TrainingControl
-    from civ5rl.diagnostic import (
+    from civ5rl.protocols.diagnostic.design import (
         DiagnosticFactory,
         gate,
         may_start_update,
         next_state,
         outcome_summary,
     )
-    from civ5rl.diagnostic_one import (
-        gate_one,
-        is_one,
-        load_initial_weights,
-        next_state_one,
-    )
+    from civ5rl.protocols.diagnostic.one import gate_one, is_one, next_state_one
+    from civ5rl.experiments.diagnostic.one import load_initial_weights
     from civ5rl.model import Policy
     from civ5rl.engine.ppo.core import update
     from civ5rl.resources import ResourceMonitor
@@ -129,7 +125,8 @@ def run_seed(base_config, dataset, directory, seed, device="cuda", resume=False)
     config["seed"] = seed
     validate_config(config)
     one = is_one(config)
-    from civ5rl.protocols.diagnostic_d1 import is_d1, load_weights, next_state_d1
+    from civ5rl.protocols.diagnostic.d1 import is_d1, next_state_d1
+    from civ5rl.experiments.diagnostic.d1 import load_weights
 
     d1 = is_d1(config)
     if (directory / "latest.json").exists() and not resume:
@@ -544,7 +541,7 @@ def run_seed(base_config, dataset, directory, seed, device="cuda", resume=False)
 def report(directory):
     from civ5rl.common import read_json
 
-    from civ5rl.protocols.diagnostic_d1 import is_d1
+    from civ5rl.protocols.diagnostic.d1 import is_d1
 
     config_path = Path(directory) / "seed-17/resolved-config.json"
     if config_path.exists() and is_d1(read_json(config_path)):
@@ -558,7 +555,7 @@ def report(directory):
     import matplotlib.pyplot as plt
 
     directory = Path(directory)
-    from civ5rl.diagnostic_one import is_one
+    from civ5rl.protocols.diagnostic.one import is_one
 
     from tools.archive.report_rl_one import report_one
 
@@ -662,8 +659,9 @@ def report(directory):
 
 def _run_suite(config, directory, device="cuda", resume=False, prepare_only=False):
     from civ5rl.common import write_json
-    from civ5rl.diagnostic import prepare
-    from civ5rl.diagnostic_one import is_one, prepare_one
+    from civ5rl.experiments.diagnostic.preparation import prepare
+    from civ5rl.protocols.diagnostic.one import is_one
+    from civ5rl.experiments.diagnostic.one import prepare_one
     from civ5rl.validation import validate_config
 
     validate_config(config)
@@ -674,7 +672,8 @@ def _run_suite(config, directory, device="cuda", resume=False, prepare_only=Fals
     directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=True)
     one = is_one(config)
-    from civ5rl.protocols.diagnostic_d1 import is_d1, prepare_d1
+    from civ5rl.protocols.diagnostic.d1 import is_d1
+    from civ5rl.experiments.diagnostic.d1 import prepare_d1
 
     d1 = is_d1(config)
     dataset = (
@@ -692,7 +691,7 @@ def _run_suite(config, directory, device="cuda", resume=False, prepare_only=Fals
         if not (one or d1) and not (control_dir / "D1/summary.json").exists():
             from civ5rl.agent import RLAgent
             from civ5rl.collector import Collector
-            from civ5rl.diagnostic import DiagnosticFactory
+            from civ5rl.protocols.diagnostic.design import DiagnosticFactory
             from civ5rl.resources import ResourceMonitor
 
             agent = RLAgent.from_checkpoint(
@@ -753,9 +752,9 @@ def _run_suite(config, directory, device="cuda", resume=False, prepare_only=Fals
 
 
 def run_suite(config, directory, device="cuda", resume=False, prepare_only=False):
-    from civ5rl.control import RunLock
+    from civ5rl.provenance.lock import RunLock
 
-    from civ5rl.protocols.diagnostic_d1 import is_d1
+    from civ5rl.protocols.diagnostic.d1 import is_d1
 
     with RunLock(directory):
         if resume and is_d1(config):
@@ -774,10 +773,10 @@ def main():
     p.add_argument("--resume", action="store_true")
     p.add_argument("--prepare-only", action="store_true")
     args = p.parse_args()
-    from civ5rl.diagnostic_one import is_one
+    from civ5rl.protocols.diagnostic.one import is_one
 
     config = load_config(args.config)
-    from civ5rl.protocols.diagnostic_d1 import is_d1
+    from civ5rl.protocols.diagnostic.d1 import is_d1
 
     out = args.out or (
         "artifacts/rl/diagnostic-multishot"

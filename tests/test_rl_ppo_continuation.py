@@ -18,9 +18,9 @@ from civ5rl.experiments.ppo.after_target_bc.initialization import validate_episo
 from civ5rl.experiments.ppo.after_target_bc.optimizer import load_initial_optimizer
 from civ5rl.experiments.imitation.helpers import assert_equal, isolated_rng
 from civ5rl.engine.ppo.adam import optimizer_for
-from civ5rl.protocols.ppo_after_target_bc import check_development_gain, load_config
+from civ5rl.protocols.ppo.after_target_bc import check_development_gain, load_config
 from civ5rl.provenance import checkpoint
-from civ5rl.provenance.audit import verify_checkpoint_chain, verify_ppo_ledger
+from civ5rl.engine.audit.saved_run import verify_checkpoint_chain, verify_ppo_ledger
 from civ5rl.provenance.common import configure, read_json, write_json
 import test_rl_ppo_after_target_bc as fixtures
 
@@ -85,7 +85,8 @@ class PPOContinuationTests(unittest.TestCase):
 
     def test_two_inherited_adam_origins_survive_update_rollback_and_resume(self):
         # A single origin silently corrupts the adapted critic's Adam clock.
-        from civ5rl.protocols.ppo_after_target_bc import grouped_optimizer, check_counters, expected_counters
+        from civ5rl.engine.ppo.grouped_adam import grouped_optimizer, check_counters
+        from civ5rl.protocols.ppo.after_target_bc import expected_counters
 
         configure(17)
         cfg = load_config("configs/rl-ppo-c2-h60-gae-gamma1-continuation.json")

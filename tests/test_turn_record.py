@@ -3,8 +3,9 @@ import unittest
 import numpy as np
 import torch
 
-from civ5rl.experiments.turn_record_data import hierarchical_weights, public_turns
-from civ5rl.experiments.turn_record_fit import Reads, Writes
+from civ5rl.experiments.turn_record.data import public_turns
+from civ5rl.protocols.analysis.turn_record import hierarchical_weights
+from civ5rl.experiments.turn_record.fit import Reads, Writes
 from civ5sim import Action
 from test_rl import scenario
 

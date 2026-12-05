@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 
 from civ5rl.engine.runtime.telemetry_analysis import analyze_telemetry
-from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
-from civ5rl.protocols.evaluation_outcomes import CaseKey
+from civ5rl.protocols.evaluation.bootstrap import paired_world_bootstrap
+from civ5rl.protocols.evaluation.outcomes import CaseKey
 from civ5rl.provenance.lineage import verify_parent_lineage
 
 

@@ -7,7 +7,7 @@ from time import perf_counter
 import torch
 
 from civ5rl.config import load_config
-from civ5rl.protocols.ppo_after_target_bc import grouped_optimizer
+from civ5rl.engine.ppo.grouped_adam import grouped_optimizer
 from civ5rl.engine.ppo.backend import BatchedBackend
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.engine.runtime.sequence import Span

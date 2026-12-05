@@ -27,7 +27,7 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, wait
 from time import perf_counter
 
-from civ5rl.protocols.comparison_rollout import (
+from civ5rl.protocols.comparison.rollout import (
     ALTERNATIVES,
     FIRST_GROUP,
     MAX_FORKS_PER_SOURCE,

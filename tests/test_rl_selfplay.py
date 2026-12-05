@@ -11,32 +11,25 @@ import torch
 from civ5rl.config import load_config
 from civ5rl.core.model import Policy
 from civ5rl.engine.collection.collector import Collector
+from civ5rl.protocols.ppo.opponents import select_opponent
 from civ5rl.engine.collection.opponents import (
     OpponentPool,
     maybe_archive_snapshot,
-    select_opponent,
 )
 from civ5rl.engine.ppo.backend import BatchedBackend
 from civ5rl.experiments.evaluation.h2h import evaluate_h2h
 from civ5rl.experiments.ppo.after_target_bc.optimizer import load_initial_optimizer
 from civ5rl.experiments.ppo.checkpoints import prune_checkpoints
 from civ5rl.experiments.ppo.rollout_summary import summarize_rollout
-from civ5rl.protocols.common import bootstrap_ci95
-from civ5rl.protocols.dual_selection import (
-    dual_promotion_decision,
-    select_dual_milestone,
-)
-from civ5rl.protocols.evaluation_bootstrap import h2h_world_bootstrap
-from civ5rl.protocols.evaluation_outcomes import CaseKey, LoadedMatch, load_eval_rows
-from civ5rl.protocols.memory import flat_map
-from civ5rl.protocols.ppo_after_target_bc import (
-    check_counters,
-    expected_counters,
-    grouped_optimizer,
-    validate_profile,
-)
-from civ5rl.provenance import bound_cases, case_manifest
-from civ5rl.provenance.audit import _confirmation_check
+from civ5rl.protocols.evaluation.comparison_stats import bootstrap_ci95
+from civ5rl.protocols.evaluation.selection import dual_promotion_decision, select_dual_milestone
+from civ5rl.protocols.evaluation.bootstrap import h2h_world_bootstrap
+from civ5rl.protocols.evaluation.outcomes import CaseKey, LoadedMatch, load_eval_rows
+from civ5rl.protocols.common import flat_map
+from civ5rl.engine.ppo.grouped_adam import check_counters, grouped_optimizer
+from civ5rl.protocols.ppo.after_target_bc import expected_counters, validate_profile
+from civ5rl.protocols.corpus.manifest import bound_cases, case_manifest
+from civ5rl.engine.audit.saved_run import _confirmation_check
 from civ5rl.provenance.common import ROOT, configure, write_json
 from civ5sim.engine import digest
 from tests.test_combat import scenario, unit

@@ -11,7 +11,7 @@ from civ5rl.engine.comparison.contact_ranker import ContactRanker, candidates, c
 from civ5rl.engine.comparison.contact_ranker_inference import RankerEvaluationExecutor
 from civ5rl.experiments.comparison.contact.ranker_fit import dataset, subset
 from civ5rl.experiments.comparison.contact.ranker_worker import evaluate_match
-from civ5rl.protocols.contact_ranker import compare, contact_kind
+from civ5rl.protocols.comparison.contact_ranker import compare, contact_kind
 
 
 def check(out, parent, runtime):

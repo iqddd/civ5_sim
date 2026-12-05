@@ -18,14 +18,14 @@ from civ5rl.experiments.comparison.rollout.continuation import (
 from civ5rl.experiments.comparison.rollout.training import epoch_fit_options, fit, training_runtime
 from civ5rl.engine.evaluation.executor import evaluation_options
 from civ5rl.engine.evaluation.storage import archive_evaluations, readable_evaluations
-from civ5rl.engine.runtime import is_int_at_least
+from civ5rl.protocols.common import is_int_at_least
 from civ5rl.engine.runtime.budget import PhaseBudget
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 from civ5rl.experiments._shared.lifecycle import record_experiment_errors
 from civ5rl.provenance.checks import verify_file_hashes
 from civ5rl.experiments.comparison.rollout.legacy_collection import collect, prepare_legacy_collection
-from civ5rl.protocols.comparison_fit import validate_fit_options
-from civ5rl.protocols.comparison_rollout import SEED
+from civ5rl.protocols.comparison.fit import validate_fit_options
+from civ5rl.protocols.comparison.rollout import SEED
 from civ5rl.experiments.evaluation.paired import (
     CANDIDATE_CHECKPOINT,
     PARENT_CHECKPOINT,
@@ -41,8 +41,8 @@ from civ5rl.provenance.common import (
     write_json,
 )
 from civ5rl.reporting.reports.comparison.rollout import report
-from civ5rl.protocols.evaluation_bootstrap import clustered_paired_bootstrap
-from civ5rl.protocols.evaluation_outcomes import EvaluationPlan, load_eval_rows
+from civ5rl.protocols.evaluation.bootstrap import clustered_paired_bootstrap
+from civ5rl.protocols.evaluation.outcomes import EvaluationPlan, load_eval_rows
 
 KIND = "rl01.rollout_comparison"
 

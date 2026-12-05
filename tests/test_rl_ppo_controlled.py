@@ -14,12 +14,10 @@ from civ5rl.engine.ppo.replay import measure_replay
 from civ5rl.engine.ppo.core import update
 from civ5rl.engine.ppo.metrics import StepReplay
 from civ5rl.engine.runtime.transactions import AdamSnapshot, require_finite_state
-from civ5rl.protocols.ppo_after_imitation import (
-    advance_controlled_rollout,
-    prepare_cases,
-)
+from civ5rl.engine.ppo.progress import advance_controlled_rollout
+from civ5rl.protocols.ppo.after_imitation import prepare_cases
 from civ5rl.provenance.common import ROOT, configure, read_json
-from civ5rl.provenance.validation import validate_config
+from civ5rl.protocols.ppo.config import validate_config
 
 
 class ControlledPPOTests(unittest.TestCase):

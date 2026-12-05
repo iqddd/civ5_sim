@@ -12,14 +12,14 @@ from civ5rl.engine.comparison.storage import archive_tree, readable_tree, restor
 from civ5rl.engine.comparison.turn_executor import TurnExecutor
 from civ5rl.engine.comparison.worker import MatchTask, match_task
 from civ5rl.engine.evaluation.executor import EvaluationRuntime
-from civ5rl.engine.runtime import is_int_at_least
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.protocols.common import is_int_at_least
+from civ5rl.provenance.lock import RunLock
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.experiments.comparison.turn.confirmation import confirmation_tasks, prepare_confirmation
 from civ5rl.experiments.comparison.turn.screening import prepare_screening, screening_tasks
-from civ5rl.protocols.comparison_turn import CONFIRMATION_REPETITIONS, KIND, SEED, ContinuationSpec, branch_spec
+from civ5rl.protocols.comparison.turn import CONFIRMATION_REPETITIONS, KIND, SEED, ContinuationSpec, branch_spec
 from civ5rl.provenance.common import ROOT, configure, read_json, write_json
-from civ5rl.reporting.reports.comparison.turn import summarize_confirmation, summarize_screening
+from civ5rl.experiments.comparison.turn.results import summarize_confirmation, summarize_screening
 
 PROGRESS_SAVE_INTERVAL = 16
 

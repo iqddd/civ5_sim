@@ -489,7 +489,7 @@ class StreamingWorker(QueuedWorker):
                 raise RuntimeError("Stale streaming action")
             commands = payload["commands"]
             if self.worker_owned:
-                from civ5rl.provenance.common import choose
+                from civ5rl.core.selection import choose
 
                 selected = []
                 for index, generation, logp, value, hidden in commands:

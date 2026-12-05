@@ -17,7 +17,7 @@ from civ5rl.engine.comparison.action_value import (
     outcome_loss,
     public_action_vector,
 )
-from civ5rl.protocols.world_splits import DEFAULT_WORLD_COUNTS, split_worlds
+from civ5rl.protocols.corpus.worlds import DEFAULT_WORLD_COUNTS, split_worlds
 from civ5rl.engine.comparison.action_value_features import FrozenActionFeatures
 from civ5rl.engine.comparison.policy import configure_heads
 from civ5rl.engine.comparison.inputs import Histories

@@ -11,12 +11,12 @@ import torch
 from civ5rl.experiments.comparison.turn.training import TurnStepState, publish, train
 from civ5rl.engine.comparison.turn_inputs import TurnHistories
 from civ5rl.engine.evaluation.storage import archive_evaluations
-from civ5rl.engine.runtime import is_int_at_least
+from civ5rl.protocols.common import is_int_at_least
 from civ5rl.engine.runtime.budget import PhaseBudget
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
 from civ5rl.engine.runtime.transactions import atomic_torch_save
-from civ5rl.protocols.comparison_fit import validate_fit_options
+from civ5rl.protocols.comparison.fit import validate_fit_options
 from civ5rl.experiments.comparison.turn.data import (
     build_dataset,
     history_inputs,

@@ -8,7 +8,7 @@ from typing import NotRequired, TypedDict
 
 from civ5rl.engine.runtime.counters import TrainingCounters
 from civ5rl.experiments.ppo.session import Phase, initialize_counters
-from civ5rl.protocols.ppo_after_target_bc import KIND, expected_counters, uses_grouped_adam
+from civ5rl.protocols.ppo.after_target_bc import KIND, expected_counters, uses_grouped_adam
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import write_json
 from civ5rl.provenance.jsonl import append_jsonl, read_jsonl

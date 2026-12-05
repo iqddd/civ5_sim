@@ -32,14 +32,11 @@ from civ5rl.experiments.imitation.corpus import format_corpus_entry
 from civ5rl.experiments.imitation.target_scale import (
     load_config,
 )
-from civ5rl.protocols.corpus import context_for
-from civ5rl.protocols.imitation import dump_episode
-from civ5rl.protocols.memory import flat_map
-from civ5rl.protocols.ppo_target_scale import (
-    HOLDOUT_WORLDS,
-    development_512_cases,
-    holdout_126_cases,
-)
+from civ5rl.core.context import context_for
+from civ5rl.engine.imitation.matches import dump_episode
+from civ5rl.protocols.common import flat_map
+from civ5rl.protocols.corpus.worlds import HOLDOUT_WORLDS
+from civ5rl.protocols.ppo.target_scale import development_512_cases, holdout_126_cases
 from civ5rl.provenance.common import ROOT, configure, read_json
 from civ5sim import Action, Battle
 

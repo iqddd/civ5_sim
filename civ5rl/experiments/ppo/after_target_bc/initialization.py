@@ -21,12 +21,12 @@ from civ5rl.provenance.checks import verify_manifest_digest
 from civ5rl.experiments.ppo.policy import CriticInitialization, build_policy
 from civ5rl.experiments.ppo.after_target_bc.boundary import RolloutBoundary, save_boundary
 from civ5rl.experiments.ppo.after_target_bc.optimizer import load_initial_optimizer
-from civ5rl.protocols.ppo_after_target_bc import (
+from civ5rl.protocols.ppo.budget import compute_time_budget_check
+from civ5rl.protocols.ppo.after_target_bc import (
     KIND,
     adapts_value,
-    compute_time_budget_check,
 )
-from civ5rl.protocols.turn_reset import evaluation_plan
+from civ5rl.protocols.corpus.turn_reset import evaluation_plan
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import (
     ROOT,
@@ -116,8 +116,8 @@ def _initial_evaluation_plan(config: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Evaluation case max_rounds differs from environment config")
     derived_plan: dict[str, Any] = evaluation_plan(plan, config)
     if experiment.get("three_opponent_evaluation"):
-        from civ5rl.protocols.ppo_target_scale import paired_validation_cases
-        from civ5rl.protocols.common import own_state_physical_hash
+        from civ5rl.protocols.ppo.target_scale import paired_validation_cases
+        from civ5rl.protocols.corpus.hashing import own_state_physical_hash
         from civ5sim.engine import digest
 
         existing = []

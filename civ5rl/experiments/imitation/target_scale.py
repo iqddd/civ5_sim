@@ -23,11 +23,8 @@ from civ5rl.engine.imitation.pipeline import (
     backward_minibatch_async,
 )
 from civ5rl.engine.imitation.storage import PreparedDemonstrations, prepare_inputs
-from civ5rl.engine.runtime.control import (
-    RunLock,
-    TrainingCounters,
-    assert_not_closed,
-)
+from civ5rl.provenance.lock import RunLock
+from civ5rl.engine.runtime.control import TrainingCounters, assert_not_closed
 from civ5rl.engine.runtime.telemetry import CompilationClock, ResourceMonitor
 from civ5rl.engine.runtime.transactions import FrozenParamsCheck, bc_optimizer_step
 from civ5rl.experiments._shared.lifecycle import (
@@ -56,16 +53,9 @@ from civ5rl.experiments.imitation.target_evaluation import (
     complete_eval_dir,
     evaluate,
 )
-from civ5rl.protocols.imitation_target_scale import (
-    C2_KIND,
-    MORE_DATA_KIND,
-    SUPPORTED_KINDS,
-)
-from civ5rl.protocols.ppo_target_scale import (
-    HOLDOUT_WORLDS,
-    development_512_cases,
-    holdout_126_cases,
-)
+from civ5rl.protocols.imitation.target_scale import C2_KIND, MORE_DATA_KIND, SUPPORTED_KINDS
+from civ5rl.protocols.corpus.worlds import HOLDOUT_WORLDS
+from civ5rl.protocols.ppo.target_scale import development_512_cases, holdout_126_cases
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import (
     ROOT,
@@ -76,7 +66,7 @@ from civ5rl.provenance.common import (
     write_json,
 )
 from civ5rl.provenance.identity import policy_hash
-from civ5rl.protocols.evaluation_outcomes import select_outcome_representatives
+from civ5rl.protocols.evaluation.outcomes import select_outcome_representatives
 from civ5rl.reporting.reports.imitation.target_scale import report
 from civ5sim.engine import digest
 

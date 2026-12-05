@@ -9,13 +9,14 @@ from typing import Any
 import torch
 
 from civ5rl.engine.evaluation.executor import evaluation_session, runtime_for
-from civ5rl.engine.runtime.control import RunLock, assert_not_closed
+from civ5rl.provenance.lock import RunLock
+from civ5rl.engine.runtime.control import assert_not_closed
 from civ5rl.experiments._shared.lifecycle import experiment_run_guard
 from civ5rl.experiments.ppo.after_target_bc.evaluation import continue_after_dual_target, finish
 from civ5rl.experiments.ppo.after_target_bc.initialization import initialize
 from civ5rl.experiments.ppo.after_target_bc.training import train
-from civ5rl.protocols.ppo_after_target_bc import require_stage2_budget, validate_profile
-from civ5rl.protocols.turn_reset import validate_case
+from civ5rl.protocols.ppo.after_target_bc import require_stage2_budget, validate_profile
+from civ5rl.protocols.corpus.turn_reset import validate_case
 from civ5rl.provenance.common import read_json, write_json
 from civ5rl.reporting.reports.ppo.after_target_bc import report
 
@@ -98,7 +99,7 @@ def run(
                 raise ValueError("Training has not stopped")
             if (phase != "evaluate" and config["experiment"].get("matched_control")
                     and not config["experiment"].get("map_history_probe")):
-                from civ5rl.protocols.three_opponents import extension_review
+                from civ5rl.protocols.evaluation.three_opponents import extension_review
 
                 if extension_review(state["three_opponent_points"]):
                     write_json(out / "status.json", {"status": "paused", "reason": "extension_budget_review"})

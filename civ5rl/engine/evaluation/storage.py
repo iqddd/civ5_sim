@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from civ5rl.engine.runtime.archive import extract, inventory, member_name, read_manifest
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 from civ5rl.engine.runtime.storage import ArchivedTree
 from civ5rl.provenance.paths import derived_output
 

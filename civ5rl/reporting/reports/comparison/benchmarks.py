@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from civ5rl.provenance.common import read_json
 from civ5rl.reporting.core.fmt import fmt_num
-from civ5rl.reporting.core.markdown import MarkdownReport
+from civ5rl.reporting.core.markdown import Col, MarkdownReport
 
 
 def format_measurement(aggregates, name, *, scale=1, suffix="", precision=1):
@@ -14,32 +14,32 @@ def format_measurement(aggregates, name, *, scale=1, suffix="", precision=1):
 
 def render_performance_report(result, hardware, factory_results):
     map_sizes = result["training"]["map_sizes"]
-    rows = [
-        "# CPU/GPU rollout-comparison benchmark",
-        "",
-        f"Local {hardware['gpu']} ({hardware['gpu_limit_watts']:g}W limit), CUDA deterministic FP32 inference / mixed BF16 spatial training. No scientific training or evaluation; all measured Adam steps are discarded. Startup/warmup excluded.",
-        "",
-        "| Phase | Wall | GPU Core | Memory Controller | Power | CPU logical cores |",
-        "|---|---:|---:|---:|---:|---:|",
-    ]
-    for key, label in [
-        (
-            "source_collection",
-            f"{result['source_collection']['matches']} source matches",
-        ),
+    report = MarkdownReport().h1("CPU/GPU rollout-comparison benchmark")
+    report.paragraph(
+        f"Local {hardware['gpu']} ({hardware['gpu_limit_watts']:g}W limit), CUDA deterministic FP32 inference / mixed BF16 spatial training. No scientific training or evaluation; all measured Adam steps are discarded. Startup/warmup excluded."
+    )
+    phases = [
+        ("source_collection", f"{result['source_collection']['matches']} source matches"),
         ("continuations", f"{result['continuations']['matches']} continuations"),
-        (
-            "training",
-            f"{result['training']['logical_pairs']} pairs+{result['training']['logical_anchors']} anchors per batch",
-        ),
-    ]:
-        phase_measurement = result[key]
-        resource_means = phase_measurement["nvml_cpu"]
-        seconds = phase_measurement.get("seconds", phase_measurement.get("mean_seconds"))
-        rows.append(
-            f"| {label} | {seconds:.2f}s | {format_measurement(resource_means, 'gpu_core_load_percent', suffix='%')} | {format_measurement(resource_means, 'gpu_memory_controller_load_percent', suffix='%')} | {format_measurement(resource_means, 'gpu_power_watts', suffix='W')} | {format_measurement(resource_means, 'cpu_tree_percent', scale=100, precision=2)} |"
-        )
-    rows += [
+        ("training", f"{result['training']['logical_pairs']} pairs+{result['training']['logical_anchors']} anchors per batch"),
+    ]
+
+    def seconds(item):
+        phase = result[item[0]]
+        return fmt_num(phase.get("seconds", phase.get("mean_seconds")), ".2f", suffix="s")
+
+    def measurement(item, key, **options):
+        return format_measurement(result[item[0]]["nvml_cpu"], key, **options)
+
+    report.records_table(phases, (
+        Col("Phase", render=lambda item: item[1]),
+        Col("Wall", "right", seconds),
+        Col("GPU Core", "right", lambda item: measurement(item, "gpu_core_load_percent", suffix="%")),
+        Col("Memory Controller", "right", lambda item: measurement(item, "gpu_memory_controller_load_percent", suffix="%")),
+        Col("Power", "right", lambda item: measurement(item, "gpu_power_watts", suffix="W")),
+        Col("CPU logical cores", "right", lambda item: measurement(item, "cpu_tree_percent", scale=100, precision=2)),
+    ))
+    report += [
         "",
         "Memory Controller Load measures activity, not occupied VRAM or percent of peak GB/s. CPU cores are process-tree CPU percent/100, not hardware occupancy. Collection CP worker scopes and inference service overlap and must not be added to phase wall time. CP search is nested inside act.",
         "",
@@ -63,7 +63,7 @@ def render_performance_report(result, hardware, factory_results):
         "",
         "Raw match JSON and Kineto traces are stored in the sibling PPMd packet after verified packing; summary, telemetry and this report remain readable.",
     ]
-    return "\n".join(rows) + "\n"
+    return report.render()
 
 
 def write_performance_report(out):
@@ -74,25 +74,30 @@ def write_performance_report(out):
 
 
 def render_collection_report(summary):
-    lines = [
-        "# Comparison collection: worker-count measurement",
-        "",
+    lines = MarkdownReport().h1("Comparison collection: worker-count measurement")
+    lines.paragraph(
         f"Hardware: {summary['hardware']}. Fixed work: {summary['forks']} saved forks (original seeds), "
         f"two-stage shared queue, {summary['seconds_per_mode']} s window per mode after warmup "
-        f"({summary['warmup_forks']} forks). Sources: {summary['source_cases']} saved cases on the same pool.",
-        "",
-        f"| W | cont/s | busy workers | mean cont s | p90 s | source mean s | batch | peak RSS GiB | VRAM GiB | GPU core % | CPU cores | forks/{summary['budget_seconds']} s |",
-        "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
-    ]
-    for worker_trial in summary["workers"]:
-        res = worker_trial["resources"]
+        f"({summary['warmup_forks']} forks). Sources: {summary['source_cases']} saved cases on the same pool."
+    )
 
-        lines.append(
-            f"| {worker_trial['workers']} | {fmt_num(worker_trial['continuations_per_second'])} | {fmt_num(worker_trial['busy_workers_in_window'], '.1f')} | "
-            f"{fmt_num(worker_trial['continuation_mean_seconds'])} | {fmt_num(worker_trial['continuation_p90_seconds'])} | {fmt_num(worker_trial['source_mean_seconds'])} | "
-            f"{fmt_num(worker_trial['mean_service_batch'])} | {fmt_num(res['peak_ram_tree_rss_gib'])} | {fmt_num(res['peak_vram_gib'])} | "
-            f"{fmt_num(res['mean_gpu_core_percent'], '.0f')} | {fmt_num(res['mean_cpu_tree_cores'], '.1f')} | {worker_trial['forecast']['forks_in_budget']} |"
-        )
+    def number(header, key, spec=".2f", *, resource=False):
+        return Col(header, "right", lambda row: fmt_num((row["resources"] if resource else row)[key], spec))
+
+    lines.records_table(summary["workers"], (
+        Col("W", "right", lambda row: row["workers"]),
+        number("cont/s", "continuations_per_second"),
+        number("busy workers", "busy_workers_in_window", ".1f"),
+        number("mean cont s", "continuation_mean_seconds"),
+        number("p90 s", "continuation_p90_seconds"),
+        number("source mean s", "source_mean_seconds"),
+        number("batch", "mean_service_batch"),
+        number("peak RSS GiB", "peak_ram_tree_rss_gib", resource=True),
+        number("VRAM GiB", "peak_vram_gib", resource=True),
+        number("GPU core %", "mean_gpu_core_percent", ".0f", resource=True),
+        number("CPU cores", "mean_cpu_tree_cores", ".1f", resource=True),
+        Col(f"forks/{summary['budget_seconds']} s", "right", lambda row: row["forecast"]["forks_in_budget"]),
+    ))
     if summary["barrier"]:
         barrier = summary["barrier"]
         lines += [
@@ -122,7 +127,7 @@ def render_collection_report(summary):
             for worker_trial in summary["workers"]
         ),
     ]
-    return "\n".join(lines) + "\n"
+    return lines.render()
 
 
 def write_collection_report(out):

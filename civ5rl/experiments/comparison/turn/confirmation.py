@@ -8,7 +8,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from civ5rl.protocols.comparison_turn import (
+from civ5rl.protocols.comparison.turn import (
     ARGMAX_VARIANT,
     INTERPRETATION,
     NAMESPACE,

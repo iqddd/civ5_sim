@@ -8,7 +8,7 @@ from pathlib import Path
 from civ5rl.deploy.remote import _read, _write
 from civ5rl.engine.evaluation.storage import TOKEN as EVALUATION_TOKEN
 from civ5rl.engine.runtime.archive import inventory, pack, read_manifest
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 
 FORMAT = "final-run-v1"
 COMPLETE = ("complete", "completed", "finished", "closed")
@@ -23,7 +23,7 @@ def _link_or_copy(source, destination):
 
 def publish_final_run(run, mirror, token):
     """Prepare an immutable post-sync bundle after the runner has exited."""
-    from civ5rl.reporting.snapshots.audit_report import audit_run
+    from civ5rl.experiments._shared.audit import audit_run
 
     run, mirror = Path(run).resolve(), Path(mirror)
     status_path = run / "status.json"

@@ -11,11 +11,12 @@ from civ5rl.core.model import Policy
 from civ5rl.core.preview import extends_parent, load_parent_model
 from civ5rl.engine.runtime.shared import pool as pool
 from civ5rl.engine.runtime.telemetry import CompilationClock as CompilationClock
-from civ5rl.protocols.imitation import load_episode, make_case
+from civ5rl.engine.imitation.matches import load_episode
+from civ5rl.protocols.imitation.design import make_case
 from civ5rl.provenance.common import file_sha256, read_json
 from civ5rl.provenance.rng import capture_rng
 from civ5rl.provenance.rng import restore_rng as _restore_rng
-from civ5rl.protocols.evaluation_outcomes import collect_summary as collect_summary
+from civ5rl.protocols.evaluation.outcomes import collect_summary as collect_summary
 
 
 def adam(policy, config, device):

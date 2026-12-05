@@ -11,7 +11,7 @@ from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.engine.ppo.targets import episode_returns, raw_gae_advantages
 from civ5rl.engine.ppo.objective import objective
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
-from civ5rl.experiments.head_probes import CONFIG, OUT, episodes, load_config, load_model, make_cases
+from civ5rl.experiments.architecture_probes.action_heads import CONFIG, OUT, episodes, load_config, load_model, make_cases
 from civ5rl.provenance.common import write_json
 from civ5sim import MatchConfig, run_match
 from civ5sim.cp_coordinator import CPv206Agent
@@ -146,7 +146,7 @@ def collection(policy, cases):
 
 def rollout_collection(policy, cases, cfg, directory):
     from civ5rl.engine.collection.collector import Collector
-    from civ5rl.provenance import bound_cases, case_manifest
+    from civ5rl.protocols.corpus.manifest import bound_cases, case_manifest
     from civ5sim.engine import digest
 
     specs = [dict(spec, opponent="cpv2.06") for spec in cases]

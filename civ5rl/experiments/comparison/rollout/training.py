@@ -31,7 +31,7 @@ from civ5rl.engine.comparison.policy import (
 from civ5rl.engine.comparison.reference import HISTORY_BATCH, prepare_references
 from civ5rl.engine.comparison.storage import archive_tree, restore_tree
 from civ5rl.experiments.comparison.rollout.continuation import inherited_state
-from civ5rl.engine.runtime import is_int_at_least
+from civ5rl.protocols.common import is_int_at_least
 from civ5rl.engine.runtime.budget import PhaseBudget
 from civ5rl.engine.runtime.transactions import atomic_torch_save
 from civ5rl.provenance.common import ROOT, file_sha256, read_json, seed_for, write_json

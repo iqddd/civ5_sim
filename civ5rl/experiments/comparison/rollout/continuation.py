@@ -18,7 +18,7 @@ from civ5rl.engine.comparison.policy import TRAINABLE_HEADS
 from civ5rl.engine.evaluation.executor import EvaluationRuntime, evaluation_key, evaluation_precision
 from civ5rl.engine.evaluation.storage import readable_evaluations
 from civ5rl.engine.runtime.archive import inventory
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 from civ5rl.provenance.checkpoint import verify_frozen_passport
 from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
 from civ5sim.engine import digest

@@ -13,22 +13,18 @@ from civ5rl.model import Policy
 from civ5rl.validation import validate_config
 
 from civ5rl.config import load_config
-from civ5rl.protocols.diagnostic_d1 import load_weights
-from civ5rl.protocols.multishot import (
-    STAGE,
-    control_episode,
-    factory,
-    prepare,
-    specification,
-)
-from civ5rl.protocols.multishot_metrics import (
+from civ5rl.experiments.diagnostic.d1 import load_weights
+from civ5rl.protocols.diagnostic.multishot import STAGE, factory, specification
+from civ5rl.engine.diagnostic.multishot import control_episode
+from civ5rl.experiments.diagnostic.multishot import prepare
+from civ5rl.protocols.diagnostic.multishot_metrics import (
     comparison,
     gate,
     sequence_metrics,
     summarize,
     transition,
 )
-from civ5rl.provenance import bound_cases, validate_cases
+from civ5rl.protocols.corpus.manifest import bound_cases, validate_cases
 from civ5rl.provenance.common import ROOT
 from civ5sim import Action
 
@@ -92,7 +88,7 @@ class MultishotTests(unittest.TestCase):
                     for p in row["initial_shots"]
                 )
             )
-        from civ5rl.protocols.diagnostic import DiagnosticFactory
+        from civ5rl.protocols.diagnostic.design import DiagnosticFactory
 
         old = DiagnosticFactory(original, 17)
         new = factory(dataset)

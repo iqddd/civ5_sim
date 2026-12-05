@@ -5,12 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from civ5rl.provenance.common import read_json
+from civ5rl.reporting.core.markdown import MarkdownReport
 
 
 def render_report(result):
-    lines = [
-        "# Fixed 50/50 probability ensemble",
-        "",
+    lines = MarkdownReport().h1("Fixed 50/50 probability ensemble")
+    lines.extend([
         f"Development: {result['development']}",
         "",
         f"Paired comparison: {result['comparison']}",
@@ -19,8 +19,8 @@ def render_report(result):
         "",
         "T=0.5; end_turn, 60 rounds, CUDA FP32. Development uses the saved parent evaluation.",
         "All match replays were verified.",
-    ]
-    return "\n".join(lines) + "\n"
+    ])
+    return lines.render()
 
 
 def report(out):

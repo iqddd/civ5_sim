@@ -3,7 +3,7 @@
 from os.path import relpath
 
 from civ5rl.experiments.evaluation.matches import evaluate_target_scale as evaluate
-from civ5rl.protocols import three_opponents as triple
+from civ5rl.protocols.evaluation import three_opponents as triple
 from civ5rl.provenance.common import ROOT
 
 

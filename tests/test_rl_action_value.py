@@ -11,7 +11,7 @@ from civ5rl.engine.comparison.action_value import (
     fork_targets,
     public_action_vector,
 )
-from civ5rl.protocols.world_splits import split_worlds
+from civ5rl.protocols.corpus.worlds import split_worlds
 
 
 class ActionValueTests(unittest.TestCase):

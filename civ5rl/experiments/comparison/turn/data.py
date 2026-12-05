@@ -11,9 +11,9 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from civ5rl.engine.comparison.storage import readable_members
-from civ5rl.engine.runtime import is_int_at_least
+from civ5rl.protocols.common import is_int_at_least
 from civ5rl.provenance.checks import verify_file_hashes
-from civ5rl.protocols.comparison_turn import (
+from civ5rl.protocols.comparison.turn import (
     ARGMAX_VARIANT,
     CONFIRMATION_REPETITIONS,
     SOURCE_EPISODE_LIMIT,

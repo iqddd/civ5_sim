@@ -22,7 +22,7 @@ from civ5rl.experiments.imitation.restoration import (
     restore_epoch_cursor_and_batches,
 )
 from civ5rl.experiments.imitation.selection import select_best_candidate
-from civ5rl.protocols.imitation import dump_episode
+from civ5rl.engine.imitation.matches import dump_episode
 from civ5rl.provenance.common import configure
 from civ5sim import Action, Battle
 

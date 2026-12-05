@@ -5,7 +5,7 @@ import unittest
 import torch
 from civ5rl.agent import RLAgent
 from civ5rl.context import context_for
-from civ5rl.memory import flat_map
+from civ5rl.protocols.common import flat_map
 from civ5rl.model import Policy
 
 from civ5sim import Action, Battle

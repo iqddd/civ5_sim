@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING
 
 from civ5rl.engine.ppo.backend import BatchedBackend, RolloutBackend
 from civ5rl.engine.ppo.kl_gates import optimizer_step, select_kl_gate
-from civ5rl.engine.ppo.metrics import ADAPTIVE_KL, UpdateMetrics
+from civ5rl.engine.ppo.metrics import UpdateMetrics
+from civ5rl.protocols.ppo.rules import ADAPTIVE_KL
 from civ5rl.engine.runtime.budget import deadline_reached
 from civ5rl.engine.runtime.sequence import Span, pack_minibatches
 

@@ -22,21 +22,15 @@ from civ5rl.core.context import context_from_spec
 from civ5rl.core.observation import ordered_actions
 from civ5rl.engine.evaluation.matches import run_policy_match
 from civ5rl.engine.ppo.storage import load_rollout
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 from civ5rl.engine.runtime.shared import pool
 from civ5rl.experiments._shared.lifecycle import record_experiment_errors
 from civ5rl.provenance.checks import verify_manifest_digest
 from civ5rl.experiments.evaluation.paired import run_chunked_pool
-from civ5rl.provenance.common import (
-    ROOT,
-    choose,
-    configure,
-    file_sha256,
-    read_json,
-    write_json,
-)
-from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
-from civ5rl.protocols.evaluation_outcomes import (
+from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
+from civ5rl.core.selection import choose
+from civ5rl.protocols.evaluation.bootstrap import paired_world_bootstrap
+from civ5rl.protocols.evaluation.outcomes import (
     CaseKey,
     classify_outcome,
     summarize_wdl,

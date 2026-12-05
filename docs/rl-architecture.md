@@ -15,7 +15,7 @@
 |---|---|
 | `civ5rl.core` | Наблюдения, кодирование, модель, агент и `DecisionEnv` |
 | `civ5rl.protocols` | Корпуса, случаи, метрики и валидация протоколов |
-| `civ5rl.provenance` | Идентичность запусков, паспорта, чекпоинты, родословная и миграции |
+| `civ5rl.provenance` | Идентичность запусков, паспорта, чекпоинты, родословная, миграции и блокировка сохранённой границы |
 | `civ5rl.engine` | Общие алгоритмы, исполнители, хранилища и механизмы восстановления |
 | `civ5rl.experiments` | Сценарии обучения и оценки, предстартовые проверки и бенчмарки |
 | `civ5rl.reporting` | Отчёты, графики и мониторинг сохранённых артефактов |
@@ -30,8 +30,13 @@
 | `ppo` | Обновления политики, контроль KL, Adam и кодек роллаутов | Запуск от BC или PPO-чекпоинта, фазы сбора, критика и обновления |
 | `evaluation` | Оценочный runtime, пакетный инференс и проверка реплея | Обычные, парные, очные и ансамблевые оценки |
 | `comparison` | Воркеры, пакетный инференс, очереди доигрываний, функции потерь и контроль KL | Протоколы `rollout` и `turn`, контактные сравнения `contact` и пробы ценности `probes` |
+| `diagnostic` | Исполнение диагностических сценариев | Подготовка и запуск диагностических протоколов |
+| `analysis` | Обучение и вычисление считывателей, critic heads и общая работа с замороженными политиками | — |
+| `flank`, `memory_capacity`, `critic_probe`, `hidden_enemy`, `architecture_probes`, `turn_record` | — | Подготовка, сбор, обучение и проверочные выборки отдельных проб |
 | `runtime` | Общая память, транзакции, бюджеты и телеметрия | — |
 | `checks`, `benchmarks`, `_shared` | — | Предстартовые проверки, замеры и общие помощники для блокировок, бюджетов и входных артефактов |
+
+В `protocols` правила разделены по задачам. `corpus` задаёт идентичность, состав и валидацию наборов, `evaluation` — оцениваемые случаи, агрегирование и отбор. `comparison`, `ppo`, `imitation`, `diagnostic` и `analysis` хранят контракты своих экспериментов, в том числе выборки, метрики и условия принятия решения. Валидация PPO-конфигурации находится в `protocols.ppo.config`, доверенных манифестов — в `protocols.corpus.manifest`.
 
 ### Маршруты вызовов
 
@@ -43,14 +48,16 @@ deploy.worker ──► tools/run_*.py                 отдельный про
 
 | Операция | Где искать реализацию |
 |---|---|
-| Отчёты и мониторинг | `reporting.reports` формирует отчёты опытов, `reporting.snapshots` — сводки состояния и аудита, `reporting.progress` — срезы выполнения. |
-| Парные оценки и отбор | Загрузка артефактов оценок и bootstrap находятся в `protocols.evaluation_outcomes` и `protocols.evaluation_bootstrap`. Ими пользуются эксперименты, аудит и отчёты. |
+| Отчёты и мониторинг | `reporting.reports` формирует отчёты опытов по результатам, `reporting.snapshots` — сводки состояния, затрат и аудита, `reporting.progress` — срезы выполнения. Общая разметка и графики находятся в `reporting.core`, расчёты по телеметрии — в `reporting.stats`. |
+| Научный аудит | `engine.audit` проверяет сохранённые результаты по протоколам, `experiments._shared.audit` запускает проверку и записывает сводку, `reporting.snapshots.audit_report` формирует Markdown. |
+| Пробы архитектуры и памяти | `experiments` запускает независимые пробы, `engine.analysis` вычисляет предсказания, `protocols.analysis` задаёт метрики и отбор, `reporting.reports.probes` формирует отчёты. |
+| Парные оценки и отбор | Загрузка артефактов оценок и bootstrap находятся в `protocols.evaluation.outcomes` и `protocols.evaluation.bootstrap`. Ими пользуются эксперименты, аудит и отчёты. |
 | Показательные матчи | `experiments.evaluation.showcase` вызывает `engine.evaluation.matches`. [Код](../civ5rl/experiments/evaluation/showcase.py) |
 | Ветка сохранённого реплея | `engine.evaluation.branching` проверяет префикс через `engine.evaluation.replay` и продолжает матч через `civ5sim.match`. [Код](../civ5rl/engine/evaluation/branching.py) |
 | Хранение `.storage` | Общая упаковка находится в `engine.runtime.archive`, хранилище оценок — в `engine.evaluation.storage`, транспортный интерфейс — в `deploy.archive`. [Хранилище оценок](../civ5rl/engine/evaluation/storage.py), [упаковка](../civ5rl/engine/runtime/archive.py) |
-| Сравнение команд | `experiments.comparison.rollout` собирает развилки и запускает fit; `protocols.comparison_rollout` задаёт отбор и парные метки, `engine.comparison.scheduler` исполняет общую очередь. |
-| Сравнение ходов | `experiments.comparison.turn` готовит отбор, независимое подтверждение и fit; `protocols.comparison_turn` задаёт позиции, варианты, повторы и идентификаторы; `reporting.reports.comparison.turn` строит отчёты. |
-| Контактные сравнения и пробы ценности | `experiments.comparison.contact` и `experiments.comparison.probes` используют оценочные воркеры и общий bootstrap по мирам из `protocols.comparison_stats`. |
+| Сравнение команд | `experiments.comparison.rollout` собирает развилки и запускает fit; `protocols.comparison.rollout` задаёт отбор и парные метки, `engine.comparison.scheduler` исполняет общую очередь. |
+| Сравнение ходов | `experiments.comparison.turn` готовит отбор, независимое подтверждение и fit; `protocols.comparison.turn` задаёт позиции, варианты, повторы и идентификаторы; `reporting.reports.comparison.turn` строит отчёты. |
+| Контактные сравнения и пробы ценности | `experiments.comparison.contact` и `experiments.comparison.probes` используют оценочные воркеры и общий bootstrap по мирам из `protocols.evaluation.comparison_stats`. |
 | Удалённое исполнение | `deploy.worker` выбирает скрипт CLI по типу запуска. [Воркер](../civ5rl/deploy/worker.py) |
 
 ### Инварианты при изменении кода
@@ -61,21 +68,21 @@ deploy.worker ──► tools/run_*.py                 отдельный про
 
 ### Правила импорта
 
-| Откуда | Запрещённые импорты |
+| Откуда | Ограничение для импортов |
 |---|---|
-| `civ5rl.core`, `civ5rl.provenance`, `civ5rl.protocols`, `civ5rl.engine` | `civ5rl.reporting`, `civ5rl.experiments` |
-| `civ5rl.reporting` | `civ5rl.experiments`, `civ5rl.deploy`, `civ5rl.viewer` |
-| `civ5rl.engine` | `civ5rl.deploy`, `deploy` |
-| `civ5rl.engine.imitation` | `civ5rl.engine.ppo` (включая алиасы `civ5rl.ppo`, `civ5rl.ppo_fast`) |
-| Весь `civ5rl` | `tools`, `civ5rl.tools`, `tests` |
+| `civ5rl.core` | Внутри `civ5rl` импортирует только `core`. Выбор действия по вероятностям находится в [core.selection](../civ5rl/core/selection.py). |
+| `civ5rl.provenance` | Не импортирует `protocols`, `engine`, `reporting` или `experiments`. |
+| `civ5rl.protocols` | Не импортирует `engine`, `reporting` или `experiments`. |
+| `civ5rl.engine` | Не импортирует `reporting`, `experiments` или `deploy`. |
+| `civ5rl.engine.imitation` | Не импортирует `engine.ppo`, в том числе через устаревшие алиасы. |
+| `civ5rl.reporting` | Импортирует только `core`, `protocols`, `provenance`, собственные модули и телеметрию из `engine.runtime`. |
+| Весь `civ5rl` | Не импортирует `tools` или `tests`. |
 
-- **Проверка границ.** AST учитывает относительные импорты, импорты внутри
-  функций и динамические импорты со строковым литералом. [Тест](../tests/test_civ5rl_dependencies.py)
-- **Прямые зависимости `core`.** За пределами самого `core` пакет импортирует
-  из `civ5rl` только `provenance.common.choose`. [Выбор действия](../civ5rl/core/selection.py)
+Проверка AST учитывает относительные и локальные импорты, алиасы и динамические импорты со строковым литералом. [Тест](../tests/test_civ5rl_dependencies.py)
+
 - **Загрузка без `torch`.** `core.env`, `engine.collection.{collector,diagnostics,workers}`,
   `engine.evaluation.{connection,proxy}`, `engine.comparison.worker`, правила отбора
-  в `protocols.comparison_{rollout,turn}` и `engine.runtime.{hardware,shared}`.
+  в `protocols.comparison.{rollout,turn}` и `engine.runtime.{hardware,shared}`.
   Старые pickle читаются через алиасы прежних путей. Например, `civ5rl.observation` указывает
   на `civ5rl.core.observation`. [Тесты](../tests/test_rl_package_layout.py)
 

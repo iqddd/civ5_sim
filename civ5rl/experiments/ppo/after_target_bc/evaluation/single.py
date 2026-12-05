@@ -3,8 +3,8 @@
 from civ5rl.engine.runtime.control import target_bc_evaluation_due
 from civ5rl.experiments.evaluation.matches import evaluate_target_scale as evaluate
 from civ5rl.experiments.evaluation.paired import paired_confirmation
-from civ5rl.protocols.evaluation_bootstrap import paired_world_bootstrap
-from civ5rl.protocols.evaluation_outcomes import collect_paired_outcomes
+from civ5rl.protocols.evaluation.bootstrap import paired_world_bootstrap
+from civ5rl.protocols.evaluation.outcomes import collect_paired_outcomes
 from civ5rl.provenance.common import write_json
 from civ5rl.provenance.model_registry import ModelRegistry
 
@@ -37,8 +37,8 @@ def finish(config, plan, out, state, *, add_confirmation=None):
 
     def outcomes(point):
         directory = out / point["runs"]["argmax"]["cp"]["directory"]
-        results, cases, _ = collect_paired_outcomes(directory)
-        return results, cases
+        loaded = collect_paired_outcomes(directory)
+        return loaded.wins, loaded.cases
 
     dev_comparison = None
     dev_purpose = config.get("ppo", {}).get("evaluation_purpose", "development")

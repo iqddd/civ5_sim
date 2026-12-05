@@ -10,7 +10,7 @@ from typing import Any
 from civ5rl.engine.imitation.core import label_minibatches
 from civ5rl.engine.imitation.storage import PreparedDemonstrations
 from civ5rl.engine.runtime.sequence import Span
-from civ5rl.protocols.imitation_target_scale import C2_KIND
+from civ5rl.protocols.imitation.target_scale import C2_KIND
 from civ5rl.provenance.common import write_json
 from civ5rl.provenance.jsonl import (
     read_jsonl_lines,

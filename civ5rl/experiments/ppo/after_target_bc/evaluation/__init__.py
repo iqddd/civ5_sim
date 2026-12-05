@@ -4,7 +4,7 @@ from time import perf_counter
 
 from civ5rl.experiments.evaluation.matches import evaluate_target_scale as evaluate
 from civ5rl.experiments.imitation.helpers import isolated_rng
-from civ5rl.protocols.ppo_after_target_bc import check_development_gain
+from civ5rl.protocols.ppo.after_target_bc import check_development_gain
 from civ5rl.provenance.common import read_json, write_json
 from civ5rl.reporting.reports.ppo.after_target_bc import report
 

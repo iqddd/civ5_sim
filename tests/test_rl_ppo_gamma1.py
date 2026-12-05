@@ -14,7 +14,7 @@ import torch
 from civ5rl.core.model import Policy, batch_inputs
 from civ5rl.engine.ppo.targets import episode_returns, raw_gae_advantages
 from civ5rl.engine.ppo.core import update
-from civ5rl.protocols.ppo_after_target_bc import check_counters, grouped_optimizer
+from civ5rl.engine.ppo.grouped_adam import check_counters, grouped_optimizer
 from civ5rl.engine.ppo.backend import BatchedBackend
 from civ5rl.experiments.ppo.after_target_bc import critic_boundary as adaptation
 from civ5rl.experiments.ppo.after_target_bc.boundary import save_boundary
@@ -24,9 +24,9 @@ from civ5rl.experiments.imitation.helpers import assert_equal
 from civ5rl.engine.ppo.adam import optimizer_for
 from civ5rl.experiments.ppo.after_target_bc.critic_boundary import adapt_critic
 from civ5rl.engine.ppo.encoding import encode_episode
-from civ5rl.protocols.ppo_after_target_bc import load_config, validate_profile
+from civ5rl.protocols.ppo.after_target_bc import load_config, validate_profile
 from civ5rl.provenance import checkpoint
-from civ5rl.provenance.audit import verify_checkpoint_chain
+from civ5rl.engine.audit.saved_run import verify_checkpoint_chain
 from civ5rl.provenance.common import configure, read_json, write_json
 import test_rl_ppo_continuation as continuation
 

@@ -14,12 +14,12 @@ from civ5rl.core.observation import ObservationEncoder, ordered_actions
 from civ5rl.core.preview import load_parent_model
 from civ5rl.engine.runtime.transactions import AdamSnapshot
 from civ5rl.engine.ppo.encoding import encode_episode
-from civ5rl.protocols.ppo_after_target_bc import check_counters, grouped_optimizer
+from civ5rl.engine.ppo.grouped_adam import check_counters, grouped_optimizer
 from civ5rl.engine.runtime.shared import EncodedSlots
 from civ5rl.experiments.imitation.helpers import assert_equal
 from civ5rl.experiments.ppo.after_target_bc.optimizer import load_initial_optimizer
 from civ5rl.engine.ppo.storage import pack_rollout, unpack_rollout
-from civ5rl.protocols.ppo_after_target_bc import load_config
+from civ5rl.protocols.ppo.after_target_bc import load_config
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import configure
 from civ5sim import Battle
@@ -61,7 +61,7 @@ class AttackPreviewTests(unittest.TestCase):
 
     def test_end_turn_plan_changes_physics_without_changing_layouts(self):
         # Unchanged case hashes could silently reuse legacy evaluation results.
-        from civ5rl.protocols.turn_reset import evaluation_plan, validate_case
+        from civ5rl.protocols.corpus.turn_reset import evaluation_plan, validate_case
         from civ5sim.engine import digest
         case = dict(scenario=scenario(unit(), unit(side=1, x=3)), split="validation")
         case["case_hash"] = digest(case)
@@ -79,8 +79,8 @@ class AttackPreviewTests(unittest.TestCase):
     def test_two_visible_compact_contact_enforces_exact_mutual_two_vanguards(self):
         # Prevent silent reuse of old moshpit contact cases or asymmetric initial visibility.
         from civ5rl.protocols.common import flat_map
-        from civ5rl.protocols.contact_placement import CONTACT_TWO_VISIBLE, visible_enemy_counts
-        from civ5rl.protocols.turn_reset import evaluation_plan, validate_case
+        from civ5rl.protocols.corpus.placement import CONTACT_TWO_VISIBLE, visible_enemy_counts
+        from civ5rl.protocols.corpus.turn_reset import evaluation_plan, validate_case
         from civ5sim.engine import digest
 
         m = flat_map(12)

@@ -39,9 +39,7 @@ from civ5rl.experiments.imitation.restoration import (
 from civ5rl.experiments.imitation.selection import (
     refresh_selection,
 )
-from civ5rl.protocols.imitation_target_scale import (
-    C2_KIND,
-)
+from civ5rl.protocols.imitation.target_scale import C2_KIND
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import (
     read_json,

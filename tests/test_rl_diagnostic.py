@@ -8,20 +8,14 @@ from unittest.mock import patch
 import numpy as np
 import torch
 from civ5rl.common import configure, read_json
-from civ5rl.diagnostic import (
-    AttackOrEndTurn,
-    gate,
-    may_start_update,
-    next_state,
-    physical_hash,
-    reference_win,
-)
-from civ5rl.diagnostic_metrics import decision_metrics, summarize_decisions
+from civ5rl.engine.diagnostic.runtime import AttackOrEndTurn, reference_win
+from civ5rl.protocols.diagnostic.design import gate, may_start_update, next_state, physical_hash
+from civ5rl.protocols.diagnostic.metrics import decision_metrics, summarize_decisions
 from civ5rl.engine.ppo.objective import objective
 from civ5rl.validation import validate_config
 
 from civ5rl.config import load_config
-from civ5rl.provenance import bound_cases, case_manifest, validate_cases
+from civ5rl.protocols.corpus.manifest import bound_cases, case_manifest, validate_cases
 from civ5sim import Action
 
 
@@ -124,11 +118,11 @@ class DiagnosticTests(unittest.TestCase):
         for split in ("test", "diagnostic_test"):
             with self.assertRaises(ValueError):
                 case_manifest(m["cases"], source="x", split=split, namespace="x")
-            from civ5rl.evaluation import require_split
+            from civ5rl.protocols.evaluation.design import require_split
 
             with self.assertRaises(ValueError):
                 require_split(self.config, split, mode="final", frozen_plan={"allowed": True})
-            from civ5rl.evaluation import evaluate
+            from civ5rl.engine.evaluation.training import evaluate
 
             with self.assertRaisesRegex(ValueError, "Closed split"):
                 evaluate(None, object(), [{"split": split}], self.config, Path("unused"))
@@ -163,7 +157,7 @@ class DiagnosticTests(unittest.TestCase):
             for u in swapped["units"]:
                 u["side"] ^= 1
             self.assertEqual(physical_hash(scenario), physical_hash(swapped))
-        from civ5rl.diagnostic import d0_certificate
+        from civ5rl.engine.diagnostic.runtime import d0_certificate
 
         for spec in d["D0"]["dev"]["cases"]:
             proof = d0_certificate(spec)

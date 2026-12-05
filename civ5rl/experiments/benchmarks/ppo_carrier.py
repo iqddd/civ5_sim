@@ -9,7 +9,7 @@ def prepare_carrier(config, output):
     """Generate training-world cases for collection tuning without sampling plays."""
     from copy import deepcopy
 
-    from civ5rl.protocols.ppo_target_scale import TargetFactory
+    from civ5rl.protocols.ppo.target_scale import TargetFactory
     from civ5rl.provenance.checks import verify_manifest_digest
     from civ5rl.provenance.common import ROOT, file_sha256
 

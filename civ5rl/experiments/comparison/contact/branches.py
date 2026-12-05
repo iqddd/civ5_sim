@@ -8,7 +8,8 @@ import numpy as np
 from civ5rl.core.context import context_from_spec
 from civ5rl.core.env import DecisionEnv
 from civ5rl.engine.evaluation.policy_agent import policy_agent, restore_prefix
-from civ5rl.provenance.common import choose, seed_for
+from civ5rl.core.selection import choose
+from civ5rl.provenance.common import seed_for
 from civ5sim.combat_ai import CallPlanningServices, PlanningState
 from civ5sim.cpv2_agent import CPv2Agent
 from civ5sim.engine import Action

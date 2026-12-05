@@ -1,7 +1,8 @@
 """Progress models for PPO run families."""
 
 from civ5rl.reporting.progress.model import Adapter, Observation, Sample, Stage
-from .common import _evaluation_seconds, _h2h_evaluation_seconds, _phase, _status, _warnings
+from civ5rl.reporting.progress.evaluation import evaluate_stage_seconds, evaluation_timing
+from .common import _phase, _status, _warnings
 
 
 class PPOAdapter(Adapter):
@@ -111,10 +112,13 @@ class TargetBCPPOAdapter(PPOAdapter):
             return observation
         three = experiment.get("three_opponent_evaluation", False)
         primary = experiment.get("primary_cpv2", "cpv2")
-        seconds = _evaluation_seconds(source, purpose, "cp" if three else None)
-        cpv2_seconds = _evaluation_seconds(source, purpose, primary) if three else None
-        legacy_seconds = _evaluation_seconds(source, purpose, "cpv2") if primary != "cpv2" else None
-        h2h_seconds = _h2h_evaluation_seconds(source, purpose) if dual else None
+        timings = {"cp": evaluation_timing(source, purpose, opponent="cp")}
+        if three:
+            timings[primary] = evaluation_timing(source, purpose, opponent=primary)
+            if primary != "cpv2":
+                timings["cpv2"] = evaluation_timing(source, purpose, opponent="cpv2")
+        if dual or three:
+            timings["h2h"] = evaluation_timing(source, purpose, h2h=True)
         points = state.get("development_points", {})
         stopped = bool(state.get("stop_reason"))
         # After an early training stop, future decision milestones are abandoned;
@@ -133,45 +137,22 @@ class TargetBCPPOAdapter(PPOAdapter):
             pending = ["initial", *pending]
         if observation.status == "complete":
             pending = []
-        observation.stages.append(Stage(purpose, len(pending), seconds))
-        if three:
-            observation.stages.append(Stage(f"{primary}_{purpose}", len(pending), cpv2_seconds))
-        if primary != "cpv2":
-            observation.stages.append(Stage(f"cpv2_{purpose}", len(pending), legacy_seconds))
-        if dual:
-            observation.stages.append(Stage(f"h2h_{purpose}", len(pending), h2h_seconds))
+        for opponent, timing in timings.items():
+            if opponent != "h2h" or dual:
+                name = purpose if opponent == "cp" else f"{opponent}_{purpose}"
+                observation.stages.append(Stage(name, len(pending), timing.seconds))
         confirmation = source.read("confirmation.json")
         continuation = state.get("dual_target_continuation")
         if (confirmation is None or (continuation and confirmation.get("attempt") == 1)) and observation.status != "complete":
-            # Two policies on Additional-256. Scale by the actual dev workload.
-            evaluations = source.read("evaluations.json", {}).values()
-            counts = [
-                r.get("runs", {}).get("argmax", {}).get("cp", {}).get("summary", {}).get("matches")
-                for r in evaluations
-                if r.get("purpose") == purpose
-            ]
-            matches = next((n for n in counts if n), None)
-            additional = seconds * 512 / matches if seconds is not None and matches else None
-            observation.stages.append(Stage("additional_256_two_policies", 1, additional, conditional=True))
-            if three:
-                primary_additional = cpv2_seconds * 512 / matches if cpv2_seconds is not None and matches else None
-                observation.stages.append(Stage(f"additional_256_{primary}", 1, primary_additional, conditional=True))
-            if primary != "cpv2":
-                legacy_additional = legacy_seconds * 512 / matches if legacy_seconds is not None and matches else None
-                observation.stages.append(Stage("additional_256_cpv2", 1, legacy_additional, conditional=True))
+            # Bot stages compare two checkpoints; H2H already pairs the two.
+            additional = evaluate_stage_seconds(timings, matches=256)
+            for opponent, seconds in additional.items():
+                name = "two_policies" if opponent == "cp" else opponent
+                observation.stages.append(Stage(f"additional_256_{name}", 1, seconds, conditional=True))
             if continuation:
-                reserve = seconds + cpv2_seconds + h2h_seconds / 2 if None not in (seconds, cpv2_seconds, h2h_seconds) else None
-                observation.stages.append(Stage("reserve_256", 1, reserve, conditional=True))
-            if dual:
-                h2h_evals = source.read("evaluations-h2h.json", {}).values()
-                h2h_counts = [
-                    r.get("summary", {}).get("matches") for r in h2h_evals if r.get("purpose") == purpose
-                ]
-                h2h_matches = next((n for n in h2h_counts if n), None)
-                h2h_additional = (
-                    h2h_seconds * 256 / h2h_matches if h2h_seconds is not None and h2h_matches else None
-                )
-                observation.stages.append(Stage("additional_256_h2h", 1, h2h_additional, conditional=True))
+                reserve = evaluate_stage_seconds(timings, matches=256)
+                seconds = sum(reserve.values()) if None not in reserve.values() else None
+                observation.stages.append(Stage("reserve_256", 1, seconds, conditional=True))
         observation.details["pending_development_points"] = pending
         observation.details["early_gain_required_wins"] = (
             state.get("early_gain_required_wins") if experiment.get("early_gain_enabled", True) else None

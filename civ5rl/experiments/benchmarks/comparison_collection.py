@@ -33,7 +33,7 @@ from civ5rl.experiments.benchmarks.comparison_services import ProcessInferenceEx
 from civ5rl.engine.comparison.worker import MatchTask, match_task
 from civ5rl.engine.comparison.executor import CollectionExecutor
 from civ5rl.engine.comparison.scheduler import Scheduler
-from civ5rl.protocols.comparison_rollout import ALTERNATIVES, REPETITIONS, future_seed, two_stage_label
+from civ5rl.protocols.comparison.rollout import ALTERNATIVES, REPETITIONS, future_seed, two_stage_label
 from civ5rl.experiments.comparison.rollout.collection import KIND as COLLECTION_KIND
 from civ5rl.experiments.comparison.rollout.collection import load_config
 from civ5rl.experiments.comparison.rollout.fit import KIND as FIT_KIND

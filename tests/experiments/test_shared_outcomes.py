@@ -10,7 +10,7 @@ from civ5rl.experiments.evaluation.paired import (
     evaluate_paired_dev512,
     run_chunked_pool,
 )
-from civ5rl.protocols.evaluation_outcomes import (
+from civ5rl.protocols.evaluation.outcomes import (
     CaseKey,
     MatchRow,
     classify_outcome,

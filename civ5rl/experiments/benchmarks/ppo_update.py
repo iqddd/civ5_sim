@@ -15,11 +15,13 @@ import numpy as np
 import torch
 
 from civ5rl.engine.ppo.adam import optimizer_for
-from civ5rl.protocols.ppo_after_target_bc import grouped_optimizer, uses_grouped_adam
+from civ5rl.engine.ppo.grouped_adam import grouped_optimizer
+from civ5rl.protocols.ppo.after_target_bc import uses_grouped_adam
 from civ5rl.engine.ppo.backend import BatchedBackend, spatial_training_graphs_requested
 from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.engine.ppo.core import update
-from civ5rl.engine.ppo.metrics import ADAPTIVE_KL, StepReplay
+from civ5rl.engine.ppo.metrics import StepReplay
+from civ5rl.protocols.ppo.rules import ADAPTIVE_KL
 from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.engine.runtime.telemetry import CompilationClock
 from civ5rl.experiments.imitation.helpers import load_policy

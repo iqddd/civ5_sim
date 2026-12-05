@@ -52,6 +52,56 @@ class ProgressTests(unittest.TestCase):
     def log(self, root, name, rows):
         (root / name).write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 
+    def test_rollout_collection_uses_the_configured_deadline(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config = dict(kind="rl01.rollout_comparison", collection_seconds=180)
+            self.write(root, "phase-budgets/collection.json", {"seconds": 50})
+            result = collect_progress(ArtifactSource(root, config))
+            self.assertEqual(result["budgets"]["collection"]["remaining_seconds"], 130)
+
+    def test_confirmation_scales_each_opponent_and_counts_mirrored_h2h_once(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config = dict(
+                kind="rl01.ppo_after_target_bc",
+                experiment=dict(decisions=100, milestones=[], three_opponent_evaluation=True, primary_cpv2="cpv2.06"),
+                self_play=dict(enabled=True),
+            )
+            self.write(root, "state.json", {"dual_target_continuation": True})
+            self.write(root, "confirmation.json", {"attempt": 1})
+
+            def development(opponent, matches, seconds):
+                return dict(purpose="development", seconds=seconds, runtime="cuda",
+                            runs=dict(argmax={opponent: {"summary": {"matches": matches}}}))
+
+            evaluations = {
+                "cp": development("cp", 128, 30),
+                "primary": development("cpv2.06", 256, 100),
+                "legacy": development("cpv2", 1024, 600),
+                "cached": development("cpv2.06", 64, 10),
+            }
+            self.write(root, "evaluations.json", evaluations)
+            self.write(root, "evaluations-h2h.json", {"h": dict(purpose="development", seconds=160,
+                                                               summary={"matches": 128})})
+            result = collect_progress(ArtifactSource(root, config))
+            timing = {stage["name"]: stage["eta_seconds"] for stage in result["stages"] if stage["conditional"]}
+            self.assertEqual(timing, {
+                "additional_256_two_policies": 120,
+                "additional_256_cpv2.06": 200,
+                "additional_256_cpv2": 300,
+                "additional_256_h2h": 320,
+                "reserve_256": 940,
+            })
+            evaluations.pop("primary")
+            self.write(root, "evaluations.json", evaluations)
+            result = collect_progress(ArtifactSource(root, config))
+            timing = {stage["name"]: stage["eta_seconds"] for stage in result["stages"] if stage["conditional"]}
+            self.assertIsNone(timing["additional_256_cpv2.06"])
+            self.assertIsNone(timing["reserve_256"])
+            self.assertIsNone(result["eta_conditional_seconds"])
+            self.assertEqual(timing["additional_256_cpv2"], 300)
+
     def test_generic_work_units_and_separate_budgets(self):
         observation = Observation("training", "search", "nodes", 100, 210,
                                   samples=[Sample(100, 10), Sample(100, 5)],

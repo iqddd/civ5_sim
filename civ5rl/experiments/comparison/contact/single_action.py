@@ -4,10 +4,12 @@ from functools import partial
 from math import isfinite
 
 from civ5rl.engine.evaluation.executor import EvaluationExecutor, EvaluationRuntime, evaluation_precision
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.execution import binaries, execution_session
-from civ5rl.reporting.contact_single_action import analyse, ordered_rows
+from civ5rl.protocols.comparison.contact_single_action import analyse
+from civ5rl.protocols.comparison.paired import ordered_paired_continuations
+from civ5rl.reporting.reports.comparison.contact_single_action import report
 
 from .branches import single_action_continuation
 
@@ -47,7 +49,7 @@ def run(phase, cfg, out, workers=None):
         eid, side = case["episode_id"], case["learner_side"]
         continuation_path = f"continuations/{eid}.json"
         value_path = f"values/{eid}.json"
-        reference[eid] = ordered_rows(eid, read_json(source / continuation_path), variants=5)
+        reference[eid] = ordered_paired_continuations(eid, read_json(source / continuation_path), variants=5)
         value = read_json(source / value_path)["root"]["M4"]
         if not isfinite(value) or case["opponent"] != "cpv2":
             raise ValueError(f"Invalid reference position {eid}")
@@ -122,11 +124,14 @@ def run(phase, cfg, out, workers=None):
                 out / "precheck.json", dict(positions=len(positions), continuations=32 * done, verified=True)
             )
         else:
-            analyse(out, frozen, reference, results, plan["gate_pp"])
+            positions_result, result = analyse(frozen, reference, results, plan["gate_pp"])
+            write_json(out / "position-results.json", positions_result)
+            write_json(out / "result.json", result)
+            report(out)
 
 
 def validate(eid, rows, old):
-    rows = ordered_rows(eid, rows, variants=4)
+    rows = ordered_paired_continuations(eid, rows, variants=4)
     for new, ref in zip(rows, old[:32], strict=True):
         if new["damage_seed"] != ref["damage_seed"]:
             raise ValueError(f"Recorded damage seed mismatch at {eid}/{new['repetition']}")

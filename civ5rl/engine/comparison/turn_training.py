@@ -33,7 +33,7 @@ from civ5rl.engine.comparison.reference import (
     spatial_history_inputs,
 )
 from civ5rl.engine.comparison.reference import reference_distributions as collect_reference_distributions
-from civ5rl.protocols.comparison_turn import TURN_PAIRS_PER_POSITION
+from civ5rl.protocols.comparison.turn import TURN_PAIRS_PER_POSITION
 from civ5sim.engine import digest
 
 NO_GRAD_HISTORY_BATCH = 64

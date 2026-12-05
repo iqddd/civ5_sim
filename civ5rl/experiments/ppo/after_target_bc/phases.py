@@ -28,14 +28,10 @@ from civ5rl.experiments.ppo.after_target_bc.evaluation import development
 from civ5rl.experiments.ppo.optimization import first_step_observer, run_optimization
 from civ5rl.experiments.ppo.rollout_summary import summarize_rollout
 from civ5rl.experiments.ppo.session import PpoSession
-from civ5rl.protocols.ppo_after_target_bc import (
-    adapts_value,
-    check_counters,
-    record_collection,
-    record_optimization,
-    uses_grouped_adam,
-)
-from civ5rl.protocols.ppo_target_scale import TargetFactory
+from civ5rl.protocols.ppo.after_target_bc import adapts_value, uses_grouped_adam
+from civ5rl.engine.ppo.grouped_adam import check_counters
+from civ5rl.engine.ppo.target_bc_progress import record_collection, record_optimization
+from civ5rl.protocols.ppo.target_scale import TargetFactory
 from civ5rl.provenance.common import write_json
 from civ5rl.provenance.identity import policy_hash
 
@@ -86,6 +82,10 @@ def _step_collect_phase(
     state["collection"] = timing
     state["rollout_summary"] = summary
     artifact = save_rollout(episodes, out / "rollouts", state["rollouts"])
+    if state["rollouts"] == 1 and config["experiment"].get("pilot_reference_rollout"):
+        from civ5rl.engine.ppo.rollout_evidence import first_rollout_comparison
+
+        write_json(out / "first-rollout-comparison.json", first_rollout_comparison(out, config["experiment"]))
     if policy.variant_spec.move_reveal and config["experiment"].get("pilot_only") and state["rollouts"] == 2:
         from shutil import copyfile
         for suffix in ("pt", "json"):

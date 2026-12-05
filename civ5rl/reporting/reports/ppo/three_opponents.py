@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from civ5rl.protocols.three_opponents import bot_run, joint_score, results
+from civ5rl.protocols.evaluation.three_opponents import bot_run, joint_score, results
 from civ5rl.provenance.common import read_json
 from civ5rl.provenance.model_registry import ModelRegistry
 from civ5rl.reporting.core.fmt import fmt_wdl

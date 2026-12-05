@@ -17,7 +17,7 @@ import torch
 from civ5rl.collector import Collector
 from civ5rl.common import configure, read_json, write_json
 from tools.archive._training_control import TrainingControl
-from civ5rl.evaluation import save_training_replay
+from civ5rl.engine.evaluation.training import save_training_replay
 from civ5rl.model import Policy, batch_inputs
 from civ5rl.observation import ObservationEncoder
 from civ5rl.engine.ppo.core import schedule, update
@@ -25,17 +25,12 @@ from civ5rl.resources import ResourceMonitor
 from civ5rl.validation import validate_config
 
 from civ5rl import checkpoint
-from civ5rl.protocols.diagnostic_d1 import load_weights
-from civ5rl.protocols.multishot import (
-    STAGE,
-    InvalidDataset,
-    control_episode,
-    factory,
-    prepare,
-    specification,
-)
-from civ5rl.protocols.multishot_metrics import comparison, gate, summarize, transition
-from civ5rl.provenance import bound_cases, validate_cases
+from civ5rl.experiments.diagnostic.d1 import load_weights
+from civ5rl.protocols.diagnostic.multishot import STAGE, InvalidMultishotSpecification, factory, specification
+from civ5rl.engine.diagnostic.multishot import control_episode
+from civ5rl.experiments.diagnostic.multishot import prepare
+from civ5rl.protocols.diagnostic.multishot_metrics import comparison, gate, summarize, transition
+from civ5rl.protocols.corpus.manifest import bound_cases, validate_cases
 from civ5rl.provenance.common import file_sha256, model_tensor_sha256
 
 
@@ -586,7 +581,7 @@ def run_suite(config, directory, device="cuda", resume=False, prepare_only=False
                 "closed_test_evaluated": False,
             },
         )
-    except InvalidDataset as exc:
+    except InvalidMultishotSpecification as exc:
         write_json(
             directory / "suite-result.json",
             {

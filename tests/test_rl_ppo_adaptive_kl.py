@@ -11,9 +11,10 @@ from tests.ppo_backend_fixture import ScriptedBackend
 from civ5rl.engine.ppo.kl_gates import _AdaptiveKLGate
 from civ5rl.engine.ppo.metrics import UpdateMetrics
 from civ5rl.engine.ppo.core import update
-from civ5rl.engine.ppo.metrics import ADAPTIVE_KL, StepReplay
+from civ5rl.engine.ppo.metrics import StepReplay
+from civ5rl.protocols.ppo.rules import ADAPTIVE_KL
 from civ5rl.engine.ppo.replay_plan import replay_group_specs
-from civ5rl.provenance.audit import verify_ppo_ledger
+from civ5rl.engine.audit.saved_run import verify_ppo_ledger
 from civ5rl.provenance.common import write_json
 from civ5rl.provenance.jsonl import append_jsonl
 from civ5rl.provenance.rng import capture_rng, restore_rng

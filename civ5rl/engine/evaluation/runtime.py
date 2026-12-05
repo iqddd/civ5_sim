@@ -13,7 +13,7 @@ from pathlib import Path
 import psutil
 import torch
 
-from civ5rl.engine.runtime import is_int_at_least
+from civ5rl.protocols.common import is_int_at_least
 from civ5rl.engine.runtime.hardware import cgroup_limits, effective_cpu_budget
 from civ5rl.provenance.common import read_json, write_json
 

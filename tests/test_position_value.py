@@ -1,7 +1,7 @@
 import numpy as np
 
-from civ5rl.protocols.position_value_metrics import decide
-from civ5rl.protocols.position_value import design, estimates, moments
+from civ5rl.protocols.comparison.position_value_metrics import decide
+from civ5rl.protocols.comparison.position_value import design, estimates, moments
 
 
 def test_replicated_noise_and_separate_single_label_errors():
@@ -63,3 +63,42 @@ def test_world_split_and_decision_boundaries():
     assert decide(base, paired)[0] == "B"
     d["ceiling"] = metric(0, -0.01, 0.099)
     assert decide(base, paired)[0] == "low_ceiling"
+
+
+def test_sparse_position_report_keeps_primary_results_unchanged(tmp_path):
+    from civ5rl.protocols.comparison.position_value_metrics import summarize
+    from civ5rl.provenance.common import write_json
+    from civ5rl.reporting.reports.comparison.position_value import report
+
+    rows = [
+        dict(world=1, split="test", stage="V", contact=True, win=[0, 1], y=[0, 1]),
+    ]
+    baseline = summarize(rows, {"M6": np.array([0.5])}, 10, 4)
+    paired = summarize([], {"M6": np.array([]), "M": np.array([])}, 10, 4)
+    decision, noise = decide(baseline, paired)
+    assert baseline["V-D"]["ci975"] == [None, None]
+    assert decision == "unresolved"
+
+    path = tmp_path / "result.json"
+    write_json(path, dict(scope="combined", baseline=baseline, paired=paired,
+                          decision=decision, small_data_noise=noise))
+    write_json(tmp_path / "status.json", {"outcome": "evaluated"})
+    primary = path.read_bytes()
+    report(tmp_path)
+    assert "не определено" in (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert path.read_bytes() == primary
+
+
+def test_named_prediction_moments_use_the_declared_order():
+    from civ5rl.protocols.comparison.position_value_metrics import summarize
+
+    rows = [
+        dict(world=i, split="test", stage="D1", contact=True, win=[p, p], y=[p, p])
+        for i, p in enumerate((0.2, 0.35, 0.65, 0.8))
+    ]
+    means = np.array([row["y"][0] for row in rows])
+    m6, probe = means + 0.3, means + 0.05
+    forward = summarize(rows, {"M6": m6, "M": probe}, 50, 81)
+    reversed_order = summarize(rows, {"M": probe, "M6": m6}, 50, 81)
+    assert forward == reversed_order
+    assert forward["D"]["M"]["point"] > forward["D"]["M6"]["point"]

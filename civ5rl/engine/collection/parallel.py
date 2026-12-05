@@ -17,7 +17,7 @@ import traceback
 from civ5rl.engine.collection.collector import Collector
 from civ5rl.engine.collection.episode_transport import read_episode, write_episode
 from civ5rl.engine.runtime.budget import deadline_reached
-from civ5rl.provenance import validate_cases
+from civ5rl.protocols.corpus.manifest import validate_cases
 from civ5rl.provenance.common import configure
 
 

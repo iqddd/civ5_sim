@@ -9,13 +9,19 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from civ5rl.protocols.evaluation_bootstrap import clustered_paired_bootstrap
-from civ5rl.provenance.audit import (
+from civ5rl.protocols.evaluation.bootstrap import clustered_paired_bootstrap
+from civ5rl.provenance.artifact_hashes import write_artifact_hashes
+from civ5rl.engine.audit.saved_run import (
     verify_checkpoint_chain,
     verify_ppo_ledger,
-    write_artifact_hashes,
 )
-from civ5rl.protocols.evaluation_outcomes import CaseKey, EvaluationPlan, LoadedMatch, eval_wdl_summary, load_eval_rows
+from civ5rl.protocols.evaluation.outcomes import (
+    CaseKey,
+    EvaluationPlan,
+    LoadedMatch,
+    eval_wdl_summary,
+    load_eval_rows,
+)
 from civ5sim.engine import digest
 
 
@@ -229,7 +235,7 @@ class AuditTests(unittest.TestCase):
             verify_checkpoint_chain(tmp_path)
 
     def test_hashing_skips_live_lock_and_derived_transients(self):
-        from civ5rl.engine.runtime.control import RunLock
+        from civ5rl.provenance.lock import RunLock
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

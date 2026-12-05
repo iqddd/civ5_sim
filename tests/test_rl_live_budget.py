@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from civ5rl.engine.runtime.budget import ActiveBudget, deadline_reached
-from civ5rl.engine.runtime.control import RunLock
+from civ5rl.provenance.lock import RunLock
 from civ5rl.provenance.common import read_json, write_json
 from civ5rl.engine.runtime.budget import extend_budget
 

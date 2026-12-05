@@ -3,7 +3,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from civ5rl.protocols.diagnostic import shot_damage_bounds
+from civ5rl.engine.diagnostic.runtime import shot_damage_bounds
 from civ5rl.provenance.migration import validate_pipeline_migration
 
 
@@ -17,7 +17,7 @@ class ProtocolCleanupTests(unittest.TestCase):
             return -1 if roll == 1200 else 2 + roll % 7
 
         with patch(
-            "civ5rl.protocols.diagnostic.native.library",
+            "civ5rl.engine.diagnostic.runtime.native.library",
             return_value=SimpleNamespace(sim_damage=damage),
         ):
             self.assertEqual(
@@ -30,7 +30,7 @@ class ProtocolCleanupTests(unittest.TestCase):
         self.assertEqual(rolls, [1200, *range(1200)])
         with (
             patch(
-                "civ5rl.protocols.diagnostic.native.library",
+                "civ5rl.engine.diagnostic.runtime.native.library",
                 return_value=SimpleNamespace(sim_damage=lambda *args: 0),
             ),
             self.assertRaisesRegex(ValueError, "changed"),

@@ -3,8 +3,8 @@ import unittest
 import torch
 
 from civ5rl.core.model import Policy
-from civ5rl.experiments.memory_capacity_models import ArmyMemory
-from civ5rl.protocols import three_opponents as gates
+from civ5rl.engine.analysis.memory_capacity import ArmyMemory
+from civ5rl.protocols.evaluation import three_opponents as gates
 
 
 class MapPoolTests(unittest.TestCase):

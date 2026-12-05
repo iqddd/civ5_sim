@@ -17,12 +17,8 @@ from civ5rl.engine.imitation.core import (
     encode_demonstration,
     label_minibatches,
 )
-from civ5rl.protocols.imitation import (
-    RecordingCP,
-    make_case,
-    prepare_manifest,
-    search_config,
-)
+from civ5rl.engine.imitation.matches import RecordingCP
+from civ5rl.protocols.imitation.design import make_case, prepare_manifest, search_config
 from civ5rl.provenance.common import configure, read_json
 from civ5sim import Action, Battle
 from civ5sim.cp_agent import CPAgent

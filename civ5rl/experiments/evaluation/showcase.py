@@ -11,10 +11,10 @@ from typing import Any
 from civ5rl.engine.evaluation.matches import run_saved_match
 from civ5rl.engine.evaluation.proxy import evaluation_agent
 from civ5rl.engine.evaluation.replay import verify_replay
-from civ5rl.protocols.imitation import search_config
-from civ5rl.protocols.turn_reset import mode
+from civ5rl.protocols.imitation.design import search_config
+from civ5rl.protocols.corpus.turn_reset import mode
 from civ5rl.provenance.common import configure, file_sha256, read_json, write_json
-from civ5rl.protocols.evaluation_outcomes import classify_outcome
+from civ5rl.protocols.evaluation.outcomes import classify_outcome
 from civ5rl.reporting.core.fmt import fmt_wdl
 from civ5sim.combat_ai import LIBRARY_PATH, Planner
 from civ5sim.cp_agent import CPAgent

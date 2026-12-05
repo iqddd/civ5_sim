@@ -14,7 +14,7 @@ from civ5rl.engine.ppo.cache import RolloutCache
 from civ5rl.engine.ppo.replay import measure_replay, ppo_replay_forward
 from civ5rl.engine.ppo.core import update
 from civ5rl.engine.ppo.storage import save_rollout
-from civ5rl.engine.runtime import is_int_at_least
+from civ5rl.protocols.common import is_int_at_least
 from civ5rl.engine.runtime.telemetry import CompilationClock
 from civ5rl.provenance.common import file_sha256
 from civ5rl.provenance.rng import capture_rng, restore_rng

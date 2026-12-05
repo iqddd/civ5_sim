@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 import torch
 
-from civ5rl.engine.runtime.control import is_active
+from civ5rl.provenance.lock import is_active
 from civ5rl.engine.ppo.metrics import critic_statistics
 from civ5rl.engine.ppo.critic import (
     behavior_digest,

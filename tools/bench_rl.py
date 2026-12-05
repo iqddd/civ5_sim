@@ -137,7 +137,7 @@ def full_cycle(args, parser, config, inputs):
     from civ5rl.engine.runtime.telemetry import ResourceMonitor
     from civ5rl.experiments.benchmarks.ppo import run_full_cycle_benchmark
     from civ5rl.experiments.imitation.helpers import load_policy
-    from civ5rl.provenance import bound_cases, case_manifest
+    from civ5rl.protocols.corpus.manifest import bound_cases, case_manifest
     from civ5rl.provenance.common import configure, write_json
     from civ5rl.provenance.rng import restore_rng
     from civ5sim.engine import digest

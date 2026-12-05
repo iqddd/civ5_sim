@@ -8,6 +8,7 @@ from typing import Any
 from civ5rl.engine.runtime.telemetry_analysis import analyze_telemetry, summarize_performance
 from civ5rl.provenance.common import write_json
 from civ5rl.reporting.core.fmt import fmt_num
+from civ5rl.reporting.core.markdown import MarkdownReport
 
 
 LONG_NVML_PHASE_SECONDS = 600
@@ -40,32 +41,36 @@ def write_ppo_gpu_analysis(out: Path) -> dict[str, Any] | None:
 
 
 def performance_markdown(result):
-    lines = [
+    lines = MarkdownReport([
         f"Performance: {result['selected_cycles']} / {result['total_completed_cycles']} completed cycles",
         f"Rollouts: {result['rollout_ids']}",
         f"Phase boundaries: {result['phase_boundaries']}; GPU: NVML, time weighted.",
         "",
-        "| Timer | N | Mean, s | Median, s | Min, s | Max, s |",
-        "|---|---:|---:|---:|---:|---:|",
-    ]
-    for name, stats in result["timings"].items():
-        if stats:
-            values = " | ".join(fmt_num(stats[f"{key}_seconds"]) for key in ("mean", "median", "min", "max"))
-            lines.append(f"| {name} | {stats['count']} | {values} |")
-    lines += [
-        "",
-        "| Phase | Cycles | Mean/cycle, s | Total, s | GPU Core Load, % | NVML coverage, % |",
-        "|---|---:|---:|---:|---:|---:|",
-    ]
-    for name, item in result["phases"].items():
-        coverage = item["nvml_coverage_fraction"]
-        lines.append(
-            f"| {name} | {item['cycle_count']} | {fmt_num(item['per_cycle_seconds']['mean_seconds'])} | "
-            f"{fmt_num(item['seconds'])} | {fmt_num(item['gpu_core_load_percent_mean'])} | "
-            f"{fmt_num(100 * coverage if coverage is not None else None)} |"
-        )
-    lines += ["", *result["notes"], ""]
-    return "\n".join(lines)
+    ])
+    lines.table(
+        ("Timer", "N", "Mean, s", "Median, s", "Min, s", "Max, s"),
+        ("left", *("right",) * 5),
+        ((name, stats["count"], *(fmt_num(stats[f"{key}_seconds"]) for key in ("mean", "median", "min", "max")))
+         for name, stats in result["timings"].items() if stats),
+    )
+    lines.append("")
+
+    def phases():
+        for name, item in result["phases"].items():
+            coverage = item["nvml_coverage_fraction"]
+            yield (
+                name, item["cycle_count"], fmt_num(item["per_cycle_seconds"]["mean_seconds"]),
+                fmt_num(item["seconds"]), fmt_num(item["gpu_core_load_percent_mean"]),
+                fmt_num(100 * coverage if coverage is not None else None),
+            )
+
+    lines.table(
+        ("Phase", "Cycles", "Mean/cycle, s", "Total, s", "GPU Core Load, %", "NVML coverage, %"),
+        ("left", *("right",) * 5),
+        phases(),
+    )
+    lines.extend(("", *result["notes"], ""))
+    return lines.render(trailing_newline=False)
 
 
 def load_performance_reports(out: Path) -> dict[str, dict[str, Any]]:

@@ -7,7 +7,7 @@ from pathlib import Path
 from time import perf_counter
 
 from civ5rl.engine.evaluation.proxy import evaluation_agent
-from civ5rl.protocols.imitation import search_config
+from civ5rl.protocols.imitation.design import search_config
 from civ5rl.provenance.common import write_json
 from civ5sim import MatchConfig
 from civ5sim.agents import CPV2_VARIANTS, load_agent

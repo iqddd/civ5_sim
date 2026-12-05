@@ -52,8 +52,8 @@ def main(argv=None):
     config = load_config(ROOT / args.config)
     kind = config.get("kind")
     if args.phase.startswith("flank-queue-"):
-        from civ5rl.engine.runtime.control import RunLock
-        from civ5rl.experiments import flank_queue
+        from civ5rl.provenance.lock import RunLock
+        from civ5rl.experiments.flank import queue as flank_queue
 
         out = (args.out or ROOT / "artifacts/rl/m6-flank-queue").resolve()
         workers = args.evaluation_workers or 4
@@ -67,22 +67,22 @@ def main(argv=None):
             elif args.phase == "flank-queue-select":
                 result = flank_queue.select(out, workers)
             else:
-                from civ5rl.experiments.flank_queue_battles import run
+                from civ5rl.experiments.flank.queue_battles import run
                 result = run(args.phase, config, out, args.device, workers, args.describe_partial)
         print(json.dumps(result, indent=2))
         return
     if args.phase == "flank-memory-terrain":
         if args.flank_manifest is None or args.out is None:
             parser.error("flank-memory-terrain requires --flank-manifest and --out")
-        from civ5rl.engine.runtime.control import RunLock
-        from civ5rl.experiments.flank_terrain import run
+        from civ5rl.provenance.lock import RunLock
+        from civ5rl.experiments.flank.terrain import run
         with RunLock(args.out):
             result = run(args.flank_manifest, args.out, args.evaluation_workers or 1)
         print(json.dumps(result, indent=2))
         return
     if args.phase in ("flank-memory-witness", "flank-memory-prepare", "flank-memory-play"):
-        from civ5rl.engine.runtime.control import RunLock
-        from civ5rl.experiments.flank_series import run
+        from civ5rl.provenance.lock import RunLock
+        from civ5rl.experiments.flank.series import run
         out = args.out or ROOT / "artifacts/rl/m6-flank-intervention"
         with RunLock(out):
             result = run(args.phase.removeprefix("flank-memory-"), args.flank_split, config, out,
@@ -90,30 +90,30 @@ def main(argv=None):
         print(json.dumps(result, indent=2))
         return
     if args.phase == "flank-memory-pilot":
-        from civ5rl.engine.runtime.control import RunLock
-        from civ5rl.experiments.flank_pilot import run
+        from civ5rl.provenance.lock import RunLock
+        from civ5rl.experiments.flank.pilot import run
         out = args.out or ROOT / "artifacts/rl/m6-flank-memory-pilot"
         with RunLock(out):
             print(json.dumps(run(config, out, args.device), indent=2))
         return
     if args.phase.startswith("turn-record-"):
-        from civ5rl.engine.runtime.control import RunLock
-        from civ5rl.experiments.turn_record import run
+        from civ5rl.provenance.lock import RunLock
+        from civ5rl.experiments.turn_record.run import run
         out = args.out or ROOT / config["output"]
         with RunLock(out):
             result = run(args.phase.removeprefix("turn-record-"), config, out, args.device, args.game,
                          args.evaluation_workers)
             if args.phase == "turn-record-confirm":
-                from civ5rl.experiments.turn_record_score import write_report
+                from civ5rl.reporting.reports.probes.turn_record import write_report
                 write_report(out, result)
         print(json.dumps(result, indent=2, allow_nan=False))
         return
     if args.phase.startswith("enemy-trace-"):
-        from civ5rl.experiments.enemy_trace_probe import prepare, finish
+        from civ5rl.experiments.architecture_probes.enemy_trace import prepare, finish
         if args.phase == "enemy-trace-prepare":
             result = prepare(config)
         elif args.phase == "enemy-trace-calibrate":
-            from civ5rl.experiments.enemy_trace_calibration import calibrate
+            from civ5rl.experiments.architecture_probes.enemy_trace_calibration import calibrate
             if args.out is None:
                 parser.error("enemy-trace-calibrate requires --out for the calibration measurement")
             result = calibrate(config, args.device, args.out)
@@ -122,7 +122,7 @@ def main(argv=None):
         print(json.dumps(result, indent=2, allow_nan=False))
         return
     if args.phase == "move-reveal-pilot":
-        from civ5rl.experiments.move_reveal import run
+        from civ5rl.experiments.architecture_probes.move_reveal import run
         result = run(config, args.out or ROOT / config["output"], args.device, args.evaluation_workers)
         print(json.dumps(result, indent=2, allow_nan=False))
         return
@@ -143,7 +143,7 @@ def main(argv=None):
         print(json.dumps(prepare(config, args.game), indent=2))
         return
     if args.phase in ("cell-memory-precheck", "cell-memory-pilot"):
-        from civ5rl.experiments.cell_memory_pilot import prepare, finish
+        from civ5rl.experiments.architecture_probes.cell_memory import prepare, finish
         if args.phase == "cell-memory-precheck":
             result = prepare(config)
         else:
@@ -153,7 +153,7 @@ def main(argv=None):
     if args.phase in ("map-pool-precheck", "map-pool-pilot"):
         if not config["experiment"].get("map_pool_probe"):
             parser.error("A fixed map_pool pilot probe is required")
-        from civ5rl.experiments.map_pool_pilot import prepare, finish
+        from civ5rl.experiments.architecture_probes.map_pool import prepare, finish
         if args.phase == "map-pool-precheck":
             result = prepare(config, args.device)
             print(json.dumps(result["reference"]["uniform"], indent=2))
@@ -164,7 +164,7 @@ def main(argv=None):
     if args.phase == "map-pool-diagnostics":
         if not config["experiment"].get("matched_control") or args.milestone is None:
             parser.error("map-pool-diagnostics requires a matched control and --milestone")
-        from civ5rl.experiments.map_pool_diagnostics import measure
+        from civ5rl.experiments.architecture_probes.map_pool_diagnostics import measure
         print(json.dumps(measure(config, args.out or ROOT / config["output"], args.milestone, args.device),
                          indent=2, allow_nan=False))
         return
@@ -196,21 +196,21 @@ def main(argv=None):
         parser.error("--runtime-config/--max-updates/--out apply only to PPO after target BC")
     name = modules[kind]
     if name != "after_imitation":
-        protocol = importlib.import_module("civ5rl.protocols.ppo_" + name)
+        protocol = importlib.import_module(f"civ5rl.protocols.ppo.{name}")
         if not (name == "after_target_bc" and args.phase == "report"):
             config = protocol.load_config(ROOT / args.config)
     if args.phase in ("prepare-carrier", "pilot-report", "pilot-budget"):
         if not config.get("experiment", {}).get("three_opponent_evaluation") or args.out is None:
             parser.error("CPv2 pilot tools require the CPv2 configuration and --out")
         from civ5rl.experiments.benchmarks.ppo_carrier import prepare_carrier
-        from civ5rl.reporting.reports.ppo.pilot import pilot_report, stage2_budget
+        from civ5rl.experiments.ppo.pilot_evidence import evaluate_pilot_evidence, stage2_budget
 
         if args.phase == "prepare-carrier":
             result = prepare_carrier(config, args.out)
         elif args.phase == "pilot-budget":
             result = stage2_budget(args.out, ROOT / args.config, config)
         else:
-            result = pilot_report(args.out)
+            result = evaluate_pilot_evidence(args.out)
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return
     if args.diagnostic_cpv2 or args.continue_after_dual_target:
