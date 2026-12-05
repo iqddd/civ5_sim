@@ -27,7 +27,7 @@ def lateral(board, layout, tile):
     return dx * (r - b) - dy * (q - a)
 
 
-def template(board, seed, index):
+def candidates(board, seed, index):
     layout = geometry(board, seed, index)
     if layout is None:
         return None
@@ -48,17 +48,18 @@ def template(board, seed, index):
         choices = [(a, b) for a, b in combinations(rim, 2) if distance(board, a, b) == 1]
         if not choices:
             return None
-        groups.append(list(rng.choice(choices)))
-    return dict(layout, archers=groups, archer_hp=(55, 75, 90, 100)[index % 4],
-                route=[v, s, "end", v, "end"], after_reply=2)
+        rng.shuffle(choices)
+        groups.append([list(pair) for pair in choices])
+    return dict(layout, archer_hp=(20, 45, 70, 90)[index % 4],
+                route=[v, s, "end", v, "end"], after_reply=2), groups
 
 
-def arm(layout, flank, board):
+def arm(layout, flank, board, *, construction=False):
     with DecisionEnv(spec(layout, flank, board)) as env:
         env.attack_preview = True
         frame, legal, proof, state = prefix(env, layout, flank, float("inf"))
         obs = state["observation"]
-        origins = set(sum(layout["archers"], []))
+        origins = set(layout["archers"][flank] if construction else sum(layout["archers"], []))
         occupied = {u["tile"] for u in obs["units"]}
         if any(not obs["visibility"][i] or i in occupied for i in origins):
             raise Rejected("old_cells_not_cleared")
@@ -68,14 +69,22 @@ def arm(layout, flank, board):
             raise Rejected("group_crossed_axis")
         if len(proof["public"]) != len(layout["route"]) + 1:
             raise Rejected("additional_forced_command")
-        # Match the entire schedule, including HP, which also matches each
-        # archer's last observation and presence on both end-turn snapshots.
-        schedule = []
+        # Compare last sightings on the public decision clock and the actual
+        # two archived frames. Repeated observations of unchanged HP are one value.
+        hp = {2: [], 3: []}
+        last = {}
+        snapshots = []
         last_tiles = {}
-        for step in proof["public"]:
+        for index, step in enumerate(proof["public"]):
             observation = step["observation"]
             enemies = [u for u in observation["units"] if u["side"] == 1]
-            schedule.append((observation["turn"], sorted((u["id"], u["hp"]) for u in enemies)))
+            visible = sorted((u["id"], u["hp"]) for u in enemies)
+            for uid, value in visible:
+                last[uid] = (observation["turn"], index)
+                if hp[uid][-1:] != [value]:
+                    hp[uid].append(value)
+            if index < len(layout["route"]) and layout["route"][index] == "end":
+                snapshots.append(visible)
             last_tiles.update({u["id"]: u["tile"] for u in enemies})
         if frame.cells[:, TILE["contact_count"]].any() or any(
             not obs["visibility"][i] or i in occupied for i in last_tiles.values()
@@ -83,7 +92,7 @@ def arm(layout, flank, board):
             raise Rejected("last_contact_not_cleared")
         if not proof["slots"]:
             raise Rejected("no_group_snapshot")
-        return frame, legal, proof, schedule
+        return frame, legal, proof, (last, hp, snapshots[-2:])
 
 
 def qualify(layout, board):
@@ -105,6 +114,34 @@ def qualify(layout, board):
     return "eligible", [digest(a[2]) for a in (left, right)]
 
 
+def construct_development(base, groups, board):
+    # Each flank has an ordinary CP prefix. Match independent single-flank
+    # candidates only on development, then audit the complete candidate again.
+    by_flank = []
+    for flank in (0, 1):
+        pool = {}
+        for group in groups[flank]:
+            locations = [groups[0][0], groups[1][0]]
+            locations[flank] = group
+            try:
+                _, legal, proof, timing = arm(dict(base, archers=locations), flank, board, construction=True)
+            except Rejected:
+                continue
+            key = digest([proof["tensors"], proof["public"][-1]["legal"], timing, proof["slots"]])
+            pool.setdefault(key, []).append(group)
+        by_flank.append(pool)
+        if not pool:
+            return None
+    for key, left in by_flank[0].items():
+        for a in left:
+            for b in by_flank[1].get(key, []):
+                layout = dict(base, archers=[a, b])
+                reason, proofs = qualify(layout, board)
+                if proofs:
+                    return layout, proofs
+    return None
+
+
 def map_plan():
     maps = read_json(ROOT / "artifacts/rl/corpus/manifest.json")["maps"]
     maps = [m for m in maps if m["split"] == "train" and m["size"] == 12]
@@ -119,7 +156,7 @@ def map_plan():
 
 
 def search_world(work):
-    world, entries, limit, required = work
+    world, entries, limit, required, development = work
     boards = []
     for entry in entries:
         if file_sha256(ROOT / entry["path"]) != entry["sha256"]:
@@ -129,8 +166,19 @@ def search_world(work):
     for index in range(limit):
         slot = index % len(entries)
         seed = SEED + world * 4096 + index
-        layout = template(boards[slot], seed, index)
-        reason, proofs = qualify(layout, boards[slot])
+        options = candidates(boards[slot], seed, index)
+        layout, proofs, reason = None, None, "no_template"
+        if options:
+            base, groups = options
+            if development:
+                constructed = construct_development(base, groups, boards[slot])
+                reason = "no_matching_arms"
+                if constructed:
+                    layout, proofs = constructed
+                    reason = "eligible"
+            else:
+                layout = dict(base, archers=[side[0] for side in groups])
+                reason, proofs = qualify(layout, boards[slot])
         counts[reason] += 1
         if proofs:
             rng = random.Random(f"flank-damage-v1/{world}/{index}")

@@ -28,7 +28,7 @@ def prepare(out, split, workers):
         if cached.exists():
             records.append(read_json(cached))
         else:
-            jobs.append((world, plan["maps"][str(world)], plan[split + "_limit"], 2))
+            jobs.append((world, plan["maps"][str(world)], plan[split + "_limit"], 2, split == "development"))
     if jobs:
         with ProcessPoolExecutor(max_workers=workers) as pool:
             from concurrent.futures import as_completed
