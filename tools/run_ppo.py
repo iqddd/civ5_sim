@@ -23,11 +23,12 @@ def main(argv=None):
                                           "map-history-worlds", "map-history-precheck", "map-history-battles", "move-reveal-pilot",
                                           "enemy-trace-calibrate", "enemy-trace-prepare", "enemy-trace-pilot",
                                           "turn-record-prepare", "turn-record-fit", "turn-record-confirm",
-                                          "flank-memory-pilot"))
+                                          "flank-memory-pilot", "flank-memory-witness", "flank-memory-prepare", "flank-memory-play"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--max-updates", type=int)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--flank-split", choices=("development", "independent"), default="development")
     parser.add_argument("--game", type=Path)
     parser.add_argument("--milestone", type=int, choices=(2097152, 4194304))
     parser.add_argument("--runtime-config", type=Path)
@@ -42,6 +43,15 @@ def main(argv=None):
 
     config = load_config(ROOT / args.config)
     kind = config.get("kind")
+    if args.phase in ("flank-memory-witness", "flank-memory-prepare", "flank-memory-play"):
+        from civ5rl.engine.runtime.control import RunLock
+        from civ5rl.experiments.flank_series import run
+        out = args.out or ROOT / "artifacts/rl/m6-flank-intervention"
+        with RunLock(out):
+            result = run(args.phase.removeprefix("flank-memory-"), args.flank_split, config, out,
+                         args.device, args.evaluation_workers or 1)
+        print(json.dumps(result, indent=2))
+        return
     if args.phase == "flank-memory-pilot":
         from civ5rl.engine.runtime.control import RunLock
         from civ5rl.experiments.flank_pilot import run
