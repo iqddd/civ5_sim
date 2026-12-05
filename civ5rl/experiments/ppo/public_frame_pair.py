@@ -15,7 +15,7 @@ from civ5rl.engine.analysis.policy import load_policy
 from civ5rl.experiments.flank.intervention import factual, play
 from civ5rl.experiments.flank.layouts import spec
 from civ5rl.experiments.flank.pilot import first_difference
-from civ5rl.experiments.ppo.public_frame import freeze
+from civ5rl.experiments.ppo.public_frame import freeze, verify_saved_pilot
 from civ5rl.protocols.evaluation.comparison_stats import paired_delta_pp
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.jsonl import read_jsonl
@@ -82,6 +82,29 @@ def locked(path, value):
     if path.exists() and read_json(path) != value:
         raise ValueError(f"Frozen comparison differs: {path}")
     write_json(path, value)
+
+
+def pilot_budget():
+    arms = {}
+    for arm in ("control", "candidate"):
+        config = load_config(ROOT / f"configs/rl-ppo-gru-public-frame-pilot-{arm}.json")
+        out = ROOT / config["output"]
+        verified = verify_saved_pilot(out, config)
+        first, _, final = read_jsonl(out / "updates.jsonl")
+        rate = ((final["total_decisions"] - first["total_decisions"])
+                / (final["active_seconds"] - first["active_seconds"]))
+        forecast = first["active_seconds"] + (2**21 - first["total_decisions"]) / rate
+        result = read_json(out / "pilot-result.json")
+        arms[arm] = {**verified, "decisions": result["decisions"], "active_seconds": result["active_seconds"],
+                     "r2_r3_decisions_per_second": rate, "seconds_2Mi_warmup_once": forecast,
+                     "seconds_2Mi_all_rollout_rate": result["estimated_seconds_2Mi"]}
+    if arms["candidate"]["initial_state_sha256"] != arms["control"]["initial_state_sha256"]:
+        raise ValueError("The initial checkpoints of the paired pilots differ")
+    summary = {"arms": arms,
+               "pair_seconds_warmup_once": sum(a["seconds_2Mi_warmup_once"] for a in arms.values()),
+               "pair_seconds_all_rollout_rate": sum(a["seconds_2Mi_all_rollout_rate"] for a in arms.values())}
+    write_json(ROOT / "artifacts/rl/ppo-gru-public-frame-pilot/budget.json", summary)
+    return summary
 
 
 def run(stage, device):
@@ -152,7 +175,10 @@ def run(stage, device):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("seed1", "seed2"))
+    parser.add_argument("stage", choices=("pilot", "seed1", "seed2"))
     parser.add_argument("--device", default="cpu")
     args = parser.parse_args()
-    run(args.stage, args.device)
+    if args.stage == "pilot":
+        print(pilot_budget())
+    else:
+        run(args.stage, args.device)
