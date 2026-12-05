@@ -23,12 +23,15 @@ def main(argv=None):
                                           "map-history-worlds", "map-history-precheck", "map-history-battles", "move-reveal-pilot",
                                           "enemy-trace-calibrate", "enemy-trace-prepare", "enemy-trace-pilot",
                                           "turn-record-prepare", "turn-record-fit", "turn-record-confirm",
-                                          "flank-memory-pilot", "flank-memory-witness", "flank-memory-prepare", "flank-memory-play"))
+                                          "flank-memory-pilot", "flank-memory-witness", "flank-memory-prepare", "flank-memory-play",
+                                          "flank-memory-terrain", "flank-queue-reference", "flank-queue-freeze",
+                                          "flank-queue-select", "flank-queue-choices", "flank-queue-battles"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--max-updates", type=int)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--flank-split", choices=("development", "independent"), default="development")
+    parser.add_argument("--flank-manifest", type=Path)
     parser.add_argument("--game", type=Path)
     parser.add_argument("--milestone", type=int, choices=(2097152, 4194304))
     parser.add_argument("--runtime-config", type=Path)
@@ -43,6 +46,35 @@ def main(argv=None):
 
     config = load_config(ROOT / args.config)
     kind = config.get("kind")
+    if args.phase.startswith("flank-queue-"):
+        from civ5rl.engine.runtime.control import RunLock
+        from civ5rl.experiments import flank_queue
+
+        out = (args.out or ROOT / "artifacts/rl/m6-flank-queue").resolve()
+        workers = args.evaluation_workers or 4
+        with RunLock(out):
+            if args.phase == "flank-queue-reference":
+                result = flank_queue.reference(config, out)
+            elif args.phase == "flank-queue-freeze":
+                if args.game is None:
+                    parser.error("flank-queue-freeze requires --game")
+                result = flank_queue.freeze(config, args.game, out, workers)
+            elif args.phase == "flank-queue-select":
+                result = flank_queue.select(out, workers)
+            else:
+                from civ5rl.experiments.flank_queue_battles import run
+                result = run(args.phase, config, out, args.device, workers)
+        print(json.dumps(result, indent=2))
+        return
+    if args.phase == "flank-memory-terrain":
+        if args.flank_manifest is None or args.out is None:
+            parser.error("flank-memory-terrain requires --flank-manifest and --out")
+        from civ5rl.engine.runtime.control import RunLock
+        from civ5rl.experiments.flank_terrain import run
+        with RunLock(args.out):
+            result = run(args.flank_manifest, args.out, args.evaluation_workers or 1)
+        print(json.dumps(result, indent=2))
+        return
     if args.phase in ("flank-memory-witness", "flank-memory-prepare", "flank-memory-play"):
         from civ5rl.engine.runtime.control import RunLock
         from civ5rl.experiments.flank_series import run
