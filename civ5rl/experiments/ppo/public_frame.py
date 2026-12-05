@@ -61,7 +61,7 @@ def freeze(config, plan):
 
 
 @torch.no_grad()
-def initial_checks(config, item):
+def initial_checks(config, item, initial_checkpoint=None):
     from civ5rl.core.agent import RLAgent
 
     seed = config["seed"]
@@ -69,9 +69,11 @@ def initial_checks(config, item):
     control = Policy(CONTROL).eval()
     configure(seed, "cpu")
     candidate = Policy(CANDIDATE).eval()
+    saved = torch.load(initial_checkpoint, weights_only=False, map_location="cpu") if initial_checkpoint else None
     initial = hashlib.sha256()
     for name, weight in control.state_dict().items():
-        if not torch.equal(weight, candidate.state_dict()[name]):
+        if (not torch.equal(weight, candidate.state_dict()[name])
+                or saved is not None and not torch.equal(weight, saved["model"][name])):
             raise ValueError(f"Initial weights differ: {name}")
         initial.update(name.encode())
         initial.update(weight.numpy().tobytes())
@@ -129,6 +131,19 @@ def pilot_metrics(out, config):
             "estimated_seconds_2Mi": 2**21 * state["active_seconds"] / state["decisions"]}
 
 
+def verify_pilot_pair(config):
+    results = [read_json(ROOT / f"artifacts/rl/ppo-gru-public-frame-pilot-{arm}/pilot-result.json")
+               for arm in ("control", "candidate")]
+    if ([row["variant"] for row in results] != [CONTROL, CANDIDATE]
+        or results[0]["initial_state_sha256"] != results[1]["initial_state_sha256"]
+        or any(len(row["rollouts"]) != 3 or row["seed"] != 31001 for row in results)):
+        raise ValueError("Both matched R3 pilot results are required")
+    if config["seed"] == 31003:
+        first = read_json(ROOT / "artifacts/rl/ppo-gru-public-frame-seed1-comparison/dev.json")
+        if not first["repeat_gate"]:
+            raise ValueError("First pair did not meet the predeclared replication criterion")
+
+
 def run_arm(config, out, phase, device, runtime_path, max_updates):
     from civ5rl.experiments.ppo.after_target_bc.initialization import initialize
     from civ5rl.experiments.ppo.after_target_bc.training import train
@@ -141,6 +156,8 @@ def run_arm(config, out, phase, device, runtime_path, max_updates):
     with experiment_run_guard(out, phase=phase, session=evaluation_session):
         if phase == "resume":
             (out / "pause.request").unlink(missing_ok=True)
+        if not (out / "run.json").exists() and phase in ("report", "evaluate"):
+            raise ValueError("Cold-start results have not been generated")
         if not (out / "run.json").exists():
             initialize(config, out)
         if read_json(out / "run.json")["config"] != config:
@@ -148,7 +165,7 @@ def run_arm(config, out, phase, device, runtime_path, max_updates):
         plan = read_json(out / "manifest.json")
         rows = freeze(config, plan)
         if not (out / "initial-checks.json").exists():
-            write_json(out / "initial-checks.json", initial_checks(config, rows[0]))
+            write_json(out / "initial-checks.json", initial_checks(config, rows[0], out / "checkpoints/initial.pt"))
         if phase in ("run", "train", "resume"):
             write_json(out / "status.json", {"status": "training"})
             train(config, plan, out, device, runtime_path=runtime_path, max_updates=limit or max_updates)

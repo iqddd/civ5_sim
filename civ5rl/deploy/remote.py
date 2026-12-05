@@ -303,6 +303,11 @@ def stage_inputs(
         selection = experiment["flank_selection"]
         names.append(selection)
         names.extend(row["map"] for row in _read(root / selection)["pairs"])
+        if not experiment["cold_pilot_rollouts"]:
+            names.extend(f"artifacts/rl/ppo-gru-public-frame-pilot-{arm}/pilot-result.json"
+                         for arm in ("control", "candidate"))
+            if cfg["seed"] == 31003:
+                names.append("artifacts/rl/ppo-gru-public-frame-seed1-comparison/dev.json")
     if experiment.get("evaluation_manifest"):
         names.append(experiment["evaluation_manifest"])
     if experiment.get("parent_final_state"):

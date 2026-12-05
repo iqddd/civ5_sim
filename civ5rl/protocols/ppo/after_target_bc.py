@@ -72,6 +72,12 @@ def configure_pilot_namespaces(config):
 
 def require_stage2_budget(config):
     experiment = config["experiment"]
+    if experiment["initial_value"] == "random":
+        from civ5rl.experiments.ppo.public_frame import verify_pilot_pair
+
+        if not experiment["cold_pilot_rollouts"]:
+            verify_pilot_pair(config)
+        return
     if experiment.get("primary_cpv2") != "cpv2.06" or experiment.get("diagnostic_training_only"):
         return
     budget = experiment.get("stage2_pilot_budget")
