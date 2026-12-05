@@ -68,19 +68,28 @@ def play(item, board, flank, action, seed, model, device, audit=None):
         return state["result"]["winner"]
 
 
-def evaluate_pair(item, models, device, *, prescribed_only=False, witness_out=None):
+def propose(item, models, device, prescribed_only=False):
     if file_sha256(ROOT / item["map"]) != item["map_sha256"]:
         raise ValueError("Map differs")
     board = read_json(ROOT / item["map"])
-    proposals = {}
+    choices = {f"move/{i}": Action("move", 0, dest) for i, dest in enumerate(item["layout"]["moves"])}
     if not prescribed_only:
         for flank in (0, 1):
             with DecisionEnv(spec(item["layout"], flank, board)) as env:
                 agents, observation, legal = factual(env, item, flank, models, device)
                 for name, agent in agents.items():
-                    proposals[f"{name}/{flank}"] = agent.act(observation, legal)
-    moves = [Action("move", 0, dest) for dest in item["layout"]["moves"]]
-    choices = {"move/0": moves[0], "move/1": moves[1], **proposals}
+                    choices[f"{name}/{flank}"] = agent.act(observation, legal)
+    return choices
+
+
+def evaluate_pair(item, models, device, *, prescribed_only=False, witness_out=None, frozen_choices=None):
+    if frozen_choices is None:
+        choices = propose(item, models, device, prescribed_only)
+    else:
+        choices = {key: Action(**a) for key, a in frozen_choices.items()}
+    if file_sha256(ROOT / item["map"]) != item["map_sha256"]:
+        raise ValueError("Map differs")
+    board = read_json(ROOT / item["map"])
     rows = []
     for flank in (0, 1):
         for seed in item["seeds"]:
