@@ -10,24 +10,27 @@ from civ5rl.provenance.common import configure, read_json, write_json
 from civ5sim.engine import digest
 
 
-def choices(config, out, selection, device):
-    models = policies(config, device)
-    rows = []
+def choices(config, out, selection, device, describe_partial):
     battle_worlds = set(selection["battle_worlds"])
+    opened = set(selection["choice_worlds"]) if selection["choices_complete"] or describe_partial else battle_worlds
+    models = policies(config, device) if opened else {}
+    rows = []
     for item in selection["pairs"]:
+        if item["world"] not in opened:
+            continue
         actions = propose(item, models, device)
         rows.append(dict(world=item["world"], attempt=item["attempt"], identity=digest(item),
                          choices={k: asdict(a) for k, a in actions.items()},
                          branches=2 * len(item["seeds"]) * len(set(actions.values()))))
     changes = {}
-    n = len(selection["choice_worlds"])
+    n = len(opened)
     for name in models:
         changed = [r for r in rows if r["choices"][f"{name}/0"] != r["choices"][f"{name}/1"]]
         changes[name] = dict(pairs=len(changed), worlds=len({r["world"] for r in changed}),
                              observed_worlds=n, upper_zero=(0.5*(1-0.025**(1/n)) if n and not changed else None))
     budget = sum(r["branches"] for r in rows if r["world"] in battle_worlds)
     summary = dict(changes=changes, branches=budget, seconds_at_development_rate=budget*24.48767193418462/128,
-                   command_quota=n == 72)
+                   command_quota=n == 72, opened_worlds=n, descriptive_partial=bool(opened and not selection["choices_complete"] and describe_partial))
     write_json(out / "choices.json", dict(selection=digest(selection), rows=rows, **summary))
     return summary
 
@@ -62,9 +65,10 @@ def battles(config, out, selection, device, workers):
         raise ValueError("Cohort changed after choices")
     worlds = set(selection["battle_worlds"])
     jobs = []
-    for item, row in zip(selection["pairs"], proposals["rows"], strict=True):
+    by_identity = {row["identity"]: row for row in proposals["rows"]}
+    for item in selection["pairs"]:
         if item["world"] in worlds:
-            jobs.append((item, row, out / f"outcomes/{item['world']}-{item['attempt']}.json"))
+            jobs.append((item, by_identity[digest(item)], out / f"outcomes/{item['world']}-{item['attempt']}.json"))
     if worlds and (len(worlds) != 32 or len(jobs) != 64):
         raise ValueError("Incomplete battle cohort")
     if not jobs:
@@ -92,11 +96,11 @@ def battles(config, out, selection, device, workers):
     return result
 
 
-def run(phase, config, out, device, workers):
+def run(phase, config, out, device, workers, describe_partial=False):
     configure(20261208, device)
     selection = read_json(out / "selection.json")
     if selection["queue_hash"] != digest(read_json(out / "queue.json")):
         raise ValueError("World queue changed after selection")
     if phase == "flank-queue-choices":
-        return choices(config, out, selection, device)
+        return choices(config, out, selection, device, describe_partial)
     return battles(config, out, selection, device, workers)

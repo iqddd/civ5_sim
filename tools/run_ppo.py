@@ -31,6 +31,7 @@ def main(argv=None):
     parser.add_argument("--max-updates", type=int)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--flank-split", choices=("development", "independent"), default="development")
+    parser.add_argument("--describe-partial", action="store_true")
     parser.add_argument("--flank-manifest", type=Path)
     parser.add_argument("--game", type=Path)
     parser.add_argument("--milestone", type=int, choices=(2097152, 4194304))
@@ -63,7 +64,7 @@ def main(argv=None):
                 result = flank_queue.select(out, workers)
             else:
                 from civ5rl.experiments.flank_queue_battles import run
-                result = run(args.phase, config, out, args.device, workers)
+                result = run(args.phase, config, out, args.device, workers, args.describe_partial)
         print(json.dumps(result, indent=2))
         return
     if args.phase == "flank-memory-terrain":
