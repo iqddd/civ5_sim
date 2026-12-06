@@ -276,9 +276,6 @@ def stage_inputs(
     if cfg.get("kind") == "rl01.fresh_c2_bc":
         names.extend(f"{cfg['precheck']}/{name}" for name in
                      ("result.json", "corpus.json", "initial-A.pt", "initial-B.pt", "initial-C.pt"))
-        selection = experiment["flank_selection"]
-        names.append(selection)
-        names.extend(row["map"] for row in _read(root / selection)["pairs"])
     if cfg.get("kind") == "rl01.learned_scouting":
         corpus_path = "artifacts/preparations/m6-enemy-trace/corpus.json"
         cases_path = "artifacts/preparations/m6-reveal/cases.json"
@@ -318,7 +315,7 @@ def stage_inputs(
         selection = experiment["flank_selection"]
         names.append(selection)
         names.extend(row["map"] for row in _read(root / selection)["pairs"])
-        if not experiment["cold_pilot_rollouts"]:
+        if "cold_pilot_rollouts" in experiment and not experiment["cold_pilot_rollouts"]:
             names.extend(f"artifacts/rl/ppo-gru-public-frame-pilot-{arm}/pilot-result.json"
                          for arm in ("control", "candidate"))
             if cfg["seed"] == 31003:
