@@ -253,7 +253,7 @@ def prepare_episode(task):
 
         if file_sha256(_resolve_episode_path(root, entry["path"])) != entry["sha256"]:
             raise ValueError(f"Changed demonstration: {entry['path']}")
-    encoded = encode_demonstration(episode, *encoding)
+    encoded = encode_demonstration(episode, *encoding, verify_order=bool(encoding))
     masks = np.asarray([r["supervised"] for r in episode["decisions"]], dtype=np.bool_)
     if masks.tolist() != entry["supervised"]:
         raise ValueError("Prepared input label mask differs from collection")

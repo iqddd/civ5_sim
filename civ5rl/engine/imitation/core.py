@@ -34,11 +34,15 @@ def decision_indices(row):
     return teacher, executed
 
 
-def encode_demonstration(episode, variant=PolicyVariant.CONTACTS_GRU):
+def encode_demonstration(episode, variant=PolicyVariant.CONTACTS_GRU, *, verify_order=False):
+    from civ5rl.core.observation import ordered_actions
+
     encoder = ObservationEncoder(episode["context"], variant)
     encoded = []
     for row in episode["decisions"]:
         legal = tuple(Action(**a) for a in row["actions"])
+        if verify_order and ordered_actions(legal) != legal:
+            raise ValueError("Archived command order differs from the live policy")
         _, executed = decision_indices(row)
         encoded.append(encoder.encode(row["observation"], legal))
         encoder.remember_action(legal[executed], row["observation"])

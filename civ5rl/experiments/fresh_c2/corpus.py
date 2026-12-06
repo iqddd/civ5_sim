@@ -10,7 +10,6 @@ from time import perf_counter
 
 from civ5map.maps import content_hash
 from civ5rl.provenance.common import ROOT, file_sha256, read_json
-from civ5sim.engine import digest
 
 
 SOURCES = {"old": "cp-imitation-target-scale", "new": "cp-imitation-target-more-data",
@@ -42,12 +41,17 @@ def restore(config):
             leaf += ["combined-corpus-manifest.json", "holdout-collection.json"]
         # Historical containers may wrap the run in a directory of the same name.
         patterns = [*leaf, f"{folder}/*/case.json", f"{folder}/*/demonstration-side-*.json.gz"]
+        if key == "old":
+            patterns.append("data/data.7z")
         inner = packets / name / (name + ".7z")
         extract(inner, dest, patterns + [f"{name}/{p}" for p in patterns])
         candidates = [p for p in (dest, dest / name) if (p / "collection.json").is_file()]
         if len(candidates) != 1:
             raise ValueError(f"Cannot locate {name} collection in {inner}")
         roots[key], = candidates
+        if key == "old":
+            data = roots[key] / "data"
+            extract(data / "data.7z", data, ["match-*/case.json", "match-*/demonstration-side-*.json.gz"])
     return roots
 
 
