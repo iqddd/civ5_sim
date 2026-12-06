@@ -227,7 +227,7 @@ class ObservationEncoder:
             ):
                 cells[:, TILE[name]] = 0
             globals_[GLOBAL["contacts"]] = 0
-            if self.variant_spec.variant in (PolicyVariant.CURRENT_VISIBILITY, PolicyVariant.CURRENT_VISIBILITY_RESET):
+            if self.variant_spec.variant in (PolicyVariant.CURRENT_VISIBILITY, PolicyVariant.CURRENT_VISIBILITY_RESET, PolicyVariant.LEARNED_SCOUT):
                 cells[:, TILE["seen"]] = cells[:, TILE["visible"]]
                 cells[:, TILE["visibility_age"]] = 1 - cells[:, TILE["visible"]]
         if not self.variant_spec.uses_contact_history and not self.variant_spec.is_recurrent:
@@ -250,12 +250,13 @@ class ObservationEncoder:
         visibility = np.asarray(observation["visibility"], dtype=bool)
         cells = self.static.copy()
         cells[:, TILE["visible"]] = visibility
-        self.last_visible[visibility] = clock
-        seen = self.last_visible >= 0
-        cells[:, TILE["visibility_age"]] = np.where(
-            seen, np.minimum(clock - self.last_visible, AGE_CAP) / AGE_CAP, 1
-        )
-        cells[:, TILE["seen"]] = seen
+        if self.variant != PolicyVariant.LEARNED_SCOUT:
+            self.last_visible[visibility] = clock
+            seen = self.last_visible >= 0
+            cells[:, TILE["visibility_age"]] = np.where(
+                seen, np.minimum(clock - self.last_visible, AGE_CAP) / AGE_CAP, 1
+            )
+            cells[:, TILE["seen"]] = seen
         own, enemy = [], []
         for u in observation["units"]:
             if u["hp"] <= 0:
@@ -280,6 +281,8 @@ class ObservationEncoder:
                 enemy.append(u)
                 cells[i, TILE["enemy_type"].start + kind] = 1
                 cells[i, TILE["enemy_status"]] = (u["hp"] / HP_SCALE, u["fortified"])
+        if self.variant == PolicyVariant.LEARNED_SCOUT:
+            return cells, own, enemy
         historical = self.update_enemy_contacts(enemy, visibility, observation["turn"], clock)
         for (tile, kind), records in historical.items():
             cells[tile, TILE["contact_count"].start + kind] = len(records) / ROSTER_SCALE

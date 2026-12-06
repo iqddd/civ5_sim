@@ -137,6 +137,9 @@ class BatchedInference:
         if any(p.variant != policies[0].variant for p in policies):
             raise ValueError("Shared public encoding requires identical policy variants")
         encoded = [r[2] for r in requests]
+        if hasattr(self.policy, "scout_reader"):
+            encoded = [self.policy.scout_reader.apply(frame, req[0].members[0])
+                       for frame, req in zip(encoded, requests, strict=True)]
         batch = batch_inputs(
             encoded,
             self.device,
@@ -182,6 +185,9 @@ class BatchedInference:
         started = perf_counter()
         actions = [ordered_actions(r[3]) for r in requests]
         encoded = [r[0].encoder.encode(r[2], a) for r, a in zip(requests, actions)]
+        if hasattr(self.policy, "scout_reader"):
+            encoded = [self.policy.scout_reader.apply(frame, req[0])
+                       for frame, req in zip(encoded, requests, strict=True)]
         batch = batch_inputs(
             encoded,
             self.device,

@@ -1,0 +1,53 @@
+{
+  "kind": "rl01.learned_scouting",
+  "output": "artifacts/rl/m6-learned-scouting",
+  "seed": 20261206,
+  "analysis_workers": 6,
+  "experiment": {
+    "parent": "artifacts/rl/ppo-m5-cpv206-clean-v1/checkpoints/update-0204.pt",
+    "parent_sha256": "4725488744851f764fd27eee3da21e631c72c2a72493e715e8cf0ba1996dcf0a",
+    "parent_manifest": "artifacts/rl/ppo-m5-cpv206-clean-v1/manifest.json",
+    "parent_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+    "active_seconds": 7200,
+    "parent_policy_hash": "56e8faf1d1bee820e00053b09cccd4370d96ad8735cbe146b00a7270a3822970"
+  },
+  "environment": {
+    "fog": true,
+    "random_damage": true,
+    "max_width": 16,
+    "max_height": 16,
+    "wrap_x": false,
+    "max_units_per_side": 13,
+    "max_calls_per_turn": 2000,
+    "learner_side_probability": [
+      0.5,
+      0.5
+    ],
+    "terminal": "army_destroyed_or_round_limit",
+    "round_limit_result": "draw",
+    "technical_error": "abort_update_and_save_reproduction",
+    "log_all_training_steps": false,
+    "max_rounds": 60,
+    "turn_reset_mode": "end_turn",
+    "contact_placement": "two_visible_compact_v1"
+  },
+  "teacher_search": {
+    "position_capacity": 6000,
+    "max_completed": 2560,
+    "max_branches": 5,
+    "choices_per_unit": 5,
+    "aggression": 2,
+    "privileged_cp_queries": true,
+    "risk_budget_base": 0,
+    "risk_budget_per_kill": 1
+  },
+  "ppo": {
+    "reward_profile": "side1_nonlead_draw_placement_v1"
+  },
+  "evaluation_runtime": {
+    "device": "cuda",
+    "workers": 14,
+    "max_batch": 32,
+    "wait_seconds": 0.001
+  }
+}

@@ -129,6 +129,12 @@ def main():
     kind = config.get("kind")
     if args.phase == "report":
         return _report(parser, args, config, kind)
+    if kind == "rl01.learned_scouting":
+        from civ5rl.experiments.learned_scouting.run import run
+
+        if args.phase != "resume":
+            parser.error("learned scouting runs both fixed arms with resume")
+        return run(config, (args.out or ROOT / config["output"]).resolve())
     if kind == "rl01.memory_capacity":
         from civ5rl.deploy.remote import _resolve_config
         from civ5rl.experiments.memory_capacity.run import run

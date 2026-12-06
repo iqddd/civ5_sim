@@ -1102,6 +1102,11 @@ def _audit_training(sections, directory, run, config):
 def _audit_stable(directory):
     comparison_plan = read_json(directory / "plan.json", default={})
     comparison_kind = comparison_plan.get("config", {}).get("kind")
+    if comparison_kind == "rl01.learned_scouting":
+        from civ5rl.experiments.learned_scouting.audit import verify
+
+        verify(directory, comparison_plan)
+        return {"status": "passed", "sections": {"scouting_series": {"status": "passed"}}}
     if comparison_kind == "rl01.memory_capacity":
         from civ5rl.engine.audit.memory_capacity import audit
 

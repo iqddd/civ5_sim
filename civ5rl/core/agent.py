@@ -51,6 +51,10 @@ class RLAgent(ActionSelection):
         checkpoint = torch.load(path, map_location=device, weights_only=False)
         policy = Policy(PolicyVariant(checkpoint["variant"])).to(device)
         policy.load_state_dict(checkpoint["model"])
+        if policy.variant == PolicyVariant.LEARNED_SCOUT:
+            from civ5rl.core.scouting import ScoutReader
+
+            policy.scout_reader = ScoutReader(checkpoint["scout"])
         config = checkpoint.get("config", {})
         performance = config.get("performance", {})
         numerics = config.get("numerics", {})
@@ -70,9 +74,12 @@ class RLAgent(ActionSelection):
     def reset(self, context: AgentContext):
         self.reset_public_state(context, self.policy.variant)
         self.hidden = None
+        self.scout_state = None
 
     def _infer(self, observation, actions):
         encoded = self.encoder.encode(observation, actions)
+        if hasattr(self.policy, "scout_reader"):
+            encoded = self.policy.scout_reader.apply(encoded, self)
         logits, _, self.hidden = self.policy(
             batch_inputs([encoded], self.device, compact_units=self.policy.attention_backend=='compact_fp32'),
             self.hidden,

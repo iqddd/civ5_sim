@@ -106,6 +106,10 @@ def evaluation_policy_identity(checkpoint):
     if saved["variant"] in (PolicyVariant.PUBLIC_FRAME_GRU, PolicyVariant.CURRENT_VISIBILITY,
                             PolicyVariant.CURRENT_VISIBILITY_RESET):
         semantics["gru_mode"] = "reset" if saved["variant"] == PolicyVariant.CURRENT_VISIBILITY_RESET else "carry"
+    if saved["variant"] == PolicyVariant.LEARNED_SCOUT:
+        scout = saved["scout"]
+        semantics = {"variant": saved["variant"], "decode_version": 1, "carry": scout["carry"],
+                     "threshold": scout["threshold"], "scout_weights": policy_hash(scout["weights"])}
     identity = fingerprint, semantics
     if session is not None:
         session.checkpoint_hashes[key] = identity
