@@ -4,3 +4,6 @@ build/
 /artifacts/
 .ruff_cache/
 .tmp/
+civ5rl/pycache_cleanup.ps1
+EPYC_collection_phase_nvtop.png
+TODO.md
