@@ -78,6 +78,10 @@ def _step_collect_phase(
         record_sampling_metrics=config["experiment"].get("record_sampling_metrics", False),
     )
     record_collection(state, summary, config)
+    if config["experiment"].get("pilot_only") and policy.variant == "C2PA-public-frame":
+        from civ5rl.experiments.ppo.public_frame_transfer import collection_metrics
+
+        write_json(out / f"collection-r{state['rollouts']}.json", collection_metrics(episodes))
     state["next_episode"] = following
     state["collection"] = timing
     state["rollout_summary"] = summary

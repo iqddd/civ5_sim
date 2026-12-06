@@ -100,6 +100,17 @@ def _compare_critics(policy, episodes, config, out, device, *, mask=slice(None),
     after = _predict_values(probe, episodes, device)[mask]
     probe.load_state_dict(_initial_weights(out))
     before = _predict_values(probe, episodes, device)[mask]
+    if policy.variant == "C2PA-public-frame":
+        from civ5rl.core.variants import PolicyVariant
+        from civ5rl.engine.ppo.encoding import encode_episode
+
+        # Both variants have identical network math on encoded tensors.
+        # Reconstruct the unmasked parent frames from each public trajectory.
+        stock = []
+        for ep in episodes:
+            frames = encode_episode(ep, PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU, reuse_cached=False)
+            stock.append({**ep, "encoded": frames, "encoded_variant": probe.variant})
+        result["M6_standard_input"] = critic_statistics(_predict_values(probe, stock, device)[mask], returns)
     for key, predictions in ((baseline, before), ("after_R2", after)):
         if np.isfinite(predictions).all():
             result[key] = critic_statistics(predictions, returns)

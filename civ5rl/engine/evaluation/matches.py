@@ -92,6 +92,8 @@ def run_policy_match(
         }
         if include_combat_metrics:
             result.update(combat_metrics(case, outcome.replay, outcome.final))
+            if config.get("model", {}).get("variant") == "C2PA-public-frame" and config["experiment"].get("parent_optimizer") == "preserve":
+                result["when_attack_available"] = actions_with_attack(case, outcome.replay)
             if config.get("ppo", {}).get("round_exchange_reward"):
                 result["round_exchange"] = round_exchange_metrics(case, outcome.replay)
         if metric_fields is not None:
@@ -109,6 +111,23 @@ def run_policy_match(
             agent.close()
         if isinstance(opponent, CPAgent):
             opponent.close()
+
+
+def actions_with_attack(case, replay):
+    """Count chosen commands at learner decisions with a legal attack."""
+    from collections import Counter
+
+    counts = Counter()
+    with Battle(replay["initial"], log=False) as battle:
+        for step in replay["steps"]:
+            action = Action(**step["action"])
+            if battle._info().side == case["learner_side"] and any(
+                a.kind in ("ranged", "melee") for a in battle.available_actions()
+            ):
+                counts[action.kind] += 1
+            if not battle.step(action).ok:
+                raise ValueError("Invalid recorded command in attack-opportunity analysis")
+    return counts
 
 
 def combat_metrics(case, replay, final):

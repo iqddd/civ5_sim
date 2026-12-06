@@ -90,6 +90,11 @@ def extends_parent(config):
     return model_extension(config) is not None
 
 
+def public_frame_transfer(config):
+    return (config.get("model", {}).get("variant") == PolicyVariant.PUBLIC_FRAME_GRU
+            and config.get("experiment", {}).get("parent_optimizer") == "preserve")
+
+
 def inherited_model(model, parent, extension=_EXTENSIONS["attack_preview_v1"]):
     if set(model) != set(parent) | extension.new_parameters or set(parent) & extension.new_parameters:
         raise ValueError(f"{extension.child} inheritance changed existing parameter names")

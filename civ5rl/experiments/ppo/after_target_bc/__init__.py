@@ -82,6 +82,12 @@ def run(
             for case in plan.get(purpose, []):
                 validate_case(case, config)
         if trains:
+            from civ5rl.core.preview import public_frame_transfer
+
+            if diagnostic and public_frame_transfer(config):
+                from civ5rl.experiments.ppo.public_frame_transfer import run_zero
+
+                run_zero(config, out)
             if continue_dual_target:
                 continue_after_dual_target(config, out)
             write_json(out / "status.json", {"status": "training"})

@@ -1,6 +1,7 @@
 """Interpret the parent checkpoint and PPO protocol for the Adam engine."""
 
-from civ5rl.core.preview import model_extension
+from civ5rl.core.preview import model_extension, public_frame_transfer
+from civ5rl.core.variants import PolicyVariant
 from civ5rl.engine.ppo.adam import InheritedAdam, inherit_adam, standard_adam
 from civ5rl.protocols.ppo.after_target_bc import adapts_value, separates_value_actions
 from civ5rl.engine.ppo.grouped_adam import grouped_optimizer
@@ -20,6 +21,8 @@ def load_initial_optimizer(policy, saved, config):
     if (
         (
             saved.get("variant") != policy.variant
+            and not (public_frame_transfer(config)
+                     and saved.get("variant") == PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU)
             and not (extension and (saved.get("variant"), policy.variant) == (extension.parent, extension.child))
         )
         or policy.variant != config["model"]["variant"]

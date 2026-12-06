@@ -30,10 +30,16 @@ def adam(policy, config, device):
 
 
 def load_policy(config, path, device):
+    from civ5rl.core.preview import public_frame_transfer
+    from civ5rl.core.variants import PolicyVariant
+
     saved = torch.load(path, weights_only=False, map_location="cpu")
+    transfer = public_frame_transfer(config)
+    if transfer and saved["variant"] != PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU:
+        raise ValueError("Warm public-frame transfer requires a pre-GELU parent")
     variant = (
         config["model"]["variant"]
-        if extends_parent(config)
+        if extends_parent(config) or transfer
         else saved.get("variant") or config.get("model", {}).get("variant", "C")
     )
     policy = Policy(variant)
