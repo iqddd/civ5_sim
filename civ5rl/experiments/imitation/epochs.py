@@ -335,7 +335,7 @@ def run_bc_epochs(
                 reason = "max_adam_steps"
         if work.records:
             epoch_entry = _epoch_result(epoch, work.records, completed)
-            if kind == C2_KIND:
+            if kind in (C2_KIND, "rl01.fresh_c2_bc"):
                 monitor.mark("offline_metrics", epoch=epoch, Adam_steps=steps)
                 with clock.pause(), isolated_rng(shuffle):
                     epoch_entry.update(_offline_epoch_metrics(policy, fixed, holdout, selected))
@@ -352,6 +352,9 @@ def run_bc_epochs(
                 config, budget, epoch, completed, reason, max_steps is not None and steps >= max_steps
             )
             save_checkpoint(last_path, epoch, work, completed, stop_reason=final_reason)
+            if kind == "rl01.fresh_c2_bc" and epoch > 1 and completed:
+                # The state pointer already references the newly committed epoch.
+                (out / f"checkpoints/epoch-{epoch-1:02d}.pt").unlink(missing_ok=True)
         if reason == "paused" or (completed and work.records and pause_due(out, "epoch", epoch)):
             if evaluate_milestones and completed and work.records and epoch in config["evaluate_epochs"]:
                 evaluate_milestone(epoch)

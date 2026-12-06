@@ -231,7 +231,7 @@ def _evaluate_target_scale(config, plan, out, path, purpose, *, opponent, case_t
         "runs": {"argmax": {opponent: {"directory": relative, "summary": summary}}},
         "slices": slices,
     }
-    if config.get("ppo", {}).get("reward_profile") in POSITIVE_DRAW_PROFILES:
+    if config.get("kind") == "rl01.fresh_c2_bc" or config.get("ppo", {}).get("reward_profile") in POSITIVE_DRAW_PROFILES:
         outcomes = {row["case_hash"]: [row["side"], row["army_size"], classify_outcome(row["winner"], row["side"])]
                     for row in rows}
         if len(outcomes) != len(cases):

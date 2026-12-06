@@ -36,6 +36,7 @@ _BC_PROTOCOLS = frozenset(
         "bc",
         "imitation_base",
         "rl01.cp_imitation",
+        "rl01.fresh_c2_bc",
         "cp_imitation",
         "rl01.cp_imitation_own_states",
         "cp_imitation_own_states",

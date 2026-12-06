@@ -259,7 +259,7 @@ def stage_inputs(
     manifest = (
         manifest or cfg.get("target_manifest") or experiment.get("parent_manifest")
     )
-    fresh = cfg.get("kind") == "rl01.fresh_c2_scouting"
+    fresh = cfg.get("kind") in {"rl01.fresh_c2_scouting", "rl01.fresh_c2_bc"}
     if (not parent and not fresh) or not manifest:
         raise ValueError(
             "Specify parent and manifest, or set experiment.parent and parent_manifest"
@@ -273,6 +273,12 @@ def stage_inputs(
         "build/combat_rules.json",
         "build/cp_geometry.inc",
     ]
+    if cfg.get("kind") == "rl01.fresh_c2_bc":
+        names.extend(f"{cfg['precheck']}/{name}" for name in
+                     ("result.json", "corpus.json", "initial-A.pt", "initial-B.pt", "initial-C.pt"))
+        selection = experiment["flank_selection"]
+        names.append(selection)
+        names.extend(row["map"] for row in _read(root / selection)["pairs"])
     if cfg.get("kind") == "rl01.learned_scouting":
         corpus_path = "artifacts/preparations/m6-enemy-trace/corpus.json"
         cases_path = "artifacts/preparations/m6-reveal/cases.json"

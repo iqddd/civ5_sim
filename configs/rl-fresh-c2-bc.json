@@ -1,0 +1,30 @@
+{
+  "base_config": "configs/rl-fresh-c2-scouting.json",
+  "kind": "rl01.fresh_c2_bc",
+  "output": "artifacts/rl/fresh-c2-bc",
+  "precheck": "artifacts/rl/fresh-c2-scouting-precheck",
+  "precheck_result_sha256": "8da56eb9430466c628ea5ae03add07d9f51c926cc9809b23661370e42a6e9655",
+  "arm_seconds": {
+    "A": 7200,
+    "B": 7200,
+    "C": 10000
+  },
+  "skip_milestone_evaluations": true,
+  "evaluate_epochs": [],
+  "environment": {
+    "max_rounds": 60,
+    "turn_reset_mode": "end_turn",
+    "max_calls_per_turn": 2000,
+    "contact_placement": "two_visible_compact_v1"
+  },
+  "evaluation_runtime": {
+    "device": "cuda",
+    "workers": 14,
+    "max_batch": 32,
+    "wait_seconds": 0.001
+  },
+  "experiment": {
+    "flank_selection": "artifacts/rl/m6-flank-queue/selection.json",
+    "flank_selection_sha256": "7024bebe52a080afd6a5f9ccee45e69c5d314dbfe1df2b10852594f70f8ff315"
+  }
+}

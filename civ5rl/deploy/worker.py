@@ -181,6 +181,7 @@ def main(argv=None, *, root=ROOT):
             raise ValueError("Run already exists; use resume")
         comparison_kinds = {
             "rl01.fresh_c2_scouting",
+            "rl01.fresh_c2_bc",
             "rl01.learned_scouting",
             "rl01.rollout_comparison",
             "rl01.rollout_comparison_collection",
@@ -205,6 +206,7 @@ def main(argv=None, *, root=ROOT):
         command = [
             sys.executable,
             runner_script,
+            "train" if kind == "rl01.fresh_c2_bc" and args.mode == "run" else
             "precheck" if kind == "rl01.fresh_c2_scouting" else
             "resume" if kind in {"rl01.rollout_comparison", "rl01.contact_ranker", "rl01.learned_scouting"} else
             "collect" if kind == "rl01.temperature_turn_diagnostic" and args.mode == "run" else

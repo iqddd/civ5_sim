@@ -1102,6 +1102,11 @@ def _audit_training(sections, directory, run, config):
 def _audit_stable(directory):
     comparison_plan = read_json(directory / "plan.json", default={})
     comparison_kind = comparison_plan.get("config", {}).get("kind")
+    if comparison_kind == "rl01.fresh_c2_bc":
+        from civ5rl.experiments.fresh_c2.school import verify_full
+
+        verify_full(directory, comparison_plan["config"])
+        return {"status": "passed", "sections": {"bc_schools": {"status": "passed"}}}
     if comparison_kind == "rl01.fresh_c2_scouting":
         from civ5rl.experiments.fresh_c2.run import verify_precheck
 

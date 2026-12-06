@@ -26,6 +26,7 @@ from civ5rl.provenance.lock import RunLock
 
 CAPABILITIES = {
     "rl01.fresh_c2_scouting": {"run"},
+    "rl01.fresh_c2_bc": {"run", "resume"},
     "rl01.learned_scouting": {"run", "resume"},
     "rl01.memory_capacity": {"run", "resume"},
     "rl01.position_value": {"run", "resume"},

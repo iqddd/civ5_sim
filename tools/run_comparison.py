@@ -129,13 +129,17 @@ def main():
     kind = config.get("kind")
     if args.phase == "report":
         return _report(parser, args, config, kind)
-    if kind == "rl01.fresh_c2_scouting":
+    if kind in {"rl01.fresh_c2_scouting", "rl01.fresh_c2_bc"}:
         from civ5rl.deploy.remote import _resolve_config
         from civ5rl.experiments.fresh_c2.run import precheck
 
-        if args.phase != "precheck":
-            parser.error("Use precheck to measure the three BC arms")
         config, _ = _resolve_config(ROOT, args.config.resolve().relative_to(ROOT).as_posix())
+        if kind == "rl01.fresh_c2_bc" and args.phase in ("train", "resume"):
+            from civ5rl.experiments.fresh_c2.school import train
+
+            return train(config, (args.out or ROOT / config["output"]).resolve())
+        if args.phase != "precheck" or kind == "rl01.fresh_c2_bc":
+            parser.error("Use precheck for timing and train or resume for the full BC schools")
         return precheck(config, (args.out or ROOT / config["output"]).resolve())
     if kind == "rl01.learned_scouting":
         from civ5rl.experiments.learned_scouting.run import run
