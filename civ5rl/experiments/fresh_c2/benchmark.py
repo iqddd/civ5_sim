@@ -60,6 +60,19 @@ def benchmark(config, arm, cache, out):
         torch.cuda.synchronize()
         stop = perf_counter()
         compiled = clock.seconds(start, stop)
+        first_window = dict(seconds=stop-start, compile_seconds=compiled)
+        offset = 8
+        if compiled:
+            # Ragged BC prefixes can introduce new compiler specializations after warmup.
+            # Reuse the same shapes and let the bounded episode cache refill normally.
+            cache.clear()
+            monitor.mark("steady")
+            start = perf_counter()
+            records = steps(sample[3:], offset, clock)
+            torch.cuda.synchronize()
+            stop = perf_counter()
+            compiled = clock.seconds(start, stop)
+            offset += len(records)
         peak = torch.cuda.max_memory_reserved()
         print(f"{arm}: five BC steps in {stop-start:.2f}s, compilation {compiled:.2f}s", flush=True)
         monitor.mark("trace")
@@ -67,7 +80,7 @@ def benchmark(config, arm, cache, out):
         with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU,
                                                torch.profiler.ProfilerActivity.CUDA]) as trace:
             trace_start=perf_counter()
-            steps(sample[-1:],8,clock,True)
+            steps(sample[-1:],offset,clock,True)
             torch.cuda.synchronize()
             trace_wall=perf_counter()-trace_start
         trace.export_chrome_trace(str(path))
@@ -77,9 +90,11 @@ def benchmark(config, arm, cache, out):
     if arm == "C" and (policy.memory_output.weight.count_nonzero() == 0 or
                        torch.equal(policy.cell_memory.direction.cpu(),initial["model"]["cell_memory.direction"])):
         raise ValueError("Cell memory did not receive BC updates")
-    average = (stop - start - compiled) / len(records)
+    if compiled:
+        raise ValueError(f"{arm} still compiled during the repeated timing window")
+    average = (stop - start) / len(records)
     result = dict(arm=arm, batches_per_epoch=len(batches), last_batch_labels=batches[-1][1], batch_indices=ids,
-                  measured=records, warmup_seconds=warmup, step_wall_seconds=(stop-start)/len(records),
+                  measured=records, warmup_seconds=warmup, first_window=first_window, step_wall_seconds=average,
                   compile_in_measured_seconds=compiled, step_without_compile_seconds=average,
                   training_projection_seconds=config["epochs"]*len(batches)*average,
                   peak_reserved_bytes=peak, trace=summarize_kineto_trace(path,trace_wall))
