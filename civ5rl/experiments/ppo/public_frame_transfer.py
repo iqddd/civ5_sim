@@ -108,6 +108,33 @@ def evaluate_zero(out):
     cases = plan["development_512"]
     initial = "checkpoints/initial.pt"
     checks = check_import(ROOT / config["experiment"]["parent"], out / initial, cases)
+    reference = config["experiment"].get("public_frame_zero_reference")
+    if reference:
+        from civ5rl.engine.evaluation.runtime import runtime_for
+        from civ5rl.provenance.common import configure
+        from civ5rl.provenance.identity import policy_hash
+
+        source = ROOT / reference["path"]
+        if file_sha256(source) != reference["sha256"]:
+            raise ValueError("Frozen public-frame series checksum mismatch")
+        previous = read_json(source)
+        evaluation = previous["evaluation"]
+        configure(config["seed"], "cuda" if torch.cuda.is_available() else "cpu")
+        runtime = runtime_for(out, config).identity()
+        weights = torch.load(out / initial, weights_only=False, map_location="cpu")
+        if (previous["parent_sha256"] != config["experiment"]["parent_sha256"]
+                or weights["variant"] != PolicyVariant.PUBLIC_FRAME_GRU or previous["gru_mode"] != "carry"
+                or evaluation["policy_hash"] != policy_hash(weights["model"])
+                or evaluation["runtime"] != runtime or evaluation["purpose"] != "development_512"
+                or set(evaluation["runs"].get("argmax", {})) != {"cpv2.06"}
+                or len(cases) != 512 or set(evaluation["case_outcomes"]) != {c["case_hash"] for c in cases}):
+            raise ValueError("Frozen series differs in parent, policy, cases or evaluation mode")
+        write_json(out / "public-frame-zero.json", {
+            **previous, "source": reference, "source_checkpoint_sha256": previous["checkpoint_sha256"],
+            "checkpoint_sha256": file_sha256(out / initial), "input_checks": checks,
+            "manifest_sha256": file_sha256(out / "manifest.json"),
+        })
+        return
     with evaluation_session():
         measured = evaluate_target_scale(config, plan, out, initial, "development_512", opponent="cpv2.06")
     directory = out / measured["runs"]["argmax"]["cpv2.06"]["directory"]

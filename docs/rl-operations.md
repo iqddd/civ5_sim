@@ -52,6 +52,9 @@ python tools/run_ppo.py resume --config CONFIG
 Для тёплого перехода с M6 используйте
 `configs/rl-ppo-m6-public-frame-transfer-pilot.json` и обычную последовательность
 `package`, `launch --mode run --diagnostic-cpv2 --evaluation-device cuda`, `pull`.
+Для трёх новых сборов с половинным LR в R1 используйте `configs/rl-ppo-m6-public-frame-r1-half-pilot.json`.
+Этот профиль сверяет и переиспользует сохранённую нулевую серию. В `updates.jsonl`
+записываются хеши политики при сборе и после обновления, ставки и счётчики Adam.
 Перед первым сбором выполняется одна оценка с полной маской и переносом GRU
 на Dev-512 против CPv2.06. Нулевая веха записывается в `public-frame-zero.json`,
 результаты сборов до обновления — в `collection-r1.json` … `collection-r3.json`.

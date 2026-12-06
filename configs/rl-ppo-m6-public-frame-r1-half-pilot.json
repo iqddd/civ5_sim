@@ -1,0 +1,14 @@
+{
+  "base_config": "configs/rl-ppo-m6-public-frame-transfer-pilot.json",
+  "output": "artifacts/rl/ppo-m6-public-frame-r1-half-pilot",
+  "evaluation_runtime": {"device": "cuda", "workers": 14, "max_batch": 32, "wait_seconds": 0.001},
+  "optimizer": {
+    "first_update_group_lrs": {"shared_actor": 4e-6, "attack_preview": 4e-6, "action_context": 1e-5}
+  },
+  "experiment": {
+    "public_frame_zero_reference": {
+      "path": "artifacts/rl/ppo-m6-public-frame-transfer-pilot/public-frame-zero.json",
+      "sha256": "3c7bde447cd962f15512fe241d02b57b6dd69f11f99732d2c1b00cb5b607536a"
+    }
+  }
+}

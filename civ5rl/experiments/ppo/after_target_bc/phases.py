@@ -56,6 +56,9 @@ def _step_collect_phase(
     if state["decisions"] >= config["experiment"]["decisions"]:
         state["stop_reason"] = "decision_limit"
         return None, critic_started
+    trace_rates = config["optimizer"].get("first_update_group_lrs")
+    if trace_rates:
+        behavior_policy_hash = policy_hash(policy.state_dict())
     episodes, following, timing = session.collect(
         collector, monitor, deadline, number=state["rollouts"] + 1, phase_metrics=True,
         # A matched milestone uses the first complete, normal-sized rollout
@@ -84,6 +87,8 @@ def _step_collect_phase(
         write_json(out / f"collection-r{state['rollouts']}.json", collection_metrics(episodes))
     state["next_episode"] = following
     state["collection"] = timing
+    if trace_rates:
+        timing["behavior_policy_hash"] = behavior_policy_hash
     state["rollout_summary"] = summary
     artifact = save_rollout(episodes, out / "rollouts", state["rollouts"])
     if state["rollouts"] == 1 and config["experiment"].get("pilot_reference_rollout"):
@@ -181,6 +186,9 @@ def _step_ppo_phase(
             with isolated_rng(shuffle):
                 monitor.mark("diagnostic", rollout=state["rollouts"])
                 record_pre_update(policy, episodes, config, out, device, state["rollouts"])
+        trace_rates = config["optimizer"].get("first_update_group_lrs")
+        if trace_rates:
+            before = check_counters(session.optimizer, state)
         metrics, _ = run_optimization(
             session, cast("list[Episode]", episodes), monitor, deadline,
             decisions=state["decisions"], number=state["rollouts"], phased=True,
@@ -195,6 +203,11 @@ def _step_ppo_phase(
                 ),
             ),
         )
+        if trace_rates:
+            metrics["group_lrs"] = {g["name"]: g["lr"] for g in session.optimizer.param_groups}
+            metrics["adam_before"] = before
+            metrics["adam_after"] = check_counters(session.optimizer, state, metrics["optimizer_steps"])
+            metrics["updated_policy_hash"] = policy_hash(policy.state_dict())
         record_optimization(state, metrics, config)
     elif not state["stop_reason"]:
         state["stop_reason"] = "active_time_limit"

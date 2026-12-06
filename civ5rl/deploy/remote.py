@@ -310,6 +310,8 @@ def stage_inputs(
                 names.append("artifacts/rl/ppo-gru-public-frame-seed1-comparison/dev.json")
     if experiment.get("evaluation_manifest"):
         names.append(experiment["evaluation_manifest"])
+    if experiment.get("public_frame_zero_reference"):
+        names.append(experiment["public_frame_zero_reference"]["path"])
     if experiment.get("parent_final_state"):
         names.append(experiment["parent_final_state"])
         names.append(str(PurePosixPath(experiment["parent_run"]) / "run.json"))

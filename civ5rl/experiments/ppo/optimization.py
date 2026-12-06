@@ -9,6 +9,16 @@ from civ5rl.engine.runtime.telemetry import CompilationClock
 from civ5rl.provenance.common import write_json
 
 
+def update_config(config, number):
+    """Apply first-update rates to the saved rollout number, including on resume."""
+    settings = config["optimizer"]
+    first = settings.get("first_update_group_lrs")
+    if number != 1 or not first:
+        return config
+    rates = {**settings.get("group_lrs", {}), **first}
+    return {**config, "optimizer": {**settings, "group_lrs": rates}}
+
+
 def run_optimization(
     session, episodes, monitor, deadline, *, decisions, number, phased=False,
     snapshot_state=False, on_step=None, backend=None,
@@ -28,7 +38,7 @@ def run_optimization(
         if on_step is not None:
             extra["on_step"] = on_step
         metrics = update(
-            policy, optimizer, episodes, session.config, decisions, device, session.shuffle,
+            policy, optimizer, episodes, update_config(session.config, number), decisions, device, session.shuffle,
             deadline=deadline, **extra,
         )
         ended = perf_counter()
