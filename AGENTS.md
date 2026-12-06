@@ -1,12 +1,15 @@
 ## Required reading
 
 - Read `docs/README.md` before starting work, then read the relevant documents linked there. It is the entry point for current contracts, operating procedures, and experiment history.
+- Before drafting an RL experiment protocol, read `docs/experiment-ledger.md`, `docs/rl-architecture.md`, and `docs/rl-operations.md` in full and bring each up to date within its scope. If the protocol is supplied, do this before the first implementation or execution step. For a separate analysis of existing results, do this before interpreting the evidence. After completing the experiment or analysis, reread all three in full and update each within its scope before reporting conclusions.
 - Before launching, inspecting, pausing, resuming, auditing, or packaging any local or remote RL run (including after context truncation), read `docs/rl-operations.md` directly and follow its CLI sequences instead of re-deriving workflows from source code.
 - For `$learn`, `/learn` in a message, or “запомни для проекта”, follow the [project learning skill](.agents/skills/learn/SKILL.md). If a correction recurs, offer a scoped edit through that skill during the current work.
 
 ## RL research direction
 
-- The long-term goal is a strong combat policy across opponents. The benchmark target is 75% wins against CPv2.06 (384/512 on Development). The current objective is a reproducible gain against CPv2.06 from the policy's use of memory. Limit a negative result to the tested intervention. The user decides when to change the objective.
+- The first intermediate objective is to explore how far memory learned from public observations and executed actions can replace hand-coded scouting history (last-known enemy contacts, previously seen cells, and time since visibility).
+- The second intermediate objective is 75% wins against CPv2.06 (384/512 on Development).
+- The long-term goal is a strong combat policy across opponents.
 - When starting or resuming RL research, including after compaction, recover the goal above, the closest prior result in `docs/experiment-ledger.md`, and the [principles for interpreting comparisons](docs/rl-architecture.md#rl-comparison-inference). Carry the outstanding decision across handoffs.
 - Before proposing a diagnostic, identify the decision its result could change and what earlier evidence leaves unresolved. When reporting, say which next step the evidence supports, including when to stop or when the result is inconclusive. Keep these notes with the existing experiment record.
 
@@ -18,7 +21,7 @@
 - Write code comments and docstrings in English. Keep agent-only instructions concise, in English, in `AGENTS.md` rather than user documentation.
 - Describe current behavior in reference/CLI documentation; omit refactoring narratives and comparisons with superseded implementations.
 - Before creating a document, check whether its content belongs in an existing reference. Add a separate document only for a distinct, durable purpose; avoid duplicate descriptions and one document per run or investigation.
-- Keep scientific hypotheses, lineage, dataset stages, and training/evaluation outcomes in `docs/experiment-ledger.md`. Keep implementation optimizations, profiling, runtime tuning, and rejected performance trials in `docs/optimization-changelog.md`. Both are compact indexes; detailed evidence and reports belong in `artifacts/`.
+- Follow the ledger routing in `docs/README.md`. Update the champion and environment tables when a model is promoted or a benchmark changes. Record full training runs chronologically under their parent model, with the starting checkpoint, selected milestone or peak, opponent, score perspective, and paired win difference with its interval when available. Link a qualifying pilot from the full run’s row. Record standalone pilots, offline probes, and constructed decision forks in the relevant campaign dossier, with the result, its limits, and the decision it supports. Keep deployment logs, audits, and detailed telemetry in `artifacts/`. Record reusable performance findings in `docs/optimization-changelog.md`.
 - Use `docs/archive/` only for historical protocols or investigations worth retaining for reproducibility or provenance. Archiving is not a reason to preserve every scratch note. Clearly distinguish proposals, completed runs, and unverified historical claims.
 - Before moving documentation, check configuration, code, test, and Markdown references to its path and anchors. Preserve required input paths unless their consumers are deliberately updated; do not rewrite frozen passports or source archives to accommodate a move.
 - Keep the Russian routing table in `docs/README.md` current when adding, moving, or retiring documents. List the task, canonical reference, code or CLI, and scope.
