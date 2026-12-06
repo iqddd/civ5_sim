@@ -7,7 +7,7 @@ import torch
 
 from civ5rl.core.agent import RLAgent
 from civ5rl.core.model import Policy, batch_inputs
-from civ5rl.core.schema import GLOBAL
+from civ5rl.core.schema import GLOBAL, TILE
 from civ5rl.core.variants import PolicyVariant
 from civ5rl.engine.imitation.core import encode_demonstration
 from civ5rl.provenance.common import read_gzip_json
@@ -62,6 +62,14 @@ def check_prefixes(config, entries, out):
             alt = encode_demonstration(ep, C.variant)[:end]
             for f,g in zip(frames,alt,strict=True):
                 same_fields(f,g)
+                visible = f.cells[:, TILE["visible"]]
+                np.testing.assert_array_equal(f.cells[:, TILE["seen"]], visible)
+                np.testing.assert_array_equal(f.cells[:, TILE["visibility_age"]], 1 - visible)
+                for channel in ("contact_count", "contact_age", "contact_hp"):
+                    if np.any(f.cells[:, TILE[channel]]):
+                        raise ValueError(f"Stale {channel} in current frame")
+                if f.globals[GLOBAL["contacts"]].any():
+                    raise ValueError("Contact counts in current frame")
             short = dict(ep, decisions=ep["decisions"][end-2:end])
             same_fields(frames[-1], encode_demonstration(short,B.variant)[-1])
             same_fields(alt[-1], encode_demonstration(short,C.variant)[-1])

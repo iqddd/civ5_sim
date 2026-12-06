@@ -21,7 +21,8 @@ def profile_arm(out, arm, root):
     variant = config["arms"][arm]
     encoding = config["arms"]["A" if arm == "A" else "B"]
     index = read_json(root / "prepared-inputs/v2" / encoding / "index.json")
-    cache = PreparedDemonstrations(root, index["entries"], "cuda", config["cache_bytes"], variant=variant)
+    cache = PreparedDemonstrations(root, index["entries"], "cuda", config["cache_bytes"],
+                                   scratch_dir=root.parent, variant=variant)
     benchmark(config, arm, cache, out)
 
 
@@ -45,7 +46,8 @@ def precheck(config, out):
             for arm in ("A", "B"):
                 variant = config["arms"][arm]
                 print(f"Preparing {split} {variant}", flush=True)
-                index = prepare_inputs(base / split, rows, config["workers"], encoding_variant=variant)
+                index = prepare_inputs(base / split, rows, config["workers"],
+                                       scratch_dir=base, encoding_variant=variant)
                 signatures = [(r["entry_id"], r["decision_sha256"]) for r in index["entries"]]
                 if decisions is not None and signatures != decisions:
                     raise ValueError(f"{split} command rows, previous actions or CE labels differ")
