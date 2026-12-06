@@ -1,0 +1,26 @@
+{
+  "base_config": "configs/rl-ppo-m6-cpv206-continuation.json",
+  "output": "artifacts/rl/ppo-m6-current-visibility-2mi",
+  "model": {"variant": "C2PA-current-visibility"},
+  "self_play": {"frozen_opponent_variant": "C2PA-pre-GELU"},
+  "optimizer": {"first_update_group_lrs": {"shared_actor": 4e-6, "attack_preview": 4e-6, "action_context": 1e-5}},
+  "evaluation_runtime": {"device": "cuda", "workers": 14, "max_batch": 32, "wait_seconds": 0.001},
+  "experiment": {
+    "embedded_r3_gate": true,
+    "active_seconds": 3600,
+    "decisions": 2097152,
+    "milestones": [1048576, 2097152],
+    "pilot_min_accepted_steps": 36,
+    "pilot_critic_gate": "preserved_critic_relative_v1",
+    "early_gain_enabled": false,
+    "early_gain_rule": null,
+    "expected_development_baseline_wins": null,
+    "stage2_pilot_budget": null,
+    "visibility_references": {
+      "zero": "artifacts/rl/ppo-m6-public-frame-r1-half-pilot/derived/dev512-current-visibility/evaluations.json",
+      "zero_sha256": "1734b78c28c0dd9c84a333f70bbbfefc4481e0613450985077302d2c0be12800",
+      "control": "artifacts/rl/ppo-m6-cpv206-continuation/checkpoints/update-0051.pt",
+      "control_sha256": "6d99b97eb2ebab91e6e8d22994f85830ec1d481fedf4eaeca718d9c8d3cc7e36"
+    }
+  }
+}

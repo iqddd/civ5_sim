@@ -63,7 +63,7 @@ def _step_collect_phase(
         collector, monitor, deadline, number=state["rollouts"] + 1, phase_metrics=True,
         # A matched milestone uses the first complete, normal-sized rollout
         # crossing it, just as the reference did inside its longer run.
-        max_decisions=(None if config["experiment"].get("matched_control") or config["experiment"]["initial_value"] == "random"
+        max_decisions=(None if config["experiment"].get("matched_control") or config["experiment"].get("embedded_r3_gate") or config["experiment"]["initial_value"] == "random"
                        else config["experiment"]["decisions"] - state["decisions"]),
         episode_length_hint=(
             state["rollout_summary"]["decisions"] / max(1, state["rollout_summary"]["episodes"])
@@ -81,7 +81,8 @@ def _step_collect_phase(
         record_sampling_metrics=config["experiment"].get("record_sampling_metrics", False),
     )
     record_collection(state, summary, config)
-    if config["experiment"].get("pilot_only") and policy.variant == "C2PA-public-frame":
+    if ((config["experiment"].get("pilot_only") and policy.variant == "C2PA-public-frame")
+            or (config["experiment"].get("embedded_r3_gate") and state["rollouts"] <= 3)):
         from civ5rl.experiments.ppo.public_frame_transfer import collection_metrics
 
         write_json(out / f"collection-r{state['rollouts']}.json", collection_metrics(episodes))
@@ -180,7 +181,7 @@ def _step_ppo_phase(
     )
     policy, shuffle = session.policy, session.shuffle
     if not state["stop_reason"] and not deadline_reached(deadline):
-        if config["experiment"].get("diagnostic_training_only") and state["rollouts"] in (2, 3):
+        if (config["experiment"].get("diagnostic_training_only") or config["experiment"].get("embedded_r3_gate")) and state["rollouts"] in (2, 3):
             from civ5rl.experiments.ppo.after_target_bc.diagnostic import record_pre_update
 
             with isolated_rng(shuffle):
@@ -250,7 +251,10 @@ def _commit_ppo_rollout(
     boundary = RolloutBoundary.from_state(state).commit_update(row)
     boundary.apply_to_state(state)
     cold = config["experiment"]["initial_value"] == "random"
-    if cold:
+    fixed_endpoint = cold or bool(config["experiment"].get("embedded_r3_gate"))
+    if fixed_endpoint:
+        if config["experiment"].get("embedded_r3_gate") and state["rollouts"] == 3:
+            state["gate_checkpoint"] = state["latest"]
         for point in config["experiment"]["milestones"]:
             if state["decisions"] >= point:
                 state.setdefault("milestone_checkpoints", {}).setdefault(str(point), state["latest"])
@@ -286,7 +290,7 @@ def _commit_ppo_rollout(
         str(point) not in state["development_points"] and point <= state["decisions"]
         for point in config["experiment"]["milestones"]
     )
-    if not cold and not config["experiment"].get("diagnostic_training_only") and (
+    if not fixed_endpoint and not config["experiment"].get("diagnostic_training_only") and (
         due or (state["stop_reason"] and fingerprint() not in state["evaluated"])
     ):
         monitor.mark("evaluation")

@@ -1206,6 +1206,10 @@ class Policy(nn.Module):
         return logits, hidden, x, actions
 
     def _forward(self, batch, hidden=None, *, sequence=False, compute_value=True, return_actions=False):
+        if self.variant == PolicyVariant.CURRENT_VISIBILITY_RESET:
+            if sequence:
+                raise ValueError("The per-command reset variant is for independent evaluation decisions")
+            hidden = None
         if self.variant_spec.cell_memory:
             count = len(batch["cells"])
             x, h, last = self.cell_memory_features(batch, [count] if sequence else [1]*count, hidden)

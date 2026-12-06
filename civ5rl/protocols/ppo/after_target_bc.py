@@ -72,6 +72,15 @@ def configure_pilot_namespaces(config):
 
 def require_stage2_budget(config):
     experiment = config["experiment"]
+    if experiment.get("embedded_r3_gate"):
+        if (config["model"]["variant"] != "C2PA-current-visibility"
+                or experiment["decisions"] != 2**21 or experiment["milestones"] != [2**20, 2**21]
+                or experiment["active_seconds"] != 3600 or experiment.get("pilot_only")
+                or experiment.get("diagnostic_training_only") or experiment["early_gain_enabled"]
+                or experiment["pilot_min_accepted_steps"] != 36
+                or experiment["pilot_critic_gate"] != RELATIVE_CRITIC_GATE):
+            raise ValueError("Current-visibility adaptation requires its integrated R3 gate and fixed budget")
+        return
     if experiment["initial_value"] == "random":
         from civ5rl.experiments.ppo.public_frame import verify_pilot_pair
 
@@ -156,7 +165,7 @@ def _validate_value_and_optimizer(config, episode_equal, positive_draw, profile)
     preserved_pilot = critic_gate in PRESERVED_CRITIC_RULES and positive_draw
     pilot_steps = experiment.get("pilot_min_accepted_steps")
     if pilot_steps is not None and (
-        not experiment.get("pilot_only") or not (shaping or preserved_pilot)
+        not (experiment.get("pilot_only") or experiment.get("embedded_r3_gate")) or not (shaping or preserved_pilot)
         or type(pilot_steps) is not int or pilot_steps < 1
     ):
         raise ValueError("pilot_min_accepted_steps requires a positive integer and a supported pilot")
@@ -207,9 +216,10 @@ def _validate_development_plan(config):
                 and config["ppo"]["evaluation_purpose"] == "development_512"
                 and "evaluation_manifest" in experiment and "evaluation_manifest_sha256" in experiment):
             raise ValueError("Three-opponent PPO requires C2PA, both bots and the frozen Development-512 manifest")
-        three_opponents.required_gain_wins(
-            0, experiment.get("early_gain_min_wins"), gain_rule=experiment.get("early_gain_rule"),
-        )
+        if experiment.get("early_gain_enabled", True):
+            three_opponents.required_gain_wins(
+                0, experiment.get("early_gain_min_wins"), gain_rule=experiment.get("early_gain_rule"),
+            )
     expected_wins = experiment.get("expected_development_baseline_wins")
     if expected_wins is not None and (
         not experiment.get("three_opponent_evaluation") or not isinstance(expected_wins, dict)

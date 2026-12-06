@@ -1148,6 +1148,13 @@ def _audit_stable(directory):
     confirmation = read_json(directory / "confirmation.json", default={})
     first_confirmation = read_json(directory / "confirmation-first.json", default={})
     entries = list(_evaluation_entries([state.get("evaluated", {}), evaluations, confirmation, first_confirmation]))
+    if config.get("experiment", {}).get("embedded_r3_gate"):
+        from civ5rl.experiments.ppo.current_visibility import audit_adaptation
+
+        _audit_section(sections, "embedded_gate_and_endpoint", partial(audit_adaptation, directory, config), None)
+        _audit_section(sections, "evaluation_completeness_wdl", partial(_evaluation_check, directory, entries, None), None)
+        status = "passed" if all(section["status"] == "passed" for section in sections.values()) else "failed"
+        return {"status": status, "sections": sections}
     adaptive_points = state.get("three_opponent_points") if config.get("experiment", {}).get("early_gain_rule") else None
     _audit_section(
         sections,

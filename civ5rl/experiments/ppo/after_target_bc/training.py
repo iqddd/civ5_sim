@@ -274,7 +274,8 @@ def train(
             write_json(out / "status.json", {"status": "paused", "reason": "max_updates"})
             return True
 
-        if not diagnostic and not cold:
+        deferred_evaluation = cold or bool(config["experiment"].get("embedded_r3_gate"))
+        if not diagnostic and not deferred_evaluation:
             _recover_due_evaluation(session)
         elif diagnostic and not cold:
             record_post_r3(session)
@@ -361,7 +362,7 @@ def train(
             completed = run_rollouts(session, advance, after_rollout=after_rollout)
             if not completed:
                 return
-            if not cold and not diagnostic and not checked_final_evaluation and policy_hash(policy.state_dict()) not in state["evaluated"]:
+            if not deferred_evaluation and not diagnostic and not checked_final_evaluation and policy_hash(policy.state_dict()) not in state["evaluated"]:
                 development(config, plan, out, state, shuffle, clock)
                 monitor.record_cuda_memory(policy, "after_evaluation")
             clock.progress()

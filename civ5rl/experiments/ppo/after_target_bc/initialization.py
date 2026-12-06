@@ -151,6 +151,9 @@ def initialize(config: dict[str, Any], out: Path) -> dict[str, Any]:
     inherited = experiment.get("parent_optimizer") == "preserve"
     parent_record = _verify_parent_lineage(experiment, parent, inherited=inherited)
     plan = _initial_evaluation_plan(config)
+    if experiment.get("embedded_r3_gate"):
+        plan["observation"] = {"variant": config["model"]["variant"], "gru_mode": "carry"}
+        plan["hash"] = digest({k: v for k, v in plan.items() if k != "hash"})
     write_json(out / "manifest.json", plan)
     seed = config.get("seed", 17)
     torch_seed = seed_for(seed, 0, "torch", namespace=experiment["torch_namespace"]) if inherited else seed

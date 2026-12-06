@@ -91,7 +91,7 @@ def extends_parent(config):
 
 
 def public_frame_transfer(config):
-    return (config.get("model", {}).get("variant") == PolicyVariant.PUBLIC_FRAME_GRU
+    return (config.get("model", {}).get("variant") in (PolicyVariant.PUBLIC_FRAME_GRU, PolicyVariant.CURRENT_VISIBILITY)
             and config.get("experiment", {}).get("parent_optimizer") == "preserve")
 
 

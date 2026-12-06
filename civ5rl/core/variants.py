@@ -5,6 +5,8 @@ from civ5rl.core.schema import C2_HEX_BLOCKS, HEX_BLOCKS
 
 
 class PolicyVariant(StrEnum):
+    CURRENT_VISIBILITY = "C2PA-current-visibility"
+    CURRENT_VISIBILITY_RESET = "C2PA-current-visibility-reset"
     PUBLIC_FRAME_GRU = "C2PA-public-frame"
     ENEMY_TRACE = "C2PA-enemy-trace"
     MOVE_REVEAL = "C2PA-move-reveal"
@@ -106,6 +108,8 @@ VARIANT_SPECS[PolicyVariant.PUBLIC_FRAME_GRU] = replace(
     VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU],
     variant=PolicyVariant.PUBLIC_FRAME_GRU, uses_contact_history=False,
 )
+for variant in (PolicyVariant.CURRENT_VISIBILITY, PolicyVariant.CURRENT_VISIBILITY_RESET):
+    VARIANT_SPECS[variant] = replace(VARIANT_SPECS[PolicyVariant.PUBLIC_FRAME_GRU], variant=variant)
 VARIANT_SPECS[PolicyVariant.MAP_HISTORY] = replace(
     VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU],
     variant=PolicyVariant.MAP_HISTORY, map_history=True,

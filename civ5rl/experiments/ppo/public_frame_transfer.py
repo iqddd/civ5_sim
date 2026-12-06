@@ -3,6 +3,7 @@
 import subprocess
 import sys
 from collections import Counter
+from dataclasses import replace
 from copy import deepcopy
 from pathlib import Path
 
@@ -44,9 +45,8 @@ def collection_metrics(episodes):
 @torch.no_grad()
 def check_import(parent, initial, cases):
     original, copied = [torch.load(path, weights_only=False, map_location="cpu") for path in (parent, initial)]
-    if (original["variant"], copied["variant"]) != (
-        PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU, PolicyVariant.PUBLIC_FRAME_GRU
-    ):
+    if (original["variant"] != PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU
+            or copied["variant"] not in (PolicyVariant.PUBLIC_FRAME_GRU, PolicyVariant.CURRENT_VISIBILITY)):
         raise ValueError("Unexpected checkpoint variants at transfer")
     assert_equal(original["model"], copied["model"])
     assert_equal(original["optimizer"], copied["optimizer"])
@@ -72,10 +72,28 @@ def check_import(parent, initial, cases):
                 altered.last_visible[hidden[0]] = 0
                 altered.contacts[-1] = ContactRecord(0, int(hidden[0]), 41, 0)
                 altered.seen_enemies[-1] = 0
+                if agent.policy.variant == PolicyVariant.CURRENT_VISIBILITY:
+                    from civ5rl.core.schema import TILE
+                    from civ5rl.core.variants import variant_spec
+
+                    # Reference the original intervention, applied just before packing.
+                    old = deepcopy(altered)
+                    old.variant_spec = variant_spec(PolicyVariant.PUBLIC_FRAME_GRU)
+                    legacy = old.encode(obs, legal)
+                    cells = legacy.cells.copy()
+                    cells[:, TILE["seen"]] = cells[:, TILE["visible"]]
+                    cells[:, TILE["visibility_age"]] = 1 - cells[:, TILE["visible"]]
+                    reference = batch_inputs([replace(legacy, cells=cells)], "cpu", compact_units=True)
+                    actual = batch_inputs([deepcopy(altered).encode(obs, legal)], "cpu", compact_units=True)
+                    assert_equal(reference, actual)
+                    assert_equal(agent.policy(reference, agent.hidden), agent.policy(actual, agent.hidden))
+                    reset = type(agent.policy)(PolicyVariant.CURRENT_VISIBILITY_RESET).eval()
+                    reset.load_state_dict(agent.policy.state_dict())
+                    assert_equal(agent.policy(actual), reset(actual, agent.hidden))
                 a, b = [batch_inputs([enc.encode(obs, legal)], "cpu", compact_units=True)
                         for enc in (agent.encoder, altered)]
                 equal = all(torch.equal(a[key], b[key]) for key in a)
-                if equal != (agent.policy.variant == PolicyVariant.PUBLIC_FRAME_GRU):
+                if equal != (agent.policy.variant == copied["variant"]):
                     raise ValueError("Packed inputs failed the reconnaissance-history contrast")
                 agent.reset(context)
                 if agent.hidden is not None:

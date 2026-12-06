@@ -227,6 +227,9 @@ class ObservationEncoder:
             ):
                 cells[:, TILE[name]] = 0
             globals_[GLOBAL["contacts"]] = 0
+            if self.variant_spec.variant in (PolicyVariant.CURRENT_VISIBILITY, PolicyVariant.CURRENT_VISIBILITY_RESET):
+                cells[:, TILE["seen"]] = cells[:, TILE["visible"]]
+                cells[:, TILE["visibility_age"]] = 1 - cells[:, TILE["visible"]]
         if not self.variant_spec.uses_contact_history and not self.variant_spec.is_recurrent:
             for name in ("elapsed", "new_turn"):
                 globals_[GLOBAL[name]] = 0
