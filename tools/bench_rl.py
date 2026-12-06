@@ -208,6 +208,7 @@ def main():
             "full-cycle",
             "replay",
             "ppo-update",
+            "ppo-r1-replay",
             "selfplay-profile",
             "cell-memory",
             "map-history",
@@ -373,6 +374,12 @@ def main():
         help="Former per-fork barrier control; 0 skips",
     )
     args = parser.parse_args()
+    if args.phase == "ppo-r1-replay":
+        if args.run is None:
+            parser.error("ppo-r1-replay requires --run with the archived pilot")
+        from civ5rl.experiments.benchmarks.r1_replay import compare
+
+        return compare(args.run, args.out)
     if args.phase != "ppo-update" and (
         args.baseline_result or args.minibatch_tokens is not None or args.check_rollback
         or args.configured_epochs or args.audit_kl_prefixes or args.compare_kl_schedules
