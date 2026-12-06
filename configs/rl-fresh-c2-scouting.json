@@ -1,0 +1,14 @@
+{
+  "base_config": "configs/rl-cp-imitation-target-c2.json",
+  "kind": "rl01.fresh_c2_scouting",
+  "output": "artifacts/rl/fresh-c2-scouting-precheck",
+  "parent": null,
+  "seed": 20261207,
+  "source_archive": "artifacts/rl/development-history-3.7z",
+  "source_sha256": "8a9033c0fa01bfb0ffbb5028a94abd3e3d6ae2ff4a9f9d3e13e0c318551f1cd9",
+  "target_manifest": "artifacts/rl/ppo-m5-cpv206-clean-v1/manifest.json",
+  "target_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+  "arms": {"A": "C2", "B": "C2-current-visibility", "C": "C2-current-visibility-F4"},
+  "optimizer": {"lr": 0.0001, "eps": 0.00001, "betas": [0.9, 0.999], "weight_decay": 0},
+  "experiment": {"shuffle_namespace": "fresh_c2_scouting_bc_v1"}
+}

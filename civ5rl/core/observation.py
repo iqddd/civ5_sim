@@ -119,6 +119,10 @@ class ObservationEncoder:
             raise ValueError("RL-01 requires a non-wrapping map with axes 2..16")
         self.variant_spec = variant_spec(variant)
         self.variant = self.variant_spec.variant
+        self.track_scouting = self.variant not in (
+            PolicyVariant.LEARNED_SCOUT, PolicyVariant.C2_FRAME,
+            PolicyVariant.C2_FRAME_MAP, PolicyVariant.C2_FRAME_MAP_RESET,
+        )
         self.side = context["side"]
         self.max_rounds = context["max_rounds"]
         self.random_damage = context["random_damage"]
@@ -227,7 +231,7 @@ class ObservationEncoder:
             ):
                 cells[:, TILE[name]] = 0
             globals_[GLOBAL["contacts"]] = 0
-            if self.variant_spec.variant in (PolicyVariant.CURRENT_VISIBILITY, PolicyVariant.CURRENT_VISIBILITY_RESET, PolicyVariant.LEARNED_SCOUT):
+            if self.variant_spec.current_visibility:
                 cells[:, TILE["seen"]] = cells[:, TILE["visible"]]
                 cells[:, TILE["visibility_age"]] = 1 - cells[:, TILE["visible"]]
         if not self.variant_spec.uses_contact_history and not self.variant_spec.is_recurrent:
@@ -250,7 +254,7 @@ class ObservationEncoder:
         visibility = np.asarray(observation["visibility"], dtype=bool)
         cells = self.static.copy()
         cells[:, TILE["visible"]] = visibility
-        if self.variant != PolicyVariant.LEARNED_SCOUT:
+        if self.track_scouting:
             self.last_visible[visibility] = clock
             seen = self.last_visible >= 0
             cells[:, TILE["visibility_age"]] = np.where(
@@ -281,7 +285,7 @@ class ObservationEncoder:
                 enemy.append(u)
                 cells[i, TILE["enemy_type"].start + kind] = 1
                 cells[i, TILE["enemy_status"]] = (u["hp"] / HP_SCALE, u["fortified"])
-        if self.variant == PolicyVariant.LEARNED_SCOUT:
+        if not self.track_scouting:
             return cells, own, enemy
         historical = self.update_enemy_contacts(enemy, visibility, observation["turn"], clock)
         for (tile, kind), records in historical.items():

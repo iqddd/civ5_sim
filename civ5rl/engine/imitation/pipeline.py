@@ -260,7 +260,7 @@ def _enqueue_gpu_step(
             record_function("bc::prefixes") if annotate else nullcontext(),
             torch.no_grad(),
         ):
-            hidden = torch.zeros((1, staged.spans_len, policy.hidden_size), device=device)
+            hidden = torch.zeros((1, staged.spans_len, policy.state_size), device=device)
             for slots_gpu, gpu_spatial, lengths in staged.prefix_blocks:
                 if policy.spatial_cuda_graphs:
                     torch.compiler.cudagraph_mark_step_begin()

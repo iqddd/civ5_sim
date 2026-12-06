@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 from collections import Counter, OrderedDict
@@ -239,7 +240,7 @@ class FileDemonstrations:
 
 def prepare_episode(task):
     """Encode once; store fixed arrays and ragged legal-action arrays losslessly."""
-    root, entry, destination = task
+    root, entry, destination, *encoding = task
     root, destination = Path(root), Path(destination)
     started = perf_counter()
     episode = read_gzip_json(_resolve_episode_path(root, entry["path"]))
@@ -247,7 +248,12 @@ def prepare_episode(task):
         raise ValueError("Prepared episode match_id differs from collection entry")
     if "side" in entry and episode.get("side") != entry["side"]:
         raise ValueError("Prepared episode side differs from collection entry")
-    encoded = encode_demonstration(episode)
+    if encoding:
+        from civ5rl.provenance.common import file_sha256
+
+        if file_sha256(_resolve_episode_path(root, entry["path"])) != entry["sha256"]:
+            raise ValueError(f"Changed demonstration: {entry['path']}")
+    encoded = encode_demonstration(episode, *encoding)
     masks = np.asarray([r["supervised"] for r in episode["decisions"]], dtype=np.bool_)
     if masks.tolist() != entry["supervised"]:
         raise ValueError("Prepared input label mask differs from collection")
@@ -282,8 +288,15 @@ def prepare_episode(task):
     prepared_rel = (
         destination.relative_to(root).as_posix() if destination.is_relative_to(root) else destination.name
     )
+    metadata = {}
+    if encoding:
+        decisions = hashlib.sha256()
+        for key in ("offsets", "indices", "mask", "sources", "targets", "action_features", "previous"):
+            decisions.update(np.ascontiguousarray(arrays[key]))
+        metadata = {"encoding_variant": str(encoding[0]), "decision_sha256": decisions.hexdigest()}
     return {
         **entry,
+        **metadata,
         "prepared": prepared_rel,
         "prepared_bytes": size,
         "preparation_seconds": perf_counter() - started,
@@ -297,10 +310,12 @@ def _prepared_directory(root, scratch_dir=None):
     return base / "prepared-inputs" / "v2"
 
 
-def prepare_inputs(root, entries, workers=4, *, scratch_dir=None):
+def prepare_inputs(root, entries, workers=4, *, scratch_dir=None, encoding_variant=None):
     """One bounded streaming preparation pass, never a second full CPU corpus."""
     root = Path(root)
     directory = _prepared_directory(root, scratch_dir)
+    if encoding_variant is not None:
+        directory = directory / encoding_variant
     index = directory / "index.json"
     keys = [_entry_key(e) for e in entries]
     if len(keys) != len(set(keys)):
@@ -309,11 +324,17 @@ def prepare_inputs(root, entries, workers=4, *, scratch_dir=None):
         saved = read_json(index)
         if saved["schema"] != 2 or [_entry_key(e) for e in saved["entries"]] != keys:
             raise ValueError("Prepared corpus differs")
+        if encoding_variant is not None and any(
+            old["sha256"] != new["sha256"] or old.get("encoding_variant") != encoding_variant
+            for old, new in zip(saved["entries"], entries, strict=True)
+        ):
+            raise ValueError("Prepared public encoding or source hash differs")
         return saved
     started = perf_counter()
     prepared = []
     with pool(workers) as executor:
-        tasks = [(str(root), e, str(directory / _prepared_filename(i, e))) for i, e in enumerate(entries)]
+        encoding = () if encoding_variant is None else (encoding_variant,)
+        tasks = [(str(root), e, str(directory / _prepared_filename(i, e)), *encoding) for i, e in enumerate(entries)]
         # map's iterator is consumed as workers finish; only a few episodes are materialized per worker.
         for i, result in enumerate(executor.map(prepare_episode, tasks)):
             prepared.append(result)
@@ -468,6 +489,15 @@ class PreparedDemonstrations(FileDemonstrations):
         super().__init__(root, entries, device, limit_bytes)
         self.variant = PolicyVariant(variant)
         self.prepared_dir = _prepared_directory(root, scratch_dir)
+        self.encoding_variant = entries[0].get("encoding_variant") if entries else None
+        if self.encoding_variant is not None:
+            expected = (PolicyVariant.C2_FRAME if self.variant in (PolicyVariant.C2_FRAME_MAP, PolicyVariant.C2_FRAME_MAP_RESET)
+                        else self.variant)
+            if self.encoding_variant != expected or any(e.get("encoding_variant") != expected for e in entries):
+                raise ValueError("Prepared input variant differs from the policy")
+            self.prepared_dir = self.prepared_dir / expected
+        elif self.variant in (PolicyVariant.C2_FRAME, PolicyVariant.C2_FRAME_MAP, PolicyVariant.C2_FRAME_MAP_RESET):
+            raise ValueError("Current-frame C2 requires a current-frame demonstration cache")
         self.episodes = RawEpisodeView(self)
         self.raw_index = None
         self.raw_episode = None
@@ -497,7 +527,7 @@ class PreparedDemonstrations(FileDemonstrations):
         self.counters["prepared_read_seconds"] += elapsed
         if arrays["mask"].tolist() != self.masks[index]:
             raise ValueError("Prepared mask changed")
-        if self.variant == PolicyVariant.CONTACTS_GRU_C2:
+        if self.variant == PolicyVariant.CONTACTS_GRU_C2 and self.encoding_variant is None:
             arrays = {
                 **arrays,
                 "globals": convert_globals_time_to_c2(arrays["globals"]),

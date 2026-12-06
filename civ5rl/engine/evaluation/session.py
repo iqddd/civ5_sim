@@ -98,7 +98,8 @@ def evaluation_policy_identity(checkpoint):
     saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
     fingerprint = policy_hash(saved["model"])
     # F2 v1 and v2 have identical tensor layouts but different forward scales.
-    versioned = (PolicyVariant.MAP_POOL_V2, PolicyVariant.CELL_MEMORY, PolicyVariant.CELL_MEMORY_HALF_TURN,
+    versioned = (PolicyVariant.C2_FRAME, PolicyVariant.C2_FRAME_MAP, PolicyVariant.C2_FRAME_MAP_RESET,
+                 PolicyVariant.MAP_POOL_V2, PolicyVariant.CELL_MEMORY, PolicyVariant.CELL_MEMORY_HALF_TURN,
                  PolicyVariant.MAP_HISTORY, PolicyVariant.MAP_HISTORY_OFF,
                  PolicyVariant.MOVE_REVEAL, PolicyVariant.MOVE_REVEAL_ERASED, PolicyVariant.PUBLIC_FRAME_GRU,
                  PolicyVariant.CURRENT_VISIBILITY, PolicyVariant.CURRENT_VISIBILITY_RESET)

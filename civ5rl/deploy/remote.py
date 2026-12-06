@@ -259,13 +259,14 @@ def stage_inputs(
     manifest = (
         manifest or cfg.get("target_manifest") or experiment.get("parent_manifest")
     )
-    if not parent or not manifest:
+    fresh = cfg.get("kind") == "rl01.fresh_c2_scouting"
+    if (not parent and not fresh) or not manifest:
         raise ValueError(
             "Specify parent and manifest, or set experiment.parent and parent_manifest"
         )
     names = [
         *config_files,
-        parent,
+        *([parent] if parent else []),
         manifest,
         *extra_inputs,
         "build/combat_rules.h",
@@ -368,7 +369,7 @@ def stage_inputs(
         names.extend(_open_maps(_read(root / "artifacts/rl/corpus/manifest.json")))
     if cfg.get("kind") in ("rl01.frozen_critic_probe", "rl01.position_value"):
         names.extend(entry["path"] for entry in _read(root / manifest)["base"]["maps"] if entry["split"] == "train")
-    elif not memory_probe and cfg.get("kind") not in {"rl01.temperature_turn_diagnostic", "rl01.learned_scouting"}:
+    elif not fresh and not memory_probe and cfg.get("kind") not in {"rl01.temperature_turn_diagnostic", "rl01.learned_scouting"}:
         names.extend(_open_maps(_read(root / _relative_file(root, manifest))))
 
     resolved_inputs = sorted({_relative_file(root, name) for name in names})

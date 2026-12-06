@@ -5,6 +5,9 @@ from civ5rl.core.schema import C2_HEX_BLOCKS, HEX_BLOCKS
 
 
 class PolicyVariant(StrEnum):
+    C2_FRAME = "C2-current-visibility"
+    C2_FRAME_MAP = "C2-current-visibility-F4"
+    C2_FRAME_MAP_RESET = "C2-current-visibility-F4-half-turn-reset"
     LEARNED_SCOUT = "C2PA-learned-scouting"
     CURRENT_VISIBILITY = "C2PA-current-visibility"
     CURRENT_VISIBILITY_RESET = "C2PA-current-visibility-reset"
@@ -49,6 +52,7 @@ class VariantSpec:
     map_history: bool = False
     move_reveal: bool = False
     enemy_trace: bool = False
+    current_visibility: bool = False
 
 
 VARIANT_SPECS: dict[PolicyVariant, VariantSpec] = {
@@ -109,8 +113,13 @@ VARIANT_SPECS[PolicyVariant.PUBLIC_FRAME_GRU] = replace(
     VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU],
     variant=PolicyVariant.PUBLIC_FRAME_GRU, uses_contact_history=False,
 )
+for variant, mode in ((PolicyVariant.C2_FRAME, None), (PolicyVariant.C2_FRAME_MAP, "carry"),
+                      (PolicyVariant.C2_FRAME_MAP_RESET, "half_turn_reset")):
+    VARIANT_SPECS[variant] = replace(VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2], variant=variant,
+                                     uses_contact_history=False, current_visibility=True, cell_memory=mode)
+
 for variant in (PolicyVariant.CURRENT_VISIBILITY, PolicyVariant.CURRENT_VISIBILITY_RESET, PolicyVariant.LEARNED_SCOUT):
-    VARIANT_SPECS[variant] = replace(VARIANT_SPECS[PolicyVariant.PUBLIC_FRAME_GRU], variant=variant)
+    VARIANT_SPECS[variant] = replace(VARIANT_SPECS[PolicyVariant.PUBLIC_FRAME_GRU], variant=variant, current_visibility=True)
 VARIANT_SPECS[PolicyVariant.MAP_HISTORY] = replace(
     VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU],
     variant=PolicyVariant.MAP_HISTORY, map_history=True,
