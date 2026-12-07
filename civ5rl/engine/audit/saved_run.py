@@ -54,7 +54,10 @@ def verify_ppo_ledger(directory, *, offsets=None):
     run = read_json(config_path)
     config = run.get("config", run)
     threshold = config.get("ppo", {}).get("stop_kl", 0.015)
-    adaptive_kl = config.get("ppo", {}).get("kl_measurement") == ADAPTIVE_KL
+    configured_kl = config.get("ppo", {}).get("kl_measurement")
+    revision_path = directory / "source-revisions" / "r4-kl.json"
+    r4_revision = (read_json(revision_path)
+                   if config.get("experiment", {}).get("fresh_c2_arm") and revision_path.is_file() else None)
     if (
         not isinstance(threshold, (int, float))
         or not math.isfinite(threshold)
@@ -97,6 +100,12 @@ def verify_ppo_ledger(directory, *, offsets=None):
                     raise ValueError(f"Out-of-sequence {key} identifier")
                 previous_ids[key] = value
         ppo = row["ppo"]
+        row_kl = configured_kl
+        if r4_revision and row["rollout"] >= r4_revision["first_rollout"]:
+            row_kl = r4_revision["kl_measurement"]
+            if ppo.get("kl_measurement") != row_kl or r4_revision["stop_kl"] != threshold:
+                raise ValueError("PPO ledger differs from the registered R4 KL schedule")
+        adaptive_kl = row_kl == ADAPTIVE_KL
         records = ppo.get("optimizer_step_records")
         skipped = ppo.get("PPO_skipped") is True
         if (

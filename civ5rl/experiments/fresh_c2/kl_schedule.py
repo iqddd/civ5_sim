@@ -3,12 +3,10 @@
 from contextlib import ExitStack
 from pathlib import Path
 
+from civ5rl.protocols.ppo.rules import ADAPTIVE_KL
 from civ5rl.provenance.common import file_sha256, read_json, write_json
 from civ5rl.provenance.execution import git_code
 from civ5rl.provenance.lock import RunLock
-
-
-EARLY_C2_KL = "whole_rollout_after_epoch_or_minibatch_spike"
 
 
 def register_r4(root):
@@ -40,11 +38,15 @@ def register_r4(root):
             previous = recorded["previous_execution"] if recorded else binding
             updated = {**previous, "git_commit": commit}
             receipt = dict(previous_execution=previous, execution=updated, first_rollout=4,
-                           kl_measurement=EARLY_C2_KL, spike=0.010, stop_kl=0.015,
+                           kl_measurement=ADAPTIVE_KL, spike=ppo["stop_kl"], stop_kl=ppo["stop_kl"],
                            boundary=review, ledger_sha256=file_sha256(run / "updates.jsonl"))
             pinned = recorded["execution"] if recorded else previous
+            # The superseded early-C2 receipt can only be rebound at the exact
+            # reviewed R3 boundary. A run that advanced cannot enter this path.
+            legacy = {**receipt, "execution": pinned,
+                      "kl_measurement": "whole_rollout_after_epoch_or_minibatch_spike", "spike": 0.010}
             if (binding not in (previous, pinned, updated)
-                    or (recorded and {**recorded, "execution": updated} != receipt)):
+                    or (recorded and recorded not in ({**receipt, "execution": pinned}, legacy))):
                 raise ValueError(f"{arm}: conflicting R4 revision")
             pending.append((run, path, updated, receipt))
         for run, path, updated, receipt in pending:

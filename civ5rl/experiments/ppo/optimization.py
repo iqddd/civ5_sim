@@ -6,6 +6,7 @@ import torch
 
 from civ5rl.engine.ppo.core import update
 from civ5rl.engine.runtime.telemetry import CompilationClock
+from civ5rl.protocols.ppo.rules import ADAPTIVE_KL
 from civ5rl.provenance.common import write_json
 
 
@@ -13,9 +14,7 @@ def update_config(config, number):
     """Resolve the optimizer and KL schedule at the saved rollout number."""
     arm = config.get("experiment", {}).get("fresh_c2_arm")
     if number >= 4 and arm in ("A", "B", "C"):
-        from civ5rl.experiments.fresh_c2.kl_schedule import EARLY_C2_KL
-
-        config = {**config, "ppo": {**config["ppo"], "kl_measurement": EARLY_C2_KL}}
+        config = {**config, "ppo": {**config["ppo"], "kl_measurement": ADAPTIVE_KL}}
         if arm == "C":
             # Group similar episode lengths for full KL only. The training
             # sampler keeps its original recurrent spans and shuffle order.

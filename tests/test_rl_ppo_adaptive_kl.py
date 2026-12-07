@@ -149,16 +149,29 @@ def test_sorted_replay_keeps_history_and_stable_episode_slots():
         assert spans[-1].stop == np.diff(Cache.offsets)[episode]
 
 
-def test_ledger_binds_accepted_steps_to_a_verified_prefix(tmp_path):
+@pytest.mark.parametrize("fresh_c2", [False, True])
+def test_ledger_binds_accepted_steps_to_a_verified_prefix(tmp_path, fresh_c2):
     result, *_ = _run([0.0, 0.004, 0.009, 0.011])
     row = {"rollout": 1, "decisions": 3, "ppo": result}
     ledger = tmp_path / "updates.jsonl"
-    write_json(tmp_path / "resolved-config.json", {"ppo": {"kl_measurement": ADAPTIVE_KL, "stop_kl": 0.008}})
+    config = {"ppo": {"kl_measurement": ADAPTIVE_KL, "stop_kl": 0.008}}
+    offsets = None
+    if fresh_c2:
+        # A resumed C2 keeps its frozen pilot config, but the committed
+        # continuation schedule must still activate the adaptive ledger audit.
+        config["experiment"] = {"fresh_c2_arm": "A"}
+        config["ppo"]["kl_measurement"] = "whole_rollout_after_optimizer_step"
+        row["rollout"] = 4
+        result["kl_measurement"] = ADAPTIVE_KL
+        offsets = {"updates": 3}
+        write_json(tmp_path / "source-revisions" / "r4-kl.json",
+                   {"first_rollout": 4, "kl_measurement": ADAPTIVE_KL, "stop_kl": 0.008})
+    write_json(tmp_path / "resolved-config.json", config)
     write_json(tmp_path / "state.json", {"optimizer_steps": 1, "decisions": 3})
     append_jsonl(ledger, row)
-    assert verify_ppo_ledger(tmp_path)["totals"]["accepted"] == 1
+    assert verify_ppo_ledger(tmp_path, offsets=offsets)["totals"]["accepted"] == 1
     ledger.unlink()
     result["final_accepted_kl"] = 0.007
     append_jsonl(ledger, row)
     with pytest.raises(ValueError, match="differs from the last committed boundary"):
-        verify_ppo_ledger(tmp_path)
+        verify_ppo_ledger(tmp_path, offsets=offsets)
