@@ -18,6 +18,18 @@ VAST_COUNTRIES = (
 ).split()
 
 
+# Project defaults for the RTX 5090 training profile. Later CLI options take precedence.
+RTX_5090_DEFAULTS = (
+    "--max-price", "0.70",
+    "--disk-gb", "80",
+    "--min-inet-down-mbps", "400",
+    "--general-min-mbps", "200",
+    "--general-fail-ratio", "0.20",
+    "--hf-min-mbps", "200",
+    "--parallel", "2",
+)
+
+
 def normalize_cpu(name):
     name = name.lower().replace("™", "").replace("®", "")
     name = re.sub(r"\b(?:amd|intel|processor)\b|\b\d+(?:st|nd|rd|th) gen\b|\b\d+[- ]cores?\b", "", name)
@@ -76,6 +88,9 @@ def rent(argv):
     manager = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = manager
     spec.loader.exec_module(manager)
+    profile = manager.parser().parse_args(["create", *stock_args]).profile
+    if profile == "5090":
+        stock_args = [*RTX_5090_DEFAULTS, *stock_args]
     use_ratings = args.cpu_score_min is not None or sort_by != "price"
     if use_ratings or args.min_vram_gib is not None:
         document = Path(__file__).resolve().parents[2] / "configs/vast-cpu-ratings.json"
