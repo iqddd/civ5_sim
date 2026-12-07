@@ -993,11 +993,12 @@ class Policy(nn.Module):
 
     def forward_sequences(
         self, batch, lengths, hidden=None, *, memory_only=False, compute_value=True,
-        spatial_runner=None, return_actions=False, return_memory=False,
+        spatial_runner=None, return_actions=False, return_memory=False, checkpoint_cells=True,
     ):
         if self.variant_spec.cell_memory:
             x, h, last = self.cell_memory_features(
-                batch, lengths, hidden, spatial_runner=spatial_runner, return_sequence=not memory_only
+                batch, lengths, hidden, spatial_runner=spatial_runner,
+                return_sequence=not memory_only, checkpoint_cells=checkpoint_cells,
             )
         else:
             self._check_sequences(len(batch["cells"]), lengths, hidden)
@@ -1016,7 +1017,7 @@ class Policy(nn.Module):
         return logits, value, last
 
     def cell_memory_features(self, batch, lengths, hidden, *, spatial_runner=None, mode=None, cells=None,
-                             return_residual=False, return_sequence=True):
+                             return_residual=False, return_sequence=True, checkpoint_cells=True):
         if hidden is not None and hidden.shape != (1, len(lengths), self.state_size):
             raise ValueError("Invalid packed F4 recurrent state")
         x = self.encode_spatial(batch, spatial_runner=spatial_runner)[0] if cells is None else cells
@@ -1028,6 +1029,7 @@ class Policy(nn.Module):
             message, last = self.cell_memory.scan(
                 x, batch, lengths, previous, mode, self.cell_step,
                 use_replay_graphs=isinstance(spatial_runner, StaticSpatialGraph),
+                checkpoint_blocks=checkpoint_cells,
             )
             residual = self.memory_output(message)
             mask = batch["cell_mask"]

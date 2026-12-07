@@ -61,7 +61,7 @@ class CellMemoryCore(nn.Module):
         updated = candidate + (iz + hz).sigmoid() * (state - candidate)
         return updated.masked_fill(~valid[..., None], 0), message
 
-    def scan(self, x, batch, lengths, packed, mode, step, *, use_replay_graphs=False):
+    def scan(self, x, batch, lengths, packed, mode, step, *, use_replay_graphs=False, checkpoint_blocks=True):
         """Only the state-dependent part runs serially; each row is one public decision."""
         n = batch["cell_mask"].shape[1]
         x = x[:, :n].float()
@@ -93,15 +93,21 @@ class CellMemoryCore(nn.Module):
             active = torch.arange(len(padded), device=x.device)[:, None] < sizes
 
             sequence, last = self._run_blocks(
-                step, state, padded, resets, active, neighbors, valid, use_replay_graphs=use_replay_graphs
+                step, state, padded, resets, active, neighbors, valid,
+                use_replay_graphs=use_replay_graphs, checkpoint_blocks=checkpoint_blocks,
             )
             messages = torch.cat([sequence[:length, i] for i, length in enumerate(lengths)], 0)
         return messages, F.pad(last, (0, 0, 0, MAX_MAP_CELLS-n)).flatten(1)[None]
 
-    def _run_blocks(self, step, state, rows, resets, active, neighbors, valid, *, use_replay_graphs):
+    def _run_blocks(
+        self, step, state, rows, resets, active, neighbors, valid, *, use_replay_graphs, checkpoint_blocks,
+    ):
         run = partial(_scan_block, step)
         geometry = neighbors, valid
         gradients = torch.is_grad_enabled() and state.is_cuda
+        if gradients and not checkpoint_blocks:
+            last, messages = run(state, rows, resets, active, *geometry)
+            return messages, last
         graph = None
         if (
             use_replay_graphs and self.replay_graphs is not None and state.is_cuda

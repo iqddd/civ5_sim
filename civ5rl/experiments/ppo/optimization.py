@@ -20,6 +20,7 @@ def update_config(config, number):
             # Group similar episode lengths for full KL only. The training
             # sampler keeps its original recurrent spans and shuffle order.
             config["performance"] = {**config["performance"], "kl_sort_sequences_by_length": True}
+            config["performance"].setdefault("ppo_cell_scan_checkpointing", False)
     settings = config["optimizer"]
     first = settings.get("first_update_group_lrs")
     if number != 1 or not first:
@@ -58,6 +59,10 @@ def run_optimization(
         metrics["kl_sort_sequences_by_length"] = effective["performance"].get(
             "kl_sort_sequences_by_length", False
         )
+        if session.config["experiment"]["fresh_c2_arm"] == "C":
+            metrics["cell_scan_checkpointing"] = effective["performance"].get(
+                "ppo_cell_scan_checkpointing", True
+            )
     if phased:
         metrics["operation_seconds"] = ended - started
         metrics["operation_without_compilation_seconds"] = metrics["operation_seconds"] - compiler.seconds(

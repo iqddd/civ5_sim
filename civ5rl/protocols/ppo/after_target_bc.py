@@ -138,6 +138,8 @@ def _validate_policy_updates(config):
         raise ValueError("performance.kl_sequences_per_batch must be a positive integer")
     if type(performance.get("kl_sort_sequences_by_length", False)) is not bool:
         raise ValueError("performance.kl_sort_sequences_by_length must be boolean")
+    if type(performance.get("ppo_cell_scan_checkpointing", True)) is not bool:
+        raise ValueError("performance.ppo_cell_scan_checkpointing must be boolean")
     return episode_equal, positive_draw, profile
 
 

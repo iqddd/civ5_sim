@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
-from functools import lru_cache
+from functools import lru_cache, partial
 from time import perf_counter
 from typing import ContextManager, Protocol, TypeAlias
 
@@ -112,6 +112,8 @@ class BatchedBackend:
             policy, spatial_graph=options.get("ppo_spatial_cuda_graph", True)
         )
         self.training_forward = policy.forward_sequences
+        if not options.get("ppo_cell_scan_checkpointing", True):
+            self.training_forward = partial(self.training_forward, checkpoint_cells=False)
         if sequence_observer is not None:
             self.replay_forward = self._observe_sequences(self.replay_forward, sequence_observer)
             self.training_forward = self._observe_sequences(self.training_forward, sequence_observer)
