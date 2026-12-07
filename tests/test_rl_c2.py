@@ -12,6 +12,7 @@ from civ5map.runtime import distance as runtime_hex_distance
 from civ5rl.core.model import (
     BucketBias,
     Policy,
+    _current_frame_unit_keys,
     batch_inputs,
     hex_distance_buckets_from_neighbors,
     unit_cell_mask_from_cells,
@@ -23,7 +24,7 @@ from civ5rl.core.observation import (
     distance,
     ordered_actions,
 )
-from civ5rl.core.schema import GLOBAL
+from civ5rl.core.schema import ACTION_DIM, GLOBAL, TILE
 from civ5rl.engine.imitation.storage import (
     PreparedDemonstrations,
     prepare_inputs,
@@ -69,6 +70,49 @@ def make_context(s, side=0, max_rounds=30):
 
 
 class C2Tests(unittest.TestCase):
+    def test_current_frame_attention_keeps_all_public_keys_and_handles_an_empty_row(self):
+        scenario = make_scenario()
+        encoder = ObservationEncoder(make_context(scenario), "C2-current-visibility-F4")
+        with Battle(scenario) as battle:
+            row = encoder.encode(battle.observe(0), ordered_actions(battle.available_actions()))
+        batch = batch_inputs([row, row], "cpu")
+        cells, mask, neighbors = (batch[name] for name in ("cells", "cell_mask", "neighbors"))
+        for field in ("own_type", "enemy_type"):
+            cells[:, :, TILE[field]] = 0
+        own, enemy = torch.arange(5, 18), torch.arange(87, 100)
+        cells[0, own, TILE["own_type"].start] = 1
+        cells[0, enemy, TILE["enemy_type"].start] = 1
+        keys = _current_frame_unit_keys(cells, mask)
+        torch.testing.assert_close(keys[0, :26], torch.cat((own, enemy)))
+        self.assertTrue((keys[0, 26:] == -1).all())
+        self.assertTrue((keys[1] == -1).all())
+        policy = Policy("C2-current-visibility-F4")
+        x = torch.randn(2, 100, policy.hex_dim)
+        dense = policy.unit_attention(x, cells, neighbors, mask)
+        compact = policy.unit_attention(x, cells, neighbors, mask, keys)
+        torch.testing.assert_close(compact, dense)
+
+    def test_current_frame_head_factoring_preserves_scores_and_gradients(self):
+        policy = Policy("C2-current-visibility-F4")
+        x = torch.randn(2, 6, policy.hex_dim, requires_grad=True)
+        h = torch.randn(2, policy.hidden_size, requires_grad=True)
+        sources = torch.tensor([[2, 2, 4], [1, 1, -1]])
+        targets = torch.tensor([[0, 5, 4], [3, 5, -1]])
+        features = torch.randn(2, 3, ACTION_DIM)
+        mask = sources >= 0
+        batch = dict(sources=sources, targets=targets, action_features=features, action_mask=mask)
+        actual, _ = policy.heads(batch, x, h, compute_value=False)
+        rows = torch.arange(len(x))[:, None]
+        original = torch.cat((h[:, None].expand(-1, 3, -1),
+                              x[rows, sources.clamp_min(0)] * mask[..., None],
+                              x[rows, targets.clamp_min(0)] * mask[..., None], features), -1)
+        expected = policy.action(original).squeeze(-1).masked_fill(~mask, -torch.inf)
+        torch.testing.assert_close(actual, expected)
+        watched = (x, h, *policy.action.parameters())
+        for real, reference in zip(torch.autograd.grad(actual[mask].sum(), watched),
+                                   torch.autograd.grad(expected[mask].sum(), watched), strict=True):
+            torch.testing.assert_close(real, reference, rtol=2e-5, atol=1e-6)
+
     def test_cached_distance_geometry_matches_mixed_widths_and_compact_keys(self):
         from civ5rl.core.model import _hex_bucket_table
 

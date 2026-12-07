@@ -20,12 +20,22 @@ class _CapturedBlock:
         torch._foreach_copy_(self.inputs[-2:], (neighbors, valid))
 
     def __call__(self, state, rows, boundaries, live):
+        state_buffer, row_buffer, boundary_buffer, live_buffer = self.inputs[:-2]
+        steps = len(rows)
+        tail = steps < len(row_buffer)
+        if tail:
+            live_buffer[steps:].zero_()
+            row_buffer = row_buffer[:steps]
+            live_buffer = live_buffer[:steps]
+            if boundary_buffer is not None:
+                boundary_buffer = boundary_buffer[:steps]
         if boundaries is None:
-            torch._foreach_copy_((self.inputs[0], self.inputs[1], self.inputs[3]), (state, rows, live))
+            torch._foreach_copy_((state_buffer, row_buffer, live_buffer), (state, rows, live))
         else:
-            torch._foreach_copy_(self.inputs[:-2], (state, rows, boundaries, live))
+            torch._foreach_copy_((state_buffer, row_buffer, boundary_buffer, live_buffer), (state, rows, boundaries, live))
         self.graph.replay()
-        return self.outputs
+        last, messages = self.outputs
+        return last, messages[:steps] if tail else messages
 
 
 class CellScanGraphs:

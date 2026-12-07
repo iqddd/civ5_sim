@@ -13,7 +13,7 @@ class CellMemoryTests(unittest.TestCase):
     def test_graph_reuses_live_parameters_and_returns_owned_episode_state(self):
         torch.manual_seed(47)
         core = CellMemoryCore().cuda()
-        lengths = [20, 17]
+        lengths = [26, 19]
         total, cells = sum(lengths), 4
         x = torch.randn(total, cells, 128, device="cuda")
         public = torch.randn(total, 53, device="cuda")

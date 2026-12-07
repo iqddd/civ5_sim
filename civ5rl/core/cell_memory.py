@@ -146,7 +146,8 @@ class CellMemoryCore(nn.Module):
             for start in range(0, len(rows), SCAN_BLOCK_STEPS):
                 part = slice(start, start + SCAN_BLOCK_STEPS)
                 args = state, rows[part], None if resets is None else resets[part], active[part]
-                if len(args[1]) == SCAN_BLOCK_STEPS:
+                # Reuse the capture for long tails while limiting inactive GPU steps.
+                if len(args[1]) >= SCAN_BLOCK_STEPS // 2:
                     state, reads = graph(*args)
                 else:
                     state, reads = run(*args, *geometry)

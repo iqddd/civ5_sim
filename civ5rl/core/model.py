@@ -24,6 +24,7 @@ from civ5rl.core.schema import (
     HIDDEN_SIZE,
     MAX_MAP_AXIS,
     MAX_MAP_CELLS,
+    MAX_ROSTER_UNITS,
     MAP_HISTORY_DIM,
     MEMORY_MLP_DIM,
     OPPOSITE_HEX_OFFSET,
@@ -338,6 +339,18 @@ def unit_cell_mask_from_cells(cells: torch.Tensor, cell_mask: torch.Tensor) -> t
     enemy_present = (cells[..., TILE["enemy_type"]] > 0).any(-1)
     contact_present = (cells[..., TILE["contact_count"]] > 0).any(-1)
     return cell_mask & (own_present | enemy_present | contact_present)
+
+
+def _current_frame_unit_keys(cells, cell_mask):
+    """Pack live public units in cell order for observations without contacts."""
+    valid = unit_cell_mask_from_cells(cells, cell_mask)
+    size = valid.shape[1]
+    cells_by_index = torch.arange(size, device=cells.device)
+    # ObservationEncoder limits each army to MAX_ROSTER_UNITS. Powers of two
+    # keep the key width fixed for fixed-width spatial blocks and their graphs.
+    capacity = min(size, 1 << (2 * MAX_ROSTER_UNITS - 1).bit_length())
+    indices = torch.where(valid, cells_by_index, size).topk(capacity, largest=False).values
+    return indices.masked_fill(indices == size, -1)
 
 
 class BucketBias(torch.autograd.Function):
@@ -1093,6 +1106,8 @@ class Policy(nn.Module):
                 x = block(x, batch["neighbors"], mask)
         if self.unit_attention is not None:
             keys = batch["unit_indices"] if self.attention_backend == "compact_fp32" else None
+            if keys is None and self.variant_spec.current_visibility and self.variant_spec.cell_memory:
+                keys = _current_frame_unit_keys(batch["cells"], mask)
             if self.activation_checkpointing and torch.is_grad_enabled():
                 from torch.utils.checkpoint import checkpoint
 
@@ -1143,19 +1158,21 @@ class Policy(nn.Module):
                 flat[(idx.clamp_min(0) + offsets).reshape(-1)].reshape(b, -1, self.hex_dim)
                 * (idx >= 0).unsqueeze(-1)
             )
-        action_input = torch.cat(
-            (
-                h[:, None].expand(-1, batch["sources"].shape[1], -1),
-                *embeddings,
-                batch["action_features"],
-            ),
-            -1,
-        )
         # Preserve action probabilities across different rollout/replay batches.
         with torch.autocast(h.device.type, enabled=False):
             mask = batch["action_mask"]
+            if self.variant_spec.current_visibility and self.variant_spec.cell_memory:
+                layer = self.action[0]
+                shared = F.linear(h.float(), layer.weight[:, :self.hidden_size], layer.bias)
+                action_input = torch.cat((*embeddings, batch["action_features"]), -1)
+                first = F.linear(action_input.float(), layer.weight[:, self.hidden_size:]) + shared[:, None]
+            else:
+                action_input = torch.cat(
+                    (h[:, None].expand(-1, batch["sources"].shape[1], -1), *embeddings, batch["action_features"]), -1
+                )
+                first = self.action[0](action_input.float())
             if self.variant_spec.attack_preview:
-                first = self.action[0](action_input.float()) + self.attack_preview(batch["attack_preview"].float())
+                first = first + self.attack_preview(batch["attack_preview"].float())
                 if self.variant_spec.action_units or (compute_value and self.variant_spec.value_units):
                     keys, valid = _public_keys(batch, x)
                 if self.variant_spec.action_units and not ablate_command_units:
@@ -1169,7 +1186,7 @@ class Policy(nn.Module):
                     actions = self.action_attention(actions, mask)
                 scores = self.action[2](actions)
             else:
-                actions = self.action[1](self.action[0](action_input.float()))
+                actions = self.action[1](first)
                 scores = self.action[2](actions)
             if self.variant_spec.move_reveal:
                 probability = self.reveal(actions).detach().sigmoid()
