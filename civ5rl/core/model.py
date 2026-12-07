@@ -1161,7 +1161,9 @@ class Policy(nn.Module):
         # Preserve action probabilities across different rollout/replay batches.
         with torch.autocast(h.device.type, enabled=False):
             mask = batch["action_mask"]
-            if self.variant_spec.current_visibility and self.variant_spec.cell_memory:
+            # A second GEMM saves work on packed replay/learner batches, but
+            # costs more than expanding h on the small collector batches.
+            if self.variant_spec.current_visibility and self.variant_spec.cell_memory and b * mask.shape[1] >= 8192:
                 layer = self.action[0]
                 shared = F.linear(h.float(), layer.weight[:, :self.hidden_size], layer.bias)
                 action_input = torch.cat((*embeddings, batch["action_features"]), -1)
