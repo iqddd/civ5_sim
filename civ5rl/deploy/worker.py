@@ -87,7 +87,10 @@ def main(argv=None, *, root=ROOT):
             raise ValueError("Spatial graph continuation requires PPO resume")
         from civ5rl.provenance.execution import record_spatial_graph_revision
         record_spatial_graph_revision(output, args.spatial_graph_benchmark)
-    if args.continue_after_dual_target:
+    if args.continue_after_dual_target or (
+        args.mode == "resume" and cfg.get("experiment", {}).get("fresh_c2_arm")
+        and (output / "source-revisions/r4-kl.json").is_file()
+    ):
         from civ5rl.provenance.common import atomic_output, file_sha256
 
         for name, checksum in _read(output / "execution.json")["binaries"].items():

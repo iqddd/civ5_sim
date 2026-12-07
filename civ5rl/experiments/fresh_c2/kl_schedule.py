@@ -36,12 +36,15 @@ def register_r4(root):
                 raise ValueError(f"{arm}: unexpected pilot KL recipe")
             binding = read_json(run / "execution.json")
             path = run / "source-revisions" / "r4-kl.json"
-            previous = read_json(path)["previous_execution"] if path.exists() else binding
+            recorded = read_json(path) if path.exists() else None
+            previous = recorded["previous_execution"] if recorded else binding
             updated = {**previous, "git_commit": commit}
             receipt = dict(previous_execution=previous, execution=updated, first_rollout=4,
                            kl_measurement=EARLY_C2_KL, spike=0.010, stop_kl=0.015,
                            boundary=review, ledger_sha256=file_sha256(run / "updates.jsonl"))
-            if binding not in (previous, updated) or (path.exists() and read_json(path) != receipt):
+            pinned = recorded["execution"] if recorded else previous
+            if (binding not in (previous, pinned, updated)
+                    or (recorded and {**recorded, "execution": updated} != receipt)):
                 raise ValueError(f"{arm}: conflicting R4 revision")
             pending.append((run, path, updated, receipt))
         for run, path, updated, receipt in pending:
