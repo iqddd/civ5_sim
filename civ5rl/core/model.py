@@ -947,12 +947,16 @@ class Policy(nn.Module):
             spatial_mode=spatial_mode,
         )
         if self.variant_spec.cell_memory:
+            self.cell_memory.replay_graphs = None
             self.cell_step = torch.compile(
                 self.cell_memory.step, dynamic=dynamic, fullgraph=True, recompile_limit=recompile_limit
             )
 
     def spatial_replay_runner(self):
-        return self._executor.spatial_replay_runner(self)
+        runner = self._executor.spatial_replay_runner(self)
+        if runner is not None and self.variant_spec.cell_memory and next(self.parameters()).is_cuda:
+            self.cell_memory.enable_replay_graphs(self.cell_step)
+        return runner
 
     def encode_spatial(self, batch, *, coalesced=None, return_cells=True, spatial_runner=None):
         return self._executor.encode_spatial(
@@ -992,7 +996,9 @@ class Policy(nn.Module):
         spatial_runner=None, return_actions=False, return_memory=False,
     ):
         if self.variant_spec.cell_memory:
-            x, h, last = self.cell_memory_features(batch, lengths, hidden, spatial_runner=spatial_runner)
+            x, h, last = self.cell_memory_features(
+                batch, lengths, hidden, spatial_runner=spatial_runner, return_sequence=not memory_only
+            )
         else:
             self._check_sequences(len(batch["cells"]), lengths, hidden)
             x, context_embedding = self.encode_spatial(
@@ -1010,7 +1016,7 @@ class Policy(nn.Module):
         return logits, value, last
 
     def cell_memory_features(self, batch, lengths, hidden, *, spatial_runner=None, mode=None, cells=None,
-                             return_residual=False):
+                             return_residual=False, return_sequence=True):
         if hidden is not None and hidden.shape != (1, len(lengths), self.state_size):
             raise ValueError("Invalid packed F4 recurrent state")
         x = self.encode_spatial(batch, spatial_runner=spatial_runner)[0] if cells is None else cells
@@ -1028,7 +1034,7 @@ class Policy(nn.Module):
                 batch = {**batch, "cell_mask": F.pad(mask, (0, extra))}
             mapped = x + residual
             context = self.map_context(mapped, batch, None)
-            h, army = self.sequence_memory(context, lengths, army)
+            h, army = self.sequence_memory(context, lengths, army, return_sequence=return_sequence)
         result = mapped, h, torch.cat((army, last), -1)
         return (*result, residual) if return_residual else result
 
