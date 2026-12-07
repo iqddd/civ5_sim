@@ -30,7 +30,7 @@ def main(argv=None):
         cmd = commands.add_parser(name)
         cmd.add_argument("--deployment", required=True)
         if name in ("launch", "pull"):
-            cmd.add_argument("--transport", choices=("https", "ssh-stdio"))
+            cmd.add_argument("--transport", choices=("https", "ssh-stdio", "rclone-drive"))
         if name == "extend-budget":
             cmd.add_argument("--additional-seconds", type=int, required=True)
             cmd.add_argument("--reason", required=True)

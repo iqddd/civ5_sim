@@ -422,14 +422,14 @@ print(json.dumps(dict(files=len(m['files']), archived_files=len(archived), paylo
                    "-p", str(port), "-i", key]
             for attempt in range(2):
                 try:
-                    if self.method == "ssh-stdio":
+                    if self.method in {"ssh-stdio", "rclone-drive"}:
                         from directory_sync import FILE_TRANSPORTS, FileBatch
                         entries = {name: {"size": size, "sha256": sha} for name, size, sha in packed["payload"]}
                         batch = FileBatch(list(entries), entries, packet, transfer["remote_download"],
                                           ssh, f"{user}@{host}", None)
-                        outcome = FILE_TRANSPORTS["ssh-stdio"].pull(batch)
+                        outcome = FILE_TRANSPORTS[self.method].pull(batch)
                         if outcome["errors"] or set(outcome["successful"]) != entries.keys():
-                            raise OSError(f"SSH packet download incomplete: {outcome['errors']}")
+                            raise OSError(f"{self.method} packet download incomplete: {outcome['errors']}")
                     else:
                         https_transfer("GET", packed["payload"], packet, transfer["remote_download"],
                                        ssh, f"{user}@{host}", port=deployment["instance"].get("https_port"))
@@ -458,8 +458,20 @@ def _tuning_directory(deployment):
 def _verified_execution(deployment, result):
     sync = result.get("post_sync", {})
     execution = result.get("execution", {})
+    remote = result.get("remote_execution", {})
+    # On a retried download, execution can retain its pre-attach snapshot.
+    finalized_retry = (
+        execution.get("status") == "post_sync_pending"
+        and remote.get("job_id") == deployment["job"]["id"]
+        and remote.get("status") == "finalized"
+        and remote.get("exit_code_known") is True
+        and isinstance(remote.get("exit_code"), int)
+        and remote["exit_code"] == execution.get("exit_code")
+        and remote.get("post_sync", {}).get("status") == "ok"
+    )
     if (result.get("lifecycle", {}).get("phase") != "finalized" or sync.get("status") != "ok"
-            or sync.get("file_errors") or execution.get("status") not in {"exited", "interrupted"}):
+            or sync.get("file_errors")
+            or (execution.get("status") not in {"exited", "interrupted"} and not finalized_retry)):
         raise ValueError("Execution/transport not finalized; instance retained")
     if result.get("job_id") != deployment["job"]["id"]:
         raise ValueError("Final transport metadata belongs to a different job")

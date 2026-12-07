@@ -3,12 +3,18 @@
 from pathlib import Path
 
 from civ5rl.deploy.remote import _connection, _read, _remote_path, _ssh_json
+from civ5rl.reporting.progress.model import Observation, estimate
 
 
 def remote_progress(deployment_dir, *, alpha=0.1, exclude_compilation=False):
     deployment = _read(Path(deployment_dir) / "deployment.json")
     if deployment.get("instance_deleted"):
         raise ValueError("Instance was deleted; inspect the pulled local run with --run")
+    job = deployment.get("job")
+    if not deployment.get("instance") or not (job or {}).get("id"):
+        phase = "preparing" if job else "awaiting_launch"
+        return estimate(Observation("waiting", phase, "work", 0, None),
+                        alpha=alpha, exclude_compilation=exclude_compilation)
     root = _remote_path(deployment["remote_project"])
     # Compute on the host: only the small normalized result crosses SSH, without
     # pulling ledgers, checkpoints, or starting models/simulations.
@@ -27,7 +33,7 @@ else:
 source = ArtifactSource(Path(p['root']) / p['output'])
 print(json.dumps(collect_progress(source, alpha=p['alpha'], exclude_compilation=p['exclude_compilation']), allow_nan=False))
 """
-    return _ssh_json(
+    result = _ssh_json(
         _connection(deployment["instance"]),
         code,
         {
@@ -38,3 +44,7 @@ print(json.dumps(collect_progress(source, alpha=p['alpha'], exclude_compilation=
         },
         python_bin=_remote_path(deployment["remote_root"]) + "/.venv/bin/python",
     )
+    if result.get("status") == "unknown" and not result.get("kind"):
+        return estimate(Observation("waiting", "initializing", "work", 0, None),
+                        alpha=alpha, exclude_compilation=exclude_compilation)
+    return result
