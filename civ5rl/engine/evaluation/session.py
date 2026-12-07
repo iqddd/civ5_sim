@@ -104,6 +104,9 @@ def evaluation_policy_identity(checkpoint):
                  PolicyVariant.MOVE_REVEAL, PolicyVariant.MOVE_REVEAL_ERASED, PolicyVariant.PUBLIC_FRAME_GRU,
                  PolicyVariant.CURRENT_VISIBILITY, PolicyVariant.CURRENT_VISIBILITY_RESET)
     semantics = {"variant": saved["variant"]} if saved["variant"] in versioned else {}
+    if saved["variant"] in (PolicyVariant.C2_FRAME_MAP, PolicyVariant.C2_FRAME_MAP_RESET):
+        # Compact unit attention and the factored scorer may round differently.
+        semantics["cell_policy_execution"] = 2
     if saved["variant"] in (PolicyVariant.PUBLIC_FRAME_GRU, PolicyVariant.CURRENT_VISIBILITY,
                             PolicyVariant.CURRENT_VISIBILITY_RESET):
         semantics["gru_mode"] = "reset" if saved["variant"] == PolicyVariant.CURRENT_VISIBILITY_RESET else "carry"
