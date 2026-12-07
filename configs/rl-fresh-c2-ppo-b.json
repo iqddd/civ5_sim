@@ -1,0 +1,16 @@
+{
+  "base_config": "configs/rl-fresh-c2-ppo-shared.json",
+  "output": "artifacts/rl/fresh-c2-ppo-b",
+  "model": {
+    "variant": "C2-current-visibility",
+    "expected_parameter_count": 2166722
+  },
+  "experiment": {
+    "fresh_c2_arm": "B",
+    "parent": "artifacts/rl/fresh-c2-bc/B/checkpoints/epoch-20.pt",
+    "parent_label": "Fresh C2 B BC epoch 20",
+    "parent_run": "artifacts/rl/fresh-c2-bc/B",
+    "parent_sha256": "8a222894f01ef823533f91f1160547a848c8e0390eed3e55499588f82ab87f96",
+    "parent_policy_hash": "273ae95de1dd38ef58e52fef16a472f7f8ac7ee75606c5f2196f375b2725a25e"
+  }
+}

@@ -31,6 +31,11 @@ def run(
     continue_dual_target: bool = False,
 ) -> None:
     out = Path(out)
+    if config["experiment"].get("fresh_c2_arm") and phase != "pause":
+        from civ5rl.experiments.fresh_c2.ppo import run_arm
+
+        validate_profile(config)
+        return run_arm(config, out, phase, device, runtime_path, max_updates)
     if config["experiment"].get("embedded_r3_gate") and phase != "pause":
         from civ5rl.experiments.ppo.current_visibility import run_adaptation
 

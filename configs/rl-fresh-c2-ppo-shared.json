@@ -1,0 +1,119 @@
+{
+  "optimizer": {
+    "lr": 1e-05
+  },
+  "critic": {
+    "lr": 0.0001,
+    "epochs": 2,
+    "active_seconds": 300
+  },
+  "ppo": {
+    "epochs": 4,
+    "gamma": 0.997,
+    "gae_lambda": 0.95,
+    "stop_kl": 0.015,
+    "target_kl": 0.01,
+    "max_gradient_norm": 0.5,
+    "clip_ratio": 0.2,
+    "value_clip": false,
+    "reward_profile": "win_probability",
+    "round_exchange_reward": false,
+    "step_acceptance": "full_categorical_kl_rollback",
+    "kl_measurement": "whole_rollout_after_optimizer_step"
+  },
+  "policy_temperature": 0.5,
+  "evaluation_runtime": {
+    "device": "cuda",
+    "workers": 14,
+    "max_batch": 32,
+    "wait_seconds": 0.001
+  },
+  "performance": {
+    "batched_ppo": true,
+    "resident_rollout": true,
+    "non_blocking_inputs": true,
+    "compile": true,
+    "compile_dynamic": true,
+    "compile_mode": "default",
+    "compile_recompile_limit": 32,
+    "fused_adam": true,
+    "kl_sequences_per_batch": 8,
+    "reuse_encoded": true,
+    "worker_encoding": true,
+    "collection_scheduler": "streaming",
+    "shared_action_capacity": 4096,
+    "spatial_batch_size": 32,
+    "optimized_routing": true,
+    "spatial_compile_mode": "default",
+    "coalesced_spatial": true,
+    "coalesced_accumulation": true,
+    "recurrent_cuda_graphs": true,
+    "recurrent_graph_max_shapes": 64,
+    "ppo_optimized_inputs": true,
+    "ppo_cached_replay": false,
+    "worker_reply_size": 1,
+    "cpu_rollout_labels": false,
+    "spatial_cell_padding": 256,
+    "ppo_resident_replay_indices": true,
+    "kl_sort_sequences_by_length": false,
+    "ppo_spatial_training_graphs": true,
+    "cuda_expandable_segments": true,
+    "ppo_spatial_cuda_graph": true
+  },
+  "self_play": {
+    "enabled": true,
+    "cp_share": 0.5,
+    "cpv206_share": 0.5,
+    "cpv2_share": 0,
+    "current_share": 0,
+    "archive_share": 0,
+    "parent_share": 0,
+    "namespace": "fresh_c2_scouting_ppo_opponent_v1"
+  },
+  "collection": {
+    "complete_episodes_only": true,
+    "num_envs": 80,
+    "min_learner_decisions_per_update": 16384,
+    "cpu_workers": 4,
+    "envs_per_worker": 20
+  },
+  "experiment": {
+    "school_evaluations": "artifacts/rl/fresh-c2-bc/evaluations.json",
+    "decisions": 3145728,
+    "milestones": [
+      1048576,
+      2097152,
+      3145728
+    ],
+    "initial_value": "fit_first_rollout",
+    "parent_optimizer_steps": 0,
+    "max_winless_rollouts": 5,
+    "max_zero_accepted_rollouts": 3,
+    "early_gain_enabled": false,
+    "primary_cpv2": "cpv2.06",
+    "parent_manifest": "artifacts/rl/ppo-m5-cpv206-clean-v1/manifest.json",
+    "evaluation_manifest": "artifacts/rl/ppo-m5-cpv206-clean-v1/manifest.json",
+    "evaluation_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+    "time_budget_check": null,
+    "active_seconds": 14400,
+    "start_episode": 0,
+    "training_namespace": "fresh_c2_scouting_ppo_train_v1",
+    "shuffle_namespace": "fresh_c2_scouting_ppo_shuffle_v1",
+    "critic_namespace": "fresh_c2_scouting_ppo_critic_v1",
+    "record_sampling_metrics": true
+  },
+  "reward": {
+    "win": 1,
+    "draw": 0,
+    "loss": 0,
+    "nonterminal": 0
+  },
+  "environment": {
+    "max_rounds": 60,
+    "turn_reset_mode": "end_turn",
+    "max_units_per_side": 13,
+    "contact_placement": "two_visible_compact_v1"
+  },
+  "base_config": "configs/rl-ppo-c2-h60-gae.json",
+  "seed": 20261207
+}

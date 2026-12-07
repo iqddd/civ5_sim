@@ -311,6 +311,8 @@ def stage_inputs(
                          (root / saved / directory).rglob("*") if path.is_file())
     if experiment.get("parent_manifest"):
         names.append(experiment["parent_manifest"])
+    if experiment.get("fresh_c2_arm"):
+        names.append(experiment["school_evaluations"])
     if experiment.get("flank_selection"):
         selection = experiment["flank_selection"]
         names.append(selection)

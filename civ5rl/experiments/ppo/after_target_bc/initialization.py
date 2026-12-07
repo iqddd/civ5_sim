@@ -269,7 +269,7 @@ def _initial_run_record(
         }
     record["run_id"] = digest(record)
     identity = {"run_id": record["run_id"]}
-    if experiment["initial_value"] == "random":
+    if experiment["initial_value"] == "random" or experiment.get("fresh_c2_arm"):
         identity.update(checkpoint.passport(out, config, plan))
         record["checkpoint_identity"] = identity
     if inherited:

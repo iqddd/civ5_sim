@@ -63,7 +63,7 @@ def _step_collect_phase(
         collector, monitor, deadline, number=state["rollouts"] + 1, phase_metrics=True,
         # A matched milestone uses the first complete, normal-sized rollout
         # crossing it, just as the reference did inside its longer run.
-        max_decisions=(None if config["experiment"].get("matched_control") or config["experiment"].get("embedded_r3_gate") or config["experiment"]["initial_value"] == "random"
+        max_decisions=(None if config["experiment"].get("matched_control") or config["experiment"].get("embedded_r3_gate") or config["experiment"].get("fresh_c2_arm") or config["experiment"]["initial_value"] == "random"
                        else config["experiment"]["decisions"] - state["decisions"]),
         episode_length_hint=(
             state["rollout_summary"]["decisions"] / max(1, state["rollout_summary"]["episodes"])
@@ -81,7 +81,17 @@ def _step_collect_phase(
         record_sampling_metrics=config["experiment"].get("record_sampling_metrics", False),
     )
     record_collection(state, summary, config)
+    if config["experiment"].get("fresh_c2_arm") and state["rollouts"] <= 3:
+        import numpy as np
+        from civ5rl.engine.ppo.metrics import critic_statistics
+        from civ5rl.engine.ppo.targets import episode_returns
+
+        summary["collected_critic"] = critic_statistics(
+            np.concatenate([ep["old_value"] for ep in episodes]),
+            np.concatenate(episode_returns(episodes, gamma=config["ppo"]["gamma"])),
+        )
     if ((config["experiment"].get("pilot_only") and policy.variant == "C2PA-public-frame")
+            or (config["experiment"].get("fresh_c2_arm") and state["rollouts"] == 1)
             or (config["experiment"].get("embedded_r3_gate") and state["rollouts"] <= 3)):
         from civ5rl.experiments.ppo.public_frame_transfer import collection_metrics
 
@@ -251,7 +261,7 @@ def _commit_ppo_rollout(
     boundary = RolloutBoundary.from_state(state).commit_update(row)
     boundary.apply_to_state(state)
     cold = config["experiment"]["initial_value"] == "random"
-    fixed_endpoint = cold or bool(config["experiment"].get("embedded_r3_gate"))
+    fixed_endpoint = cold or bool(config["experiment"].get("embedded_r3_gate") or config["experiment"].get("fresh_c2_arm"))
     if fixed_endpoint:
         if config["experiment"].get("embedded_r3_gate") and state["rollouts"] == 3:
             state["gate_checkpoint"] = state["latest"]

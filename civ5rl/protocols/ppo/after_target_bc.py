@@ -72,6 +72,8 @@ def configure_pilot_namespaces(config):
 
 def require_stage2_budget(config):
     experiment = config["experiment"]
+    if experiment.get("fresh_c2_arm"):
+        return  # The fresh-school runner pauses at its own R3 budget review.
     if experiment.get("embedded_r3_gate"):
         if (config["model"]["variant"] != "C2PA-current-visibility"
                 or experiment["decisions"] != 2**21 or experiment["milestones"] != [2**20, 2**21]
@@ -150,7 +152,7 @@ def _validate_value_and_optimizer(config, episode_equal, positive_draw, profile)
     experiment = config["experiment"]
     primary = experiment.get("primary_cpv2", "cpv2")
     if primary not in ("cpv2", "cpv2.06") or (
-        primary != "cpv2" and not experiment.get("three_opponent_evaluation")
+        primary != "cpv2" and not (experiment.get("three_opponent_evaluation") or experiment.get("fresh_c2_arm"))
     ):
         raise ValueError("Invalid primary CPv2 evaluation opponent")
     mode = experiment["initial_value"]
@@ -209,6 +211,16 @@ def _validate_value_and_optimizer(config, episode_equal, positive_draw, profile)
 def _validate_development_plan(config):
     experiment = config["experiment"]
     primary = experiment.get("primary_cpv2", "cpv2")
+    if arm := experiment.get("fresh_c2_arm"):
+        from civ5rl.protocols.ppo.opponents import self_play_config
+
+        variants = {"A": "C2", "B": "C2-current-visibility", "C": "C2-current-visibility-F4"}
+        mixture = self_play_config(config)
+        if (variants.get(arm) != config["model"]["variant"] or primary != "cpv2.06"
+                or not mixture or (mixture["cp_share"], mixture["cpv206_share"]) != (0.5, 0.5)
+                or experiment["initial_value"] != "fit_first_rollout" or experiment.get("three_opponent_evaluation")
+                or config["ppo"].get("reward_profile") != "win_probability"):
+            raise ValueError("Fresh C2 requires its BC architecture, fresh critic fit and paired CP opponents")
     if experiment.get("three_opponent_evaluation"):
         if not (variant_spec(config["model"]["variant"]).action_context and config["self_play"]["enabled"]
                 and config["self_play"].get("cpv206_share" if primary == "cpv2.06" else "cpv2_share", 0) > 0

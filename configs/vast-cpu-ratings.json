@@ -5,6 +5,12 @@
   "preferred_machine_id": 154209,
   "processors": [
     {
+      "name": "AMD EPYC 9654 96-Core Processor",
+      "single_thread": 2876,
+      "source": "https://www.cpubenchmark.net/cpu.php?id=5088",
+      "provenance": "PassMark Single Thread, 2026-12-07"
+    },
+    {
       "name": "AMD Ryzen 7 7800X3D 8-Core Processor",
       "single_thread": 3759,
       "source": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+Ryzen+7+7800X3D&id=5299",

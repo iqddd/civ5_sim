@@ -267,14 +267,14 @@ def train(
 
         def bounded_work_done():
             return session.phase is Phase.COLLECT and TargetBcProgress.from_state(state).limit_reached(
-                max_updates, diagnostic=diagnostic,
+                max_updates, diagnostic=diagnostic or bool(config["experiment"].get("fresh_c2_arm")),
             )
 
         def pause_for_max_updates():
             write_json(out / "status.json", {"status": "paused", "reason": "max_updates"})
             return True
 
-        deferred_evaluation = cold or bool(config["experiment"].get("embedded_r3_gate"))
+        deferred_evaluation = cold or bool(config["experiment"].get("embedded_r3_gate") or config["experiment"].get("fresh_c2_arm"))
         if not diagnostic and not deferred_evaluation:
             _recover_due_evaluation(session)
         elif diagnostic and not cold:

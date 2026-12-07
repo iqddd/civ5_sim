@@ -86,6 +86,8 @@ python tools/run_ppo.py resume --config CONFIG
 
 ### Аренда и CPU-допуск
 
+Для PPO после трёх школ C2 пакетируйте конфиги `rl-fresh-c2-ppo-a.json`, `-b.json` и `-c.json` по очереди на одной машине. `launch --mode run` проверяет исходы родителей на четырёх случаях против каждого бота и останавливается после трёх роллаутов. Файл `r3-budget.json` фиксирует восстановление и скорость R2–R3. После согласования бюджета используйте `launch --mode resume` для того же плеча. Все три сбора входят в 3 Mi.
+
 ```powershell
 python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250
 ```
