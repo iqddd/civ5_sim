@@ -64,6 +64,15 @@ def contrasts(scores, cases):
     return result
 
 
+def evaluate_flanks(items, models, out):
+    pairs = [flank_choices(item, models) for item in items]
+    flips = {}
+    for arm, mode in (("A", "swapped"), ("B", "swapped"), ("C", "swapped"), ("C", "map_only")):
+        changed = [p for p in pairs if any(f[mode] != f["factual"] for f in p["choices"][arm])]
+        flips[f"{arm}/{mode}"] = {"pairs": len(changed), "worlds": len({p["world"] for p in changed})}
+    write_json(out / "flanks.json", {"pairs": pairs, "differences": flips})
+
+
 def evaluate_schools(config, out):
     configure(config["seed"], "cuda")
     if file_sha256(ROOT / config["target_manifest"]) != config["target_manifest_sha256"]:
@@ -80,12 +89,7 @@ def evaluate_schools(config, out):
             result[enemy] = contrasts(scores, cases)
     write_json(out / "paired.json", result)
     models = {a: load_policy(out/p, "cuda")[0] for a,p in paths.items()}
-    flips = [flank_choices(item, models) for item in items]
-    summary = {}
-    for arm, key in (("A","swapped"),("B","swapped"),("C","swapped"),("C","map_only")):
-        hit = [pair for pair in flips if any(f[key] != f["factual"] for f in pair["choices"][arm])]
-        summary[f"{arm}/{key}"] = {"pairs":len(hit), "worlds":len({p["world"] for p in hit})}
-    write_json(out / "flanks.json", {"pairs":flips, "differences":summary})
+    evaluate_flanks(items, models, out)
     lines = ["# Свежие C2 после 20 эпох подражания CP", "",
              "| Вариант | Победы / ничьи / поражения против CPv2.06 | Против CP |",
              "|---|---:|---:|"]

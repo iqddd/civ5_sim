@@ -127,6 +127,12 @@ def main():
     started = perf_counter()
     config = json.loads(args.config.read_text(encoding="utf-8"))
     kind = config.get("kind")
+    if kind == "rl01.fresh_c2_ppo_comparison":
+        from civ5rl.experiments.fresh_c2.comparison import compare
+
+        if args.phase not in ("report", "evaluate"):
+            parser.error("Use report for R3 costs and paired results, or evaluate for the final flank series")
+        return compare(config, args.out or ROOT / config["output"], flanks=args.phase == "evaluate")
     if args.phase == "report":
         return _report(parser, args, config, kind)
     if kind in {"rl01.fresh_c2_scouting", "rl01.fresh_c2_bc"}:

@@ -1,0 +1,10 @@
+{
+  "kind": "rl01.fresh_c2_ppo_comparison",
+  "output": "artifacts/rl/fresh-c2-ppo-comparison",
+  "schools": "configs/rl-fresh-c2-bc.json",
+  "arms": {
+    "A": "artifacts/rl/fresh-c2-ppo-a",
+    "B": "artifacts/rl/fresh-c2-ppo-b",
+    "C": "artifacts/rl/fresh-c2-ppo-c"
+  }
+}

@@ -88,6 +88,8 @@ python tools/run_ppo.py resume --config CONFIG
 
 Для PPO после трёх школ C2 пакетируйте конфиги `rl-fresh-c2-ppo-a.json`, `-b.json` и `-c.json` по очереди на одной машине. `launch --mode run` проверяет исходы родителей на четырёх случаях против каждого бота и останавливается после трёх роллаутов. Файл `r3-budget.json` фиксирует восстановление и скорость R2–R3. После согласования бюджета используйте `launch --mode resume` для того же плеча. Все три сбора входят в 3 Mi.
 
+После выгрузки тройки используйте `python tools/run_comparison.py report --config configs/rl-fresh-c2-ppo-comparison.json`. На R3 команда сводит стоимость, сбор и обновления по плечам. После 3 Mi она также связывает серии по идентификаторам боёв. Фаза `evaluate` на конечной тройке дополнительно воспроизводит 88 фланговых развилок.
+
 ```powershell
 python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250
 ```
