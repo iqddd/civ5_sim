@@ -1025,7 +1025,10 @@ class Policy(nn.Module):
         if mode not in ("carry", "half_turn_reset", "every_step_reset"):
             raise ValueError(f"Unknown cell memory mode: {mode}")
         with torch.autocast(x.device.type, enabled=False):
-            message, last = self.cell_memory.scan(x, batch, lengths, previous, mode, self.cell_step)
+            message, last = self.cell_memory.scan(
+                x, batch, lengths, previous, mode, self.cell_step,
+                use_replay_graphs=isinstance(spatial_runner, StaticSpatialGraph),
+            )
             residual = self.memory_output(message)
             mask = batch["cell_mask"]
             extra = x.shape[1] - mask.shape[1]
