@@ -13,11 +13,13 @@ from civ5rl.core.schema import GLOBAL, MAX_MAP_CELLS
 
 
 SCAN_BLOCK_STEPS = 16
+TRAINING_SCAN_BLOCK_STEPS = 4
 
 
 def _scan_block(step, state, rows, boundaries, live, neighbors, valid):
     reads = []
-    for row, reset, active in zip(rows.unbind(), boundaries.unbind(), live.unbind(), strict=True):
+    for index, (row, active) in enumerate(zip(rows.unbind(), live.unbind(), strict=True)):
+        reset = None if boundaries is None else boundaries[index]
         updated, message = step(state, row, reset, neighbors, valid)
         state = torch.where(active[:, None, None], updated, state)
         reads.append(message)
@@ -33,6 +35,15 @@ class CellMemoryCore(nn.Module):
         nn.init.xavier_uniform_(self.direction.flatten(0, 1))
         self.cell = nn.GRUCell(192, 32)
         self.replay_graphs = None
+        self.training_block = None
+
+    def enable_compiled_training_block(self, *, dynamic, recompile_limit):
+        self.training_block = torch.compile(
+            self._training_block, dynamic=dynamic, fullgraph=True, recompile_limit=recompile_limit
+        )
+
+    def _training_block(self, state, rows, boundaries, live, neighbors, valid):
+        return _scan_block(self.step, state, rows, boundaries, live, neighbors, valid)
 
     def enable_replay_graphs(self, step):
         # Optimizer updates and state restoration write to the same storage.
@@ -52,7 +63,8 @@ class CellMemoryCore(nn.Module):
         return projected[:, :, 0] + HexNeighborGather.apply(projected, neighbors.long()).sum(2)
 
     def step(self, state, inputs, reset, neighbors, valid):
-        state = state.masked_fill(reset[:, None, None], 0)
+        if reset is not None:
+            state = state.masked_fill(reset[:, None, None], 0)
         message = self.message(state, neighbors)
         recurrent = self.cell
         ir, iz, inn = (inputs + F.linear(message, recurrent.weight_ih[:, 128:160])).chunk(3, -1)
@@ -69,34 +81,44 @@ class CellMemoryCore(nn.Module):
         shared = F.gelu(self.public(public))
         weights = self.cell.weight_ih
         inputs = F.linear(x, weights[:, :128]) + F.linear(shared, weights[:, 160:], self.cell.bias_ih)[:, None]
-        reset = batch["globals"][:, GLOBAL["new_turn"]].flatten().bool()
-        if mode == "carry":
-            reset = torch.zeros_like(reset)
+        reset = None
+        if mode == "half_turn_reset":
+            reset = batch["globals"][:, GLOBAL["new_turn"]].bool()
         elif mode == "every_step_reset":
-            reset = torch.ones_like(reset)
+            reset = torch.ones(len(x), dtype=torch.bool, device=x.device)
         b = len(lengths)
         state = (x.new_zeros(b, n, 32) if packed is None
                  else packed.reshape(b, MAX_MAP_CELLS, 32)[:, :n].contiguous())
         if max(lengths) == 1:
             last, messages = step(state, inputs, reset, batch["neighbors"], batch["cell_mask"])
         else:
-            # Transfer scan metadata together without waiting for the spatial kernels.
-            starts, sizes = torch.tensor(
-                [list(accumulate(lengths[:-1], initial=0)), lengths],
-                dtype=torch.long,
-                pin_memory=x.is_cuda,
-            ).to(x.device, non_blocking=x.is_cuda).unbind()
-            neighbors = batch["neighbors"].index_select(0, starts).long()
-            valid = batch["cell_mask"].index_select(0, starts)
-            padded = nn.utils.rnn.pad_sequence(inputs.split(lengths))
-            resets = nn.utils.rnn.pad_sequence(reset.split(lengths))
-            active = torch.arange(len(padded), device=x.device)[:, None] < sizes
+            length = lengths[0]
+            uniform = all(other == length for other in lengths)
+            if uniform:
+                neighbors = batch["neighbors"][::length].long().contiguous()
+                valid = batch["cell_mask"][::length].contiguous()
+                padded = inputs.unflatten(0, (b, length)).transpose(0, 1).contiguous()
+                resets = None if reset is None else reset.view(b, length).T.contiguous()
+                active = torch.ones((length, b), dtype=torch.bool, device=x.device)
+            else:
+                # Transfer scan metadata together without waiting for the spatial kernels.
+                starts, sizes = torch.tensor(
+                    [list(accumulate(lengths[:-1], initial=0)), lengths],
+                    dtype=torch.long,
+                    pin_memory=x.is_cuda,
+                ).to(x.device, non_blocking=x.is_cuda).unbind()
+                neighbors = batch["neighbors"].index_select(0, starts).long()
+                valid = batch["cell_mask"].index_select(0, starts)
+                padded = nn.utils.rnn.pad_sequence(inputs.split(lengths))
+                resets = None if reset is None else nn.utils.rnn.pad_sequence(reset.split(lengths))
+                active = torch.arange(len(padded), device=x.device)[:, None] < sizes
 
             sequence, last = self._run_blocks(
                 step, state, padded, resets, active, neighbors, valid,
                 use_replay_graphs=use_replay_graphs, checkpoint_blocks=checkpoint_blocks,
             )
-            messages = torch.cat([sequence[:length, i] for i, length in enumerate(lengths)], 0)
+            messages = (sequence.transpose(0, 1).flatten(0, 1) if uniform else
+                        torch.cat([sequence[:length, i] for i, length in enumerate(lengths)], 0))
         return messages, F.pad(last, (0, 0, 0, MAX_MAP_CELLS-n)).flatten(1)[None]
 
     def _run_blocks(
@@ -105,7 +127,8 @@ class CellMemoryCore(nn.Module):
         run = partial(_scan_block, step)
         geometry = neighbors, valid
         gradients = torch.is_grad_enabled() and state.is_cuda
-        if gradients and not checkpoint_blocks:
+        training_block = self.training_block if gradients and not checkpoint_blocks else None
+        if gradients and not checkpoint_blocks and training_block is None:
             last, messages = run(state, rows, resets, active, *geometry)
             return messages, last
         graph = None
@@ -114,14 +137,15 @@ class CellMemoryCore(nn.Module):
             and not torch.is_grad_enabled() and len(rows) >= SCAN_BLOCK_STEPS
         ):
             graph = self.replay_graphs.prepare(
-                run, (state, rows[:SCAN_BLOCK_STEPS], resets[:SCAN_BLOCK_STEPS], active[:SCAN_BLOCK_STEPS], *geometry)
+                run, (state, rows[:SCAN_BLOCK_STEPS], None if resets is None else resets[:SCAN_BLOCK_STEPS],
+                      active[:SCAN_BLOCK_STEPS], *geometry),
             )
         if graph is not None:
             # Copy graph outputs before the next block overwrites them.
             messages = state.new_empty((len(rows), *state.shape))
             for start in range(0, len(rows), SCAN_BLOCK_STEPS):
                 part = slice(start, start + SCAN_BLOCK_STEPS)
-                args = state, rows[part], resets[part], active[part]
+                args = state, rows[part], None if resets is None else resets[part], active[part]
                 if len(args[1]) == SCAN_BLOCK_STEPS:
                     state, reads = graph(*args)
                 else:
@@ -130,12 +154,14 @@ class CellMemoryCore(nn.Module):
             return messages, state
 
         chunks = []
-        for start in range(0, len(rows), SCAN_BLOCK_STEPS):
-            part = slice(start, start + SCAN_BLOCK_STEPS)
-            args = state, rows[part], resets[part], active[part], *geometry
-            if gradients:
+        block_steps = TRAINING_SCAN_BLOCK_STEPS if training_block is not None else SCAN_BLOCK_STEPS
+        for start in range(0, len(rows), block_steps):
+            part = slice(start, start + block_steps)
+            args = state, rows[part], None if resets is None else resets[part], active[part], *geometry
+            if gradients and checkpoint_blocks:
                 state, reads = checkpoint(run, *args, use_reentrant=False, preserve_rng_state=False)
             else:
-                state, reads = run(*args)
+                block = training_block if training_block is not None and len(args[1]) == block_steps else run
+                state, reads = block(*args)
             chunks.append(reads)
         return torch.cat(chunks, 0), state

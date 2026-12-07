@@ -23,9 +23,9 @@ class CellMemoryTests(unittest.TestCase):
         batch = dict(globals=public[:, :flag+1], previous=public[:, flag+1:],
                      neighbors=neighbors, cell_mask=mask)
         step = core.step
-        reference = core.scan(x, batch, lengths, None, "half_turn_reset", step)
+        reference = core.scan(x, batch, lengths, None, "carry", step)
         core.enable_replay_graphs(step)
-        first = core.scan(x, batch, lengths, None, "half_turn_reset", step, use_replay_graphs=True)
+        first = core.scan(x, batch, lengths, None, "carry", step, use_replay_graphs=True)
         for expected, actual in zip(reference, first, strict=True):
             self.assertTrue(torch.equal(actual, expected))
 
@@ -33,7 +33,7 @@ class CellMemoryTests(unittest.TestCase):
         neighbors[:, 0, 0] = 1
         neighbors[:, 1, 3] = 0
         second = core.scan(x, batch, lengths, None, "carry", step, use_replay_graphs=True)
-        self.assertTrue(core.replay_graphs.shapes)
+        self.assertEqual(len(core.replay_graphs.shapes), 1)
         updated = core.scan(x, batch, lengths, None, "carry", step)
         for expected, actual in zip(updated, second, strict=True):
             self.assertTrue(torch.equal(actual, expected))

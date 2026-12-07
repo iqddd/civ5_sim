@@ -399,6 +399,9 @@ class CellUnitAttention(nn.Module):
             bucket_table=self._bucket_table if key_indices is not None else None,
             qr_tables=(self._qr_q, self._qr_r),
         )
+        if torch.is_grad_enabled():
+            # The bias backward only needs the original IDs (0..15).
+            buckets = buckets.to(torch.uint8)
         u = self.norm(x)
         q = self.q_proj(u).reshape(b, n, self.num_heads, self.head_dim).transpose(1, 2)
         keys = u if key_indices is None else ActionEmbeddingGather.apply(u, key_indices)
@@ -951,6 +954,7 @@ class Policy(nn.Module):
             self.cell_step = torch.compile(
                 self.cell_memory.step, dynamic=dynamic, fullgraph=True, recompile_limit=recompile_limit
             )
+            self.cell_memory.enable_compiled_training_block(dynamic=dynamic, recompile_limit=recompile_limit)
 
     def spatial_replay_runner(self):
         runner = self._executor.spatial_replay_runner(self)
