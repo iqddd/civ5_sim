@@ -55,7 +55,7 @@ def summarize_rollout(episodes, *, record_sampling_metrics=False):
     }
     if record_sampling_metrics:
         summary["sampling"] = sampling_metrics(episodes)
-    if any(episode["spec"].get("opponent") in ("policy", "cpv2", "cpv2.06") for episode in episodes):
+    if record_sampling_metrics or any(episode["spec"].get("opponent") in ("policy", "cpv2", "cpv2.06") for episode in episodes):
         buckets = {}
         for episode in episodes:
             spec = episode["spec"]
@@ -75,6 +75,7 @@ def summarize_rollout(episodes, *, record_sampling_metrics=False):
             row[outcome] += 1
             row["episodes"] += 1
             row["decisions"] += len(episode["chosen"])
+            row["free_decisions"] += sum(len(actions) > 1 for actions in episode["actions"])
         summary["by_opponent"] = {
             name: {
                 "episodes": int(counts["episodes"]),
@@ -83,6 +84,7 @@ def summarize_rollout(episodes, *, record_sampling_metrics=False):
                 "L": int(counts["L"]),
                 "win_rate": counts["W"] / max(1, counts["episodes"]),
                 "decisions": int(counts["decisions"]),
+                "free_decisions": int(counts["free_decisions"]),
             }
             for name, counts in sorted(buckets.items())
         }

@@ -1,0 +1,40 @@
+{
+  "base_config": "configs/rl-fresh-c2-ppo-c.json",
+  "output": "artifacts/rl/fresh-c-r141-50",
+  "experiment": {
+    "parent": "artifacts/rl/fresh-c2-ppo-c/checkpoints/update-0141.pt",
+    "parent_label": "Fresh C R141",
+    "parent_run": "artifacts/rl/fresh-c2-ppo-c",
+    "parent_run_sha256": "9667e57aca16741abe53b5a059753c6781b9096f3bea95a877b45ea29aa9425c",
+    "parent_sha256": "78025b2d36ba3dcd48c3a30c61a5989e9ceca13377234093f23709f56086803a",
+    "parent_policy_hash": "6d1ed82bbe755ef54b4f5e85fdcdf185e3890a4b21f2641ec9108401f3a3177f",
+    "parent_manifest": "artifacts/rl/fresh-c2-ppo-c/manifest.json",
+    "parent_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+    "evaluation_manifest": "artifacts/rl/fresh-c2-ppo-c/manifest.json",
+    "evaluation_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+    "parent_final_state": "artifacts/rl/fresh-c2-ppo-c/state.json",
+    "parent_final_state_sha256": "faa444e018180019c2ef8568fcc9ddb721cdbcc2c622f680ea885d20661358b5",
+    "parent_prefix_rollout": "artifacts/rl/fresh-c2-ppo-c/rollouts/latest.pt",
+    "parent_prefix_sha256": "6374ce6616f4aeac9ec9bdc19763d4b2982d0663ca28072939290f2fc6593808",
+    "parent_optimizer": "preserve",
+    "parent_optimizer_steps": 12664,
+    "initial_value": "preserve_parent",
+    "value_optimizer": "preserve",
+    "start_episode": 21378,
+    "decisions": 2097152,
+    "milestones": [
+      1048576,
+      2097152
+    ],
+    "active_seconds": 3300,
+    "training_sequence_start": 0
+  },
+  "ppo": {
+    "kl_measurement": "whole_rollout_adaptive_kl_rollback",
+    "minibatch_kl_spike_threshold": 0.015
+  },
+  "performance": {
+    "kl_sort_sequences_by_length": true,
+    "ppo_cell_scan_checkpointing": false
+  }
+}

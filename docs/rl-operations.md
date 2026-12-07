@@ -123,6 +123,8 @@ Single Thread, при равенстве — по возрастанию цен�
 например `--gpu-name "RTX 4090" --gpu-name "RTX 5090"`. Указанные модели
 заменяют модель профиля. Остальные фильтры действуют для каждой модели.
 
+Для продолжений C от R141 пакетируйте `configs/rl-fresh-c-r141-50.json` и `configs/rl-fresh-c-r141-80.json` в отдельные deployment. Используйте `launch --mode run --evaluation-device cuda` для каждой ветви. Первый сбор входит в 2 Mi. Проверка начальной границы сохраняется в `parent-prefix-check.json`, родословная и локальная нумерация обновлений — в `updates.jsonl`. После прогрева проверяйте ETA и оставшийся активный бюджет через `ctl_rl.py progress --deployment DEPLOYMENT --exclude-compilation`. По достижении 2 Mi выполняются четыре серии Dev-512. Перед запуском второй ветви выгрузите первую с `pull --keep-instance`.
+
 ### Выбор числа процессов сбора
 
 **Штатный запуск смешанного PPO.** При `self_play.enabled=true` в PPO after target BC

@@ -291,7 +291,8 @@ class TargetFactory:
         )
 
     def make(self, index, unused=None):
-        relative = index - self.config["experiment"]["start_episode"]
+        exp = self.config["experiment"]
+        relative = index - exp.get("training_sequence_start", exp["start_episode"])
         strata = list(TRAINING_STRATA)
         namespace = self.config["experiment"]["training_namespace"]
         block, offset = divmod(relative, len(strata))

@@ -24,7 +24,7 @@ from civ5rl.experiments.ppo.after_target_bc.optimizer import load_initial_optimi
 from civ5rl.protocols.ppo.budget import compute_time_budget_check
 from civ5rl.protocols.ppo.after_target_bc import (
     KIND,
-    adapts_value,
+    adapts_value, fresh_c2_continuation,
 )
 from civ5rl.protocols.corpus.turn_reset import evaluation_plan
 from civ5rl.provenance import checkpoint
@@ -156,7 +156,11 @@ def initialize(config: dict[str, Any], out: Path) -> dict[str, Any]:
         plan["hash"] = digest({k: v for k, v in plan.items() if k != "hash"})
     write_json(out / "manifest.json", plan)
     seed = config.get("seed", 17)
-    torch_seed = seed_for(seed, 0, "torch", namespace=experiment["torch_namespace"]) if inherited else seed
+    torch_seed = seed
+    if fresh_c2_continuation(config):
+        torch_seed = parent_record["torch_seed"]
+    elif inherited:
+        torch_seed = seed_for(seed, 0, "torch", namespace=experiment["torch_namespace"])
     configure(torch_seed, "cpu")
     policy = make_policy(config, "cpu")
     probe = experiment.get("map_pool_probe")
@@ -192,13 +196,30 @@ def initialize(config: dict[str, Any], out: Path) -> dict[str, Any]:
         anchor.parent.mkdir(parents=True, exist_ok=True)
         with atomic_output(anchor) as temporary:
             shutil.copyfile(parent, temporary)
+    shuffle = random.Random(shuffle_seed)
+    if fresh_c2_continuation(config):
+        from civ5rl.experiments.imitation.helpers import assert_equal
+        from civ5rl.provenance.rng import capture_rng, restore_rng
+
+        origin = saved["state"]
+        if (origin["rollouts"], origin["decisions"], origin["next_episode"]) != (141, 3166757, 21378):
+            raise ValueError("Unexpected parent rollout/decision/episode boundary")
+        parent_exp = parent_record["config"]["experiment"]
+        if experiment["training_sequence_start"] != parent_exp.get("training_sequence_start", parent_exp["start_episode"]):
+            raise ValueError("Parent training scenario sequence origin differs")
+        record["lineage"].update(parent_rollouts=origin["rollouts"], parent_decisions=origin["decisions"])
+        state["rollout_summary"] = origin["rollout_summary"]
+        assert_equal(optimizer.state_dict(), saved["optimizer"])
+        restore_rng(saved, shuffle)
+        for key, value in capture_rng(shuffle).items():
+            assert_equal(value, saved[key])
     write_json(out / "run.json", record)
     save_boundary(
         out,
         policy,
         optimizer,
         state,
-        random.Random(shuffle_seed),
+        shuffle,
         config,
         identity,
     )

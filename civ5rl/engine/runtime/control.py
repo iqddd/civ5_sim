@@ -71,7 +71,10 @@ def target_bc_evaluation_due(config, state, *, current_policy_hash=None):
     when its path appears in the saved development records. This conservative
     form is for read-only close checks, not a decision to run an evaluation.
     """
-    if config.get("experiment", {}).get("diagnostic_training_only"):
+    exp = config.get("experiment", {})
+    if exp.get("fresh_c2_arm") == "C" and exp.get("parent_optimizer") == "preserve":
+        return state.get("stop_reason") == "decision_limit" and not state.get("final_mixture_evaluated")
+    if exp.get("diagnostic_training_only"):
         return False
     try:
         milestones = config["experiment"]["milestones"]

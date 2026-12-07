@@ -28,11 +28,11 @@ from civ5rl.experiments.ppo.after_target_bc.evaluation import development
 from civ5rl.experiments.ppo.optimization import first_step_observer, run_optimization
 from civ5rl.experiments.ppo.rollout_summary import summarize_rollout
 from civ5rl.experiments.ppo.session import PpoSession
-from civ5rl.protocols.ppo.after_target_bc import adapts_value, uses_grouped_adam
+from civ5rl.protocols.ppo.after_target_bc import adapts_value, fresh_c2_continuation, uses_grouped_adam
 from civ5rl.engine.ppo.grouped_adam import check_counters
 from civ5rl.engine.ppo.target_bc_progress import record_collection, record_optimization
 from civ5rl.protocols.ppo.target_scale import TargetFactory
-from civ5rl.provenance.common import write_json
+from civ5rl.provenance.common import read_json, write_json
 from civ5rl.provenance.identity import policy_hash
 
 if TYPE_CHECKING:
@@ -81,7 +81,8 @@ def _step_collect_phase(
         record_sampling_metrics=config["experiment"].get("record_sampling_metrics", False),
     )
     record_collection(state, summary, config)
-    if config["experiment"].get("fresh_c2_arm") and state["rollouts"] <= 3:
+    school = config["experiment"].get("fresh_c2_arm") and not fresh_c2_continuation(config)
+    if school and state["rollouts"] <= 3:
         import numpy as np
         from civ5rl.engine.ppo.metrics import critic_statistics
         from civ5rl.engine.ppo.targets import episode_returns
@@ -91,7 +92,7 @@ def _step_collect_phase(
             np.concatenate(episode_returns(episodes, gamma=config["ppo"]["gamma"])),
         )
     if ((config["experiment"].get("pilot_only") and policy.variant == "C2PA-public-frame")
-            or (config["experiment"].get("fresh_c2_arm") and state["rollouts"] == 1)
+            or (school and state["rollouts"] == 1)
             or (config["experiment"].get("embedded_r3_gate") and state["rollouts"] <= 3)):
         from civ5rl.experiments.ppo.public_frame_transfer import collection_metrics
 
@@ -257,6 +258,10 @@ def _commit_ppo_rollout(
         "collection": state["collection"],
         "ppo": metrics,
     }
+    if fresh_c2_continuation(config):
+        origin = read_json(out / "run.json")["lineage"]
+        row.update(lineage_rollout=origin["parent_rollouts"] + row["rollout"],
+                   lineage_decisions=origin["parent_decisions"] + row["total_decisions"])
     # The checkpoint carries the row until the ledger append has completed.
     boundary = RolloutBoundary.from_state(state).commit_update(row)
     boundary.apply_to_state(state)

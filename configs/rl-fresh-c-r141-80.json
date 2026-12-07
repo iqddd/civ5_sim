@@ -1,0 +1,8 @@
+{
+  "base_config": "configs/rl-fresh-c-r141-50.json",
+  "output": "artifacts/rl/fresh-c-r141-80",
+  "self_play": {
+    "cp_share": 0.2,
+    "cpv206_share": 0.8
+  }
+}

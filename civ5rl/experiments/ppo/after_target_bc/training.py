@@ -45,7 +45,7 @@ from civ5rl.experiments.ppo.session import (
     run_rollouts,
     skipped_metrics,
 )
-from civ5rl.protocols.ppo.after_target_bc import KIND, uses_grouped_adam
+from civ5rl.protocols.ppo.after_target_bc import KIND, fresh_c2_continuation, uses_grouped_adam
 from civ5rl.engine.ppo.target_bc_progress import TargetBcProgress
 from civ5rl.engine.ppo.grouped_adam import check_counters, grouped_optimizer
 from civ5rl.protocols.ppo.target_scale import TargetFactory
@@ -318,6 +318,7 @@ def train(
             ResourceMonitor(out / "telemetry") as monitor,
             monitor.capture_cuda_oom(policy),
         ):
+            first_rollout = state["rollouts"] + 1
             checked_final_evaluation = False
 
             def advance(deadline):
@@ -347,6 +348,11 @@ def train(
                 return RolloutOutcome.COMMITTED
 
             def after_rollout():
+                if fresh_c2_continuation(config):
+                    from civ5rl.experiments.fresh_c2.mixture import review_progress
+
+                    if review_progress(session, first_rollout):
+                        return True
                 if diagnostic:
                     record_post_r3(session, monitor)
                 if pause_due(out, "update", state["updates"]):

@@ -70,6 +70,22 @@ def configure_pilot_namespaces(config):
     config["self_play"]["namespace"] += "_diagnostic"
 
 
+def fresh_c2_continuation(config):
+    exp = config["experiment"]
+    return exp.get("fresh_c2_arm") == "C" and exp.get("parent_optimizer") == "preserve"
+
+
+def check_continuation_kl(config):
+    ppo, performance = config["ppo"], config["performance"]
+    expected = {"kl_measurement": ADAPTIVE_KL, "step_acceptance": "full_categorical_kl_rollback",
+                "target_kl": 0.010, "stop_kl": 0.015, "minibatch_kl_spike_threshold": 0.015}
+    if (any(ppo.get(k) != v for k, v in expected.items())
+            or performance.get("kl_sort_sequences_by_length") is not True
+            or performance.get("ppo_cell_scan_checkpointing") is not False):
+        raise ValueError("Effective continuation KL settings differ from the R141 protocol")
+    return expected
+
+
 def require_stage2_budget(config):
     experiment = config["experiment"]
     if experiment.get("fresh_c2_arm"):
@@ -218,6 +234,15 @@ def _validate_development_plan(config):
 
         variants = {"A": "C2", "B": "C2-current-visibility", "C": "C2-current-visibility-F4"}
         mixture = self_play_config(config)
+        if fresh_c2_continuation(config):
+            check_continuation_kl(config)
+            if (config["model"]["variant"] != variants["C"] or primary != "cpv2.06"
+                    or not mixture or (mixture["cp_share"], mixture["cpv206_share"]) not in ((.5, .5), (.2, .8))
+                    or experiment["initial_value"] != "preserve_parent"
+                    or experiment["value_optimizer"] != "preserve"
+                    or config["ppo"]["reward_profile"] != "win_probability"):
+                raise ValueError("R141 requires a preserved critic/Adam and a declared CP mixture")
+            return
         if (variants.get(arm) != config["model"]["variant"] or primary != "cpv2.06"
                 or not mixture or (mixture["cp_share"], mixture["cpv206_share"]) != (0.5, 0.5)
                 or experiment["initial_value"] != "fit_first_rollout" or experiment.get("three_opponent_evaluation")

@@ -6,6 +6,7 @@ import torch
 
 from civ5rl.engine.ppo.core import update
 from civ5rl.engine.runtime.telemetry import CompilationClock
+from civ5rl.protocols.ppo.after_target_bc import check_continuation_kl, fresh_c2_continuation
 from civ5rl.protocols.ppo.rules import ADAPTIVE_KL
 from civ5rl.provenance.common import write_json
 
@@ -13,6 +14,9 @@ from civ5rl.provenance.common import write_json
 def update_config(config, number):
     """Resolve the optimizer and KL schedule at the saved rollout number."""
     arm = config.get("experiment", {}).get("fresh_c2_arm")
+    if arm and fresh_c2_continuation(config):
+        check_continuation_kl(config)
+        return config
     if number >= 4 and arm in ("A", "B", "C"):
         config = {**config, "ppo": {**config["ppo"], "kl_measurement": ADAPTIVE_KL}}
         if arm == "C":
@@ -54,6 +58,8 @@ def run_optimization(
         ended = perf_counter()
     metrics["runtime_compilation_seconds"] = sum(max(0, b - a) for a, b in compiler.intervals)
     if session.config.get("experiment", {}).get("fresh_c2_arm"):
+        if fresh_c2_continuation(effective):
+            metrics.update(check_continuation_kl(effective))
         metrics["kl_measurement"] = effective["ppo"]["kl_measurement"]
         metrics["kl_sort_sequences_by_length"] = effective["performance"].get(
             "kl_sort_sequences_by_length", False

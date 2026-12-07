@@ -91,6 +91,10 @@ def evaluate_milestones(config, plan, out, state):
 
 
 def run_arm(config, out, phase, device, runtime_path, max_updates):
+    from civ5rl.protocols.ppo.after_target_bc import fresh_c2_continuation
+    if fresh_c2_continuation(config):
+        from civ5rl.experiments.fresh_c2.mixture import run_continuation
+        return run_continuation(config, out, phase, device, runtime_path, max_updates)
     if phase == "report":
         return
     out.mkdir(parents=True, exist_ok=True)
