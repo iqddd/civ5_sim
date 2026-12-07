@@ -24,6 +24,8 @@ from civ5sim.agents import CPV2_VARIANTS
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    cmd = commands.add_parser("register-fresh-c2-r4")
+    cmd.add_argument("--root", type=Path, required=True, help="Parent directory of the three pilot runs")
     cmd = commands.add_parser("record-host-resume")
     cmd.add_argument("--run", type=Path, required=True)
     cmd.add_argument("--host-id", required=True)
@@ -153,6 +155,10 @@ def main(argv=None):
         from civ5rl.experiments.evaluation.ensemble import evaluate_ensemble
 
         result = evaluate_ensemble(args.run, args.checkpoints, args.out)
+    elif args.command == "register-fresh-c2-r4":
+        from civ5rl.experiments.fresh_c2.kl_schedule import register_r4
+
+        result = register_r4(args.root)
     elif args.command == "record-host-resume":
         from civ5rl.provenance.host_resume import record_host_resume
 

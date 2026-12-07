@@ -10,7 +10,11 @@ from civ5rl.provenance.common import write_json
 
 
 def update_config(config, number):
-    """Apply first-update rates to the saved rollout number, including on resume."""
+    """Resolve the optimizer and KL schedule at the saved rollout number."""
+    if number >= 4 and config.get("experiment", {}).get("fresh_c2_arm") in ("A", "B", "C"):
+        from civ5rl.experiments.fresh_c2.kl_schedule import EARLY_C2_KL
+
+        config = {**config, "ppo": {**config["ppo"], "kl_measurement": EARLY_C2_KL}}
     settings = config["optimizer"]
     first = settings.get("first_update_group_lrs")
     if number != 1 or not first:
@@ -37,12 +41,15 @@ def run_optimization(
         extra = {"monitor": monitor, "_backend": backend} if phased else {}
         if on_step is not None:
             extra["on_step"] = on_step
+        effective = update_config(session.config, number)
         metrics = update(
-            policy, optimizer, episodes, update_config(session.config, number), decisions, device, session.shuffle,
+            policy, optimizer, episodes, effective, decisions, device, session.shuffle,
             deadline=deadline, **extra,
         )
         ended = perf_counter()
     metrics["runtime_compilation_seconds"] = sum(max(0, b - a) for a, b in compiler.intervals)
+    if session.config.get("experiment", {}).get("fresh_c2_arm"):
+        metrics["kl_measurement"] = effective["ppo"]["kl_measurement"]
     if phased:
         metrics["operation_seconds"] = ended - started
         metrics["operation_without_compilation_seconds"] = metrics["operation_seconds"] - compiler.seconds(
