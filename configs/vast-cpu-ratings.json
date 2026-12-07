@@ -5,6 +5,12 @@
   "preferred_machine_id": 154209,
   "processors": [
     {
+      "name": "13th Gen Core™ i9-13900F",
+      "single_thread": 4380,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpu=Intel+Core+i9-13900F",
+      "provenance": "PassMark Single Thread, 2026-12-07"
+    },
+    {
       "name": "AMD EPYC 9654 96-Core Processor",
       "single_thread": 2876,
       "source": "https://www.cpubenchmark.net/cpu.php?id=5088",
