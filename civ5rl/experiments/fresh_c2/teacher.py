@@ -87,33 +87,57 @@ def _preview_frames(episode):
     return frames
 
 
-def _prepare_batch(episodes):
+def _prepare_batch(episodes, *, compact_units, pin):
     games = [_preview_frames(episode) for episode in episodes]
     frames = [frame for game in games for frame in game]
-    batch = batch_inputs(frames, "cpu", compact_units=True)
+    batch = batch_inputs(frames, "cpu", compact_units=compact_units)
+    if pin:
+        batch = {key: value.pin_memory() for key, value in batch.items()}
     return batch, [len(game) for game in games], [len(frame.sources) for frame in frames]
+
+
+def _unpack_targets(rows, completed):
+    logp, ready, lengths, orders = completed
+    if ready is not None:
+        ready.synchronize()
+    values = logp.numpy()
+    offset = 0
+    for length in lengths:
+        rows.append([values[i, :orders[i]].copy() for i in range(offset, offset + length)])
+        offset += length
 
 
 @torch.inference_mode()
 def label_rollout(model, episodes, device, *, batch_episodes=4):
     rows = []
+    cuda = torch.device(device).type == "cuda"
+    use_keys = model.attention_backend == "compact_fp32"
+    previous = None
     groups = (episodes[i:i + batch_episodes] for i in range(0, len(episodes), batch_episodes))
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = None
         group = next(groups, None)
         if group is not None:
-            pending = pool.submit(_prepare_batch, group)
+            pending = pool.submit(_prepare_batch, group, compact_units=use_keys, pin=cuda)
         while pending is not None:
             batch, lengths, orders = pending.result()
             group = next(groups, None)
-            pending = pool.submit(_prepare_batch, group) if group is not None else None
-            batch = {key: value.to(device) for key, value in batch.items()}
+            pending = pool.submit(_prepare_batch, group, compact_units=use_keys, pin=cuda) if group is not None else None
+            batch = {key: value.to(device, non_blocking=cuda) for key, value in batch.items()}
             logits = model.forward_sequences(batch, lengths, compute_value=False)[0]
-            logp = logits.float().masked_fill(~batch["action_mask"], -torch.inf).log_softmax(-1).cpu().numpy()
-            offset = 0
-            for length in lengths:
-                rows.append([logp[i, :orders[i]].copy() for i in range(offset, offset + length)])
-                offset += length
+            logp = logits.float().masked_fill(~batch["action_mask"], -torch.inf).log_softmax(-1)
+            ready = None
+            if cuda:
+                host = torch.empty_like(logp, device="cpu", pin_memory=True)
+                host.copy_(logp, non_blocking=True)
+                ready = torch.cuda.current_stream(device).record_event()
+            else:
+                host = logp.cpu()
+            if previous is not None:
+                _unpack_targets(rows, previous)
+            previous = host, ready, lengths, orders
+    if previous is not None:
+        _unpack_targets(rows, previous)
     return rows
 
 
