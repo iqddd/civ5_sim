@@ -156,9 +156,11 @@ class CellMemoryCore(nn.Module):
 
         chunks = []
         block_steps = TRAINING_SCAN_BLOCK_STEPS if training_block is not None else SCAN_BLOCK_STEPS
-        for start in range(0, len(rows), block_steps):
-            part = slice(start, start + block_steps)
-            args = state, rows[part], None if resets is None else resets[part], active[part], *geometry
+        # A single split joins disjoint input gradients once. Independent slice
+        # backwards each allocate and add a full time-by-board gradient.
+        for index, row_block in enumerate(rows.split(block_steps)):
+            part = slice(index * block_steps, (index + 1) * block_steps)
+            args = state, row_block, None if resets is None else resets[part], active[part], *geometry
             if gradients and checkpoint_blocks:
                 state, reads = checkpoint(run, *args, use_reentrant=False, preserve_rng_state=False)
             else:
