@@ -288,12 +288,20 @@ def stage_inputs(
                           "artifacts/preparations/m6-learned-scouting/split-check.json"))
         if presence := cfg.get("contact_presence"):
             names.extend(presence[key] for key in ("initial", "attributes", "class_counts"))
-            picked = set()
-            for case in sorted(_read(root / cases_path), key=lambda row: row["case_hash"]):
-                group = (case["parent_world"], case["learner_side"])
-                if group not in picked:
-                    picked.add(group)
-                    names.append(f"{corpus['replay_dir']}/case-{case['case_id']:03}-side-{case['learner_side']}/replay.json")
+            if retention := cfg.get("contact_retention"):
+                archive_manifest = retention["held_evaluations"]
+                (record,) = _read(root / archive_manifest).values()
+                archived = PurePosixPath(archive_manifest).parent / record["runs"]["argmax"]["cpv2.06"]["directory"]
+                names.extend((retention["held_manifest"], archive_manifest))
+                names.extend(str(archived / f"case-{case['case_id']:03}-side-{case['learner_side']}" / "replay.json")
+                             for case in _read(root / retention["held_manifest"]))
+            else:
+                picked = set()
+                for case in sorted(_read(root / cases_path), key=lambda row: row["case_hash"]):
+                    group = (case["parent_world"], case["learner_side"])
+                    if group not in picked:
+                        picked.add(group)
+                        names.append(f"{corpus['replay_dir']}/case-{case['case_id']:03}-side-{case['learner_side']}/replay.json")
         if not contact or contact["evaluation_site"] == "remote":
             names.extend(f"{corpus['replay_dir']}/case-{c['case_id']:03}-side-{c['learner_side']}/replay.json"
                          for c in _read(root / cases_path))

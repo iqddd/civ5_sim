@@ -34,25 +34,32 @@ def _denominators(games, weights):
     return float((positives * weights + negatives).sum()), 3 * int(positives.sum())
 
 
-def _summands(raw, targets, eligible, weight):
+def _summands(raw, targets, eligible, weight, multiplier=None):
     present = targets[..., 0, :] > 0
     active = present & eligible
     bce = F.binary_cross_entropy_with_logits(
         raw[..., 0, :] + weight.log(), present.to(raw.dtype), pos_weight=weight, reduction="none")
+    if multiplier is not None:
+        bce = bce * multiplier
     classification = bce.masked_fill(~eligible, 0).sum()
     regression = (raw[..., 1:, :] - targets).abs().masked_fill(~active.unsqueeze(-2), 0).sum()
     return classification, regression
 
 
-def batch_step(model, games, carry, optimizer, weights, device, *, regression_weight=1):
+def batch_step(model, games, carry, optimizer, weights, device, *, regression_weight=1, multipliers=None):
     """Accumulate each whole-game graph with the logical batch's denominators."""
     denom_class, denom_regression = _denominators(games, weights)
+    if multipliers is not None:
+        denom_class = sum(float((torch.where(game.targets[..., 0, :] > 0, weights, 1)
+                                 * m).masked_fill(~game.eligible, 0).sum())
+                          for game, m in zip(games, multipliers, strict=True))
     weight = weights.to(device)
     metrics = torch.zeros(2, device=device)
     optimizer.zero_grad(set_to_none=True)
-    for game in games:
+    for i, game in enumerate(games):
         raw, _ = model(game.features.to(device), carry)
-        a, b = _summands(raw, game.targets.to(device), game.eligible.to(device), weight)
+        multiplier = None if multipliers is None else multipliers[i].to(device)
+        a, b = _summands(raw, game.targets.to(device), game.eligible.to(device), weight, multiplier)
         loss = a / max(1., denom_class)
         if regression_weight:
             loss = loss + regression_weight * b / max(1, denom_regression)
@@ -77,7 +84,8 @@ def _mean(sums, denoms, *, regression_weight=1):
     return {"loss": cls + regression_weight * reg, "bce": cls, "mae": reg, "denominators": list(denoms)}
 
 
-def fit_arm(arm, games, initial, schedule, weights, out, *, device, monitor=None, carry=None, regression_weight=1):
+def fit_arm(arm, games, initial, schedule, weights, out, *, device, monitor=None, carry=None, regression_weight=1,
+            multipliers=None):
     model = copy.deepcopy(initial).to(device).train()
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
     carry = arm == "carry" if carry is None else carry
@@ -98,9 +106,11 @@ def fit_arm(arm, games, initial, schedule, weights, out, *, device, monitor=None
         denominators = [0., 0]
         steps = 0
         for i in range(0, len(order), 4):
-            batch = [games["train"][j] for j in order[i:i+4]]
+            indices = order[i:i+4]
+            batch = [games["train"][j] for j in indices]
+            weighted = None if multipliers is None else [multipliers[j] for j in indices]
             terms, denoms = batch_step(model, batch, carry, optimizer, weights, device,
-                                       regression_weight=regression_weight)
+                                       regression_weight=regression_weight, multipliers=weighted)
             sums += terms
             denominators = [a + b for a, b in zip(denominators, denoms, strict=True)]
             steps += 1

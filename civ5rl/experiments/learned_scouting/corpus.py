@@ -12,7 +12,7 @@ HELD_OUT = ROOT / "artifacts/preparations/m6-reveal/cases.json"
 DEVELOPMENT = ROOT / "artifacts/rl/ppo-m5-cpv206-clean-v1/manifest.json"
 
 
-def audit(*, publish=True):
+def audit(*, publish=True, additional_holdout=None):
     corpus = read_json(CORPUS)
     if file_sha256(HELD_OUT) != corpus["cases_sha256"]:
         raise ValueError("Held-out manifest changed")
@@ -35,6 +35,10 @@ def audit(*, publish=True):
         del episodes
     splits["held_out"] = read_json(HELD_OUT)
     splits["development"] = read_json(DEVELOPMENT)["development_512"]
+    if additional_holdout is not None:
+        if publish:
+            raise ValueError("An added holdout cannot rewrite the original split receipt")
+        splits["retention"] = additional_holdout
     keys = {k: {"world": {s["parent_world"] for s in rows},
                 "parent": {s["map_entry"]["parent_hash"] for s in rows},
                 "geometry": {content_hash(s["scenario"]["map"]) for s in rows}}
