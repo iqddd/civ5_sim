@@ -1,0 +1,7 @@
+{
+  "base_config": "configs/rl-fresh-c-r141-m6-teacher.json",
+  "output": "artifacts/rl/fresh-c-r141-m6-teacher-debug-5070ti",
+  "performance": {
+    "spatial_batch_size": 16
+  }
+}

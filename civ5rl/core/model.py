@@ -552,18 +552,21 @@ class _PolicyExecutor:
         self.memory_runner = RecurrentGraphs(memory_module, max_shapes=max_shapes)
 
     def spatial_replay_runner(self, policy):
+        rows, cells = policy.spatial_batch_size, policy.spatial_cell_padding
         if (
             self.spatial_compile_mode != "default"
             or self.spatial_runner is None
             or not policy.amp_enabled
-            or (policy.spatial_batch_size, policy.spatial_cell_padding) != (32, 256)
+            or rows not in (16, 32)
+            or cells != 256
         ):
             return None
-        # Check storage once per PPO update. Optimizer steps and rollback update
-        # it in place; a model move or parameter replacement needs a new graph.
+        # Adam and rollback write in place. A geometry or storage change
+        # needs a new graph with the same block size as the policy.
         storage = tuple((p.device, p.dtype, p.data_ptr()) for p in policy.parameters())
-        if self.replay_graph is None or self.replay_graph[0] != storage:
-            self.replay_graph = storage, StaticSpatialGraph(self.spatial_runner, 32, 256)
+        key = (rows, cells, storage)
+        if self.replay_graph is None or self.replay_graph[0] != key:
+            self.replay_graph = key, StaticSpatialGraph(self.spatial_runner, rows, cells)
         return self.replay_graph[1]
 
     def encode_spatial(
