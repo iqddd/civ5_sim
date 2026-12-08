@@ -312,7 +312,9 @@ def stage_inputs(
     if experiment.get("parent_manifest"):
         names.append(experiment["parent_manifest"])
     if experiment.get("teacher"):
-        names.extend((experiment["teacher"]["checkpoint"], experiment["pilot_reference_rollout"]["path"]))
+        names.append(experiment["teacher"]["checkpoint"])
+        if experiment.get("pilot_reference_rollout"):
+            names.append(experiment["pilot_reference_rollout"]["path"])
     if experiment.get("parent_prefix_rollout"):
         names.append(experiment["parent_prefix_rollout"])
     elif experiment.get("fresh_c2_arm"):

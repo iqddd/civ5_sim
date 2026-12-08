@@ -1,0 +1,45 @@
+{
+  "base_config": "configs/rl-fresh-c2-ppo-a.json",
+  "output": "artifacts/rl/fresh-a-r140-m6-teacher",
+  "experiment": {
+    "parent": "artifacts/rl/fresh-c2-ppo-a/checkpoints/update-0140.pt",
+    "parent_label": "Fresh A R140",
+    "parent_run": "artifacts/rl/fresh-c2-ppo-a",
+    "parent_run_sha256": "58082e9a38d2e5f48f8ca47ad7d8e933af088b97f13d1d7674c2f4461abb35aa",
+    "parent_sha256": "9e4c9cb77a7af902d032b8ccc3c0b48c5070643121d3bc862f4aa4d463141ebb",
+    "parent_policy_hash": "fa176ceb5df5b24ad4152d9a5e42c1c99bebed263d627ddd520121791dfdc7ce",
+    "parent_manifest": "artifacts/rl/fresh-c2-ppo-a/manifest.json",
+    "parent_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+    "evaluation_manifest": "artifacts/rl/fresh-c2-ppo-c/manifest.json",
+    "evaluation_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+    "parent_final_state": "artifacts/rl/fresh-c2-ppo-a/state.json",
+    "parent_final_state_sha256": "0a25b319dee0707196137517736cbbb47fe00b7dcfabe9d23e410b8bc543c562",
+    "parent_prefix_rollout": "artifacts/rl/fresh-c2-ppo-a/rollouts/latest.pt",
+    "parent_prefix_sha256": "236c6b2aeb24167dc2fa47ba8dd6e3098e07249135d2d008d202867d86e86752",
+    "parent_optimizer": "preserve",
+    "parent_optimizer_steps": 12600,
+    "initial_value": "preserve_parent",
+    "value_optimizer": "preserve",
+    "start_episode": 22115,
+    "decisions": 2097152,
+    "milestones": [
+      1048576,
+      2097152
+    ],
+    "active_seconds": null,
+    "training_sequence_start": 0,
+    "teacher": {
+      "checkpoint": "artifacts/rl/ppo-m6-current-visibility-2mi/checkpoints/initial.pt",
+      "sha256": "d578a179f109447a8c4659a9d455e970c095813d49b5a8294137929cf58bd53b",
+      "weight": 0.0632
+    }
+  },
+  "ppo": {
+    "kl_measurement": "whole_rollout_adaptive_kl_rollback",
+    "minibatch_kl_spike_threshold": 0.015
+  },
+  "performance": {
+    "kl_sort_sequences_by_length": true,
+    "ppo_cell_scan_checkpointing": false
+  }
+}
