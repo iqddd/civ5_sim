@@ -28,6 +28,7 @@ CAPABILITIES = {
     "rl01.fresh_c2_scouting": {"run"},
     "rl01.fresh_c2_bc": {"run", "resume"},
     "rl01.learned_scouting": {"run", "resume"},
+    "rl01.learned_contacts": {"run", "resume"},
     "rl01.memory_capacity": {"run", "resume"},
     "rl01.position_value": {"run", "resume"},
     "rl01.frozen_critic_probe": {"run", "resume"},
@@ -44,7 +45,8 @@ CAPABILITIES = {
     "rl01.cp_imitation_target_scale": {"run"},
 }
 
-COMPARISON_AUDIT_KINDS = {"rl01.contact_ranker", "rl01.temperature_turn_diagnostic", "rl01.frozen_critic_probe", "rl01.position_value", "rl01.memory_capacity"}
+COMPARISON_AUDIT_KINDS = {"rl01.contact_ranker", "rl01.temperature_turn_diagnostic", "rl01.frozen_critic_probe",
+                         "rl01.position_value", "rl01.memory_capacity", "rl01.learned_contacts"}
 
 SYNC_MAX_ENTRIES = 100000
 SYNC_MAX_MIB = 16384
@@ -222,7 +224,8 @@ def package(
     deployment = {
         "schema": 2,
         "archive_transport": 1,
-        "final_run_bundle": int(resolved_config.get("kind") not in COMPARISON_AUDIT_KINDS),
+        "final_run_bundle": int(resolved_config.get("kind") not in COMPARISON_AUDIT_KINDS
+                                or resolved_config.get("kind") == "rl01.learned_contacts"),
         "input_packets": input_packets,
         "input_packet_files": input_packet_files,
         "kind": resolved_config["kind"],
@@ -615,9 +618,11 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
         if mode == "profile" and not deployment.get("tuning_rollout"):
             raise ValueError("Profiling requires one explicit case carrier PT via --extra-input")
         local_output_path = Path(deployment["local_output"])
+        progress_files = ("execution.json",) if deployment["kind"] == "rl01.learned_contacts" else (
+            "state.json", "collection.json", "run.json")
         local_has_progress = any(
             (local_output_path / name).exists()
-            for name in ("state.json", "collection.json", "run.json")
+            for name in progress_files
         )
         if mode == "resume" and not (deployment.get("run_started") or local_has_progress or spatial_graph_benchmark):
             raise ValueError("Resume requires an existing remote or local run")
@@ -914,10 +919,9 @@ def pull(directory, *, delete_instance=False, transport=None):
                     from civ5rl.engine.evaluation.storage import archive_evaluations
 
                     archive_evaluations(destination)
-            deployment["run_started"] = any(
-                (destination / name).is_file()
-                for name in ("state.json", "collection.json", "run.json")
-            )
+            progress_files = ("execution.json",) if deployment["kind"] == "rl01.learned_contacts" else (
+                "state.json", "collection.json", "run.json")
+            deployment["run_started"] = any((destination / name).is_file() for name in progress_files)
 
         deployment["job"]["pulled"] = True
         receipt = {

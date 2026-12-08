@@ -114,8 +114,13 @@ def evaluation_policy_identity(checkpoint):
         semantics["gru_mode"] = "reset"
     if saved["variant"] == PolicyVariant.LEARNED_SCOUT:
         scout = saved["scout"]
-        semantics = {"variant": saved["variant"], "decode_version": 1, "carry": scout["carry"],
+        semantics = {"variant": saved["variant"], "decode_version": scout.get("decode_version", 1), "carry": scout["carry"],
                      "threshold": scout["threshold"], "scout_weights": policy_hash(scout["weights"])}
+        if semantics["decode_version"] == 2:
+            semantics["contact_source"] = scout["contact_source"]
+        if contact := scout.get("contact_memory"):
+            semantics["contact_memory"] = {"weights": policy_hash(contact["weights"]), "carry": contact["carry"],
+                                           "threshold": contact["threshold"], "supported": contact["supported"]}
     identity = fingerprint, semantics
     if session is not None:
         session.checkpoint_hashes[key] = identity
@@ -126,16 +131,9 @@ def evaluation_policy_hash(checkpoint):
     return evaluation_policy_identity(checkpoint)[0]
 
 
-def evaluation_key(config, plan, out, path, purpose, runtime_identity, *, opponent="cp"):
-    """Return the canonical cache key without running matches."""
-    fingerprint, semantics = (
-        ("cp_mirror_" + digest(config["teacher_search"])[:32], {})
-        if path == "cp"
-        else evaluation_policy_identity(out / path)
-    )
-
-    # Version behavior explicitly; source formatting and module names are metadata.
-    evaluator = digest(
+def evaluator_fingerprint():
+    """Fingerprint the actual rules and numerical implementation on this host."""
+    return digest(
         {
             "version": EVALUATOR_VERSION,
             "platform": platform.system(),
@@ -146,6 +144,15 @@ def evaluation_key(config, plan, out, path, purpose, runtime_identity, *, oppone
             ),
         }
     )
+
+
+def evaluation_key(config, plan, out, path, purpose, runtime_identity, *, opponent="cp", evaluator=None):
+    """Return the canonical key locally or verify one from a recorded evaluator."""
+    fingerprint, semantics = (
+        ("cp_mirror_" + digest(config["teacher_search"])[:32], {})
+        if path == "cp"
+        else evaluation_policy_identity(out / path)
+    )
     key = digest(
         {
             "purpose": purpose,
@@ -154,7 +161,7 @@ def evaluation_key(config, plan, out, path, purpose, runtime_identity, *, oppone
             "mode": "argmax",
             "temperature": config.get("policy_temperature", 1.0),
             "cases": [c["case_hash"] for c in plan[purpose]],
-            "evaluator": evaluator,
+            "evaluator": evaluator if evaluator is not None else evaluator_fingerprint(),
             "runtime": runtime_identity,
             "search": config["teacher_search"],
             **({"opponent": opponent, "agent_version": 1} if opponent == "cpv2.06" else

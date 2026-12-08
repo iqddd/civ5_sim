@@ -1,0 +1,25 @@
+{
+  "base_config": "configs/rl-m6-learned-scouting.json",
+  "kind": "rl01.learned_contacts",
+  "output": "artifacts/rl/m6-learned-contacts",
+  "seed": 20261208,
+  "experiment": {
+    "active_seconds": null
+  },
+  "contact_memory": {
+    "evaluation_site": "remote",
+    "rental_ceiling_usd_per_hour": 0.36,
+    "overview": "artifacts/rl/m6-learned-scouting/checkpoints/carry.pt",
+    "overview_sha256": "b4f3e40494a802c1034c9590c55ac06a57397a6ac48461266471e7a4a725eace",
+    "schedule": "artifacts/rl/m6-learned-scouting/batches.json",
+    "schedule_sha256": "a0c81331b26dc7ed30e49203c27961fffdeb58dd7230fd037960a6ba8a7a3d51",
+    "corpus_sha256": "9f1fba90cee20ec849f836036ac5fba90442d469c9429c35bad7ec52301c7ebe",
+    "split_sha256": "3cb33c851f39a54e426ee3b3a78ea98da374132e99405afbcb2c349a63d66c29",
+    "archive_sha256": {
+      "overview-only/protocol.json": "abc7f88d83cbe918a33e042eca56bb316f6c9c30520a372c3207d2ffe7e4d687",
+      "overview-only/evaluations.json": "e746db7141b86b8503462f95ae63cf74397c5d6b7349f9ee70d6d7b0d6d48599",
+      "id-free-local-contacts/paired.json": "f05af348be131cad281d2f91eac6b6542e16a70bb13249fd6e027cf0efb07bc3",
+      "id-free-local-contacts/evaluations.json": "0442c2b145c3b937b0f3cdb6c287b0cb3051edcbd547fc503df9ea51c13b1277"
+    }
+  }
+}
