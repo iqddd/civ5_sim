@@ -1015,6 +1015,8 @@ class Policy(nn.Module):
         self, batch, lengths, hidden=None, *, memory_only=False, compute_value=True,
         spatial_runner=None, return_actions=False, return_memory=False, checkpoint_cells=True,
     ):
+        if self.variant_spec.reset_army_each_decision:
+            raise ValueError("The per-command reset variant requires independent evaluation decisions")
         if self.variant_spec.cell_memory:
             x, h, last = self.cell_memory_features(
                 batch, lengths, hidden, spatial_runner=spatial_runner,
@@ -1243,7 +1245,7 @@ class Policy(nn.Module):
         return logits, hidden, x, actions
 
     def _forward(self, batch, hidden=None, *, sequence=False, compute_value=True, return_actions=False):
-        if self.variant == PolicyVariant.CURRENT_VISIBILITY_RESET:
+        if self.variant_spec.reset_army_each_decision:
             if sequence:
                 raise ValueError("The per-command reset variant is for independent evaluation decisions")
             hidden = None

@@ -328,6 +328,8 @@ def stage_inputs(
                          for arm in ("control", "candidate"))
             if cfg["seed"] == 31003:
                 names.append("artifacts/rl/ppo-gru-public-frame-seed1-comparison/dev.json")
+    if experiment.get("flank_reference"):
+        names.append(experiment["flank_reference"]["path"])
     if experiment.get("evaluation_manifest"):
         names.append(experiment["evaluation_manifest"])
     if experiment.get("public_frame_zero_reference"):

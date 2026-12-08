@@ -21,12 +21,12 @@ from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, wr
 
 
 @torch.no_grad()
-def flank_choices(item, models):
+def flank_choices(item, models, *, device="cuda", check_zero=()):
     board = read_json(ROOT / item["map"])
     frames, states, actions = [], [], []
     for flank in (0, 1):
         with DecisionEnv(spec(item["layout"], flank, board)) as env:
-            agents, obs, legal = factual(env, item, flank, models, "cuda")
+            agents, obs, legal = factual(env, item, flank, models, device)
             actions.append(ordered_actions(legal))
             states.append({arm: a.hidden for arm, a in agents.items()})
             frames.append({arm: a.encoder.encode(obs, actions[-1]) for arm, a in agents.items()})
@@ -37,8 +37,9 @@ def flank_choices(item, models):
         if first_difference(frames[0][arm], frames[1][arm]):
             raise ValueError(f"{arm} receives different boundary inputs")
         choices[arm] = []
+        zero_logits = None
         for f in (0, 1):
-            batch = batch_inputs([frames[f][arm]], "cuda", compact_units=True)
+            batch = batch_inputs([frames[f][arm]], device, compact_units=True)
             actual, swapped = states[f][arm], states[1-f][arm]
             alternatives = {"factual": actual, "swapped": swapped}
             if arm == "C":
@@ -47,6 +48,13 @@ def flank_choices(item, models):
             for name, hidden in alternatives.items():
                 logits = model(batch, hidden, compute_value=False)[0]
                 decisions[name] = asdict(actions[f][int(logits[0].argmax())])
+            if arm in check_zero:
+                logits = model(batch, None, compute_value=False)[0]
+                if f == 0:
+                    zero_logits = logits
+                else:
+                    torch.testing.assert_close(logits, zero_logits, atol=0, rtol=0)
+                decisions["reset"] = asdict(actions[f][int(logits[0].argmax())])
             choices[arm].append(decisions)
     return {"world": item["world"], "choices": choices}
 

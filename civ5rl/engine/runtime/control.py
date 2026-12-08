@@ -9,6 +9,7 @@ from pathlib import Path
 from time import monotonic, sleep
 
 from civ5rl.protocols.common import is_int_at_least
+from civ5rl.protocols.ppo.rules import fresh_c2_continuation
 from civ5rl.engine.runtime.counters import TrainingCounters as TrainingCounters
 from civ5rl.provenance.common import file_sha256, read_json, write_json
 from civ5rl.provenance.lock import RunLock
@@ -72,7 +73,7 @@ def target_bc_evaluation_due(config, state, *, current_policy_hash=None):
     form is for read-only close checks, not a decision to run an evaluation.
     """
     exp = config.get("experiment", {})
-    if exp.get("fresh_c2_arm") in ("A", "C") and exp.get("parent_optimizer") == "preserve":
+    if fresh_c2_continuation(config):
         return state.get("stop_reason") == "decision_limit" and not state.get("final_mixture_evaluated")
     if exp.get("diagnostic_training_only"):
         return False

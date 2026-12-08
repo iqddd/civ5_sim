@@ -46,6 +46,43 @@ def public_sequence(task):
 
 
 class BatchedEvaluationTests(unittest.TestCase):
+    def test_b_gru_reset_preserves_public_history_and_uses_a_distinct_identity(self):
+        from civ5rl.core.observation import ObservationEncoder
+        from civ5rl.engine.evaluation.session import evaluation_policy_identity
+
+        configure(17, "cpu")
+        carry = Policy("C2-current-visibility").eval()
+        reset = Policy("C2-current-visibility-reset").eval()
+        reset.load_state_dict(carry.state_dict())
+        initial = scenario()
+        encoders = [ObservationEncoder(context(initial), model.variant) for model in (carry, reset)]
+        with Battle(initial) as battle:
+            observation = battle.observe(0)
+            legal = ordered_actions(battle.available_actions())
+        for encoder in encoders:
+            self.assertFalse(encoder.track_scouting)
+            encoder.encode(observation, legal)
+            encoder.remember_action(Action("end_turn"), observation)
+        frames = [encoder.encode(observation, legal) for encoder in encoders]
+        inputs = [batch_inputs([frame], "cpu", compact_units=True) for frame in frames]
+        for name in inputs[0]:
+            torch.testing.assert_close(inputs[0][name], inputs[1][name], atol=0, rtol=0)
+        with torch.no_grad():
+            baseline = carry(inputs[0])
+            ignored = reset(inputs[1], torch.ones_like(baseline[2]))
+        for expected, actual in zip(baseline, ignored, strict=True):
+            torch.testing.assert_close(expected, actual, atol=0, rtol=0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            identities = []
+            for model in (carry, reset):
+                path = Path(directory) / (model.variant + ".pt")
+                torch.save({"variant": str(model.variant), "model": model.state_dict()}, path)
+                identities.append(evaluation_policy_identity(path))
+        self.assertEqual(identities[0][0], identities[1][0])
+        self.assertNotEqual(identities[0][1], identities[1][1])
+        self.assertEqual(identities[1][1]["gru_mode"], "reset")
+
     @unittest.skipUnless(torch.cuda.is_available(), 'Resident CUDA hidden states')
     def test_resident_states_preserve_history_across_reuse_and_prefill(self):
         # A recycled slot must not import another battle's memory; a removed

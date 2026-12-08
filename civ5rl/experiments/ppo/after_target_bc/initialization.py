@@ -202,7 +202,8 @@ def initialize(config: dict[str, Any], out: Path) -> dict[str, Any]:
         from civ5rl.provenance.rng import capture_rng, restore_rng
 
         origin = saved["state"]
-        expected = {"A": (140, 3151228, 22115), "C": (141, 3166757, 21378)}[experiment["fresh_c2_arm"]]
+        expected = {"A": (140, 3151228, 22115), "B": (133, 3160461, 20433),
+                    "C": (141, 3166757, 21378)}[experiment["fresh_c2_arm"]]
         if (origin["rollouts"], origin["decisions"], origin["next_episode"]) != expected:
             raise ValueError("Unexpected parent rollout/decision/episode boundary")
         parent_exp = parent_record["config"]["experiment"]

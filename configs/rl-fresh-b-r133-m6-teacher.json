@@ -1,0 +1,82 @@
+{
+  "base_config": "configs/rl-fresh-c2-ppo-b.json",
+  "output": "artifacts/rl/fresh-b-r133-m6-teacher",
+  "experiment": {
+    "parent": "artifacts/rl/fresh-c2-ppo-b/checkpoints/update-0133.pt",
+    "parent_label": "Fresh B R133",
+    "parent_run": "artifacts/rl/fresh-c2-ppo-b",
+    "parent_run_sha256": "444f62932d906cf04ead6133ce18d3d5c8581386d5235d0f655137626accceb1",
+    "parent_sha256": "cf333511efe82fedbf6b8eed5958834939be8a73e49bd82f830df6803c93a420",
+    "parent_policy_hash": "d3da596d076ae206ed225e95c527daeb25bc00373ff68af036e912c8c9d4647c",
+    "parent_manifest": "artifacts/rl/fresh-c2-ppo-b/manifest.json",
+    "parent_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+    "evaluation_manifest": "artifacts/rl/fresh-c2-ppo-c/manifest.json",
+    "evaluation_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+    "parent_final_state": "artifacts/rl/fresh-c2-ppo-b/state.json",
+    "parent_final_state_sha256": "bc247f45faba70d76901418e13477a3eba59099fb516f6044dc5160b79a059a2",
+    "parent_prefix_rollout": "artifacts/rl/fresh-c2-ppo-b/rollouts/latest.pt",
+    "parent_prefix_sha256": "d67e8f0ec3460b1b3483239f4c9883ec1de7a28f345824a43be122f494bb9c94",
+    "parent_optimizer": "preserve",
+    "parent_optimizer_steps": 12616,
+    "initial_value": "preserve_parent",
+    "value_optimizer": "preserve",
+    "start_episode": 20433,
+    "decisions": 2097152,
+    "milestones": [
+      1048576,
+      2097152
+    ],
+    "active_seconds": null,
+    "training_sequence_start": 0,
+    "teacher": {
+      "checkpoint": "artifacts/rl/ppo-m6-current-visibility-2mi/checkpoints/initial.pt",
+      "sha256": "d578a179f109447a8c4659a9d455e970c095813d49b5a8294137929cf58bd53b",
+      "weight": 0.0632
+    },
+    "flank_selection": "artifacts/rl/m6-flank-queue/selection.json",
+    "flank_selection_sha256": "7024bebe52a080afd6a5f9ccee45e69c5d314dbfe1df2b10852594f70f8ff315",
+    "flank_reference": {
+      "path": "artifacts/rl/fresh-c2-ppo-comparison/flanks.json",
+      "sha256": "333e45b6e55e4f13f06a42a2efe3ae64ca555b02409f8d45010ee92f6e4c2203"
+    },
+    "b_report_references": {
+      "A_parent": {
+        "run": "artifacts/rl/fresh-c2-ppo-a",
+        "checkpoint": "checkpoints/update-0140.pt",
+        "eval_sha256": "23ce530b9761d74f9091ee5e0d350056de61f6fde82e64df5b66b11e04504e25"
+      },
+      "A_final": {
+        "run": "artifacts/rl/fresh-a-r140-m6-teacher",
+        "checkpoint": "checkpoints/update-0087.pt",
+        "eval_sha256": "f9abcacde1f390ef66c6e55e3ab677b107dc95e23218459b76cd4b4a57197dd0"
+      },
+      "C_parent": {
+        "run": "artifacts/rl/fresh-c2-ppo-c",
+        "checkpoint": "checkpoints/update-0141.pt",
+        "eval_sha256": "d4c064f29016ff04c88be3230dae7ab818dae7b7d977d7fb823e2b078717de03"
+      },
+      "C_final": {
+        "run": "artifacts/rl/fresh-c-r141-m6-teacher",
+        "checkpoint": "checkpoints/update-0087.pt",
+        "eval_sha256": "010af52864906052e2aee0db697e6709f8ce504aafb8c7d842097cd28acc3a97"
+      },
+      "B_parent": {
+        "run": "artifacts/rl/fresh-c2-ppo-b",
+        "checkpoint": "checkpoints/update-0133.pt",
+        "eval_sha256": "277b1fac9b47aade46ef24715921a953e0a0bd66708fc2fbfd28a5386840af41"
+      },
+      "A_mask": {
+        "path": "artifacts/rl/fresh-a-r140-m6-teacher/derived/comparison/A-mask-dev512.json",
+        "sha256": "46063a52e2dcacafd1aba2cb9573c8d16f6a84fb4b7b5e4efe8447c707cbacff"
+      }
+    }
+  },
+  "ppo": {
+    "kl_measurement": "whole_rollout_adaptive_kl_rollback",
+    "minibatch_kl_spike_threshold": 0.015
+  },
+  "performance": {
+    "kl_sort_sequences_by_length": true,
+    "ppo_cell_scan_checkpointing": false
+  }
+}
