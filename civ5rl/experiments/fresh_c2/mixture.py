@@ -1,4 +1,4 @@
-"""Preserved R141 branches with a fixed decision endpoint and paired map interventions."""
+"""Preserved C2 branches with fixed decision endpoints and paired evaluations."""
 
 import random
 
@@ -28,7 +28,7 @@ def read_weights(path):
     return model, saved
 
 
-def public_prefixes(config):
+def public_prefixes(config, *, full=False):
     exp = config["experiment"]
     path = ROOT / exp["parent_prefix_rollout"]
     if file_sha256(path) != exp["parent_prefix_sha256"]:
@@ -37,7 +37,7 @@ def public_prefixes(config):
     for ep in load_rollout(path):
         side = ep["spec"]["learner_side"]
         if side not in examples:
-            example = {**ep, **{k: ep[k][:16] for k in ("observations", "actions", "chosen")}}
+            example = ep if full else {**ep, **{k: ep[k][:16] for k in ("observations", "actions", "chosen")}}
             examples[side] = encode_episode(example, config["model"]["variant"])
         if set(examples) == {0, 1}:
             return examples
@@ -52,16 +52,20 @@ def check_prefixes(config, left_path, right_path, *, initial):
     if initial:
         for key in ("optimizer", "python_rng", "numpy_rng", "torch_rng", "cuda_rng", "shuffle_rng"):
             assert_equal(parent[key], child[key])
+    full = initial and config["experiment"]["fresh_c2_arm"] == "B"
+    if full:
+        assert_equal(parent["state"]["next_episode"], child["state"]["next_episode"])
+        assert_equal(parent["state"]["optimizer_steps"], child["state"]["origin_Adam_counter"])
     lengths = {}
-    for side, frames in public_prefixes(config).items():
+    for side, frames in public_prefixes(config, full=full).items():
         frames = frames if initial else frames[:1]
         packed = batch_inputs(frames, "cpu", compact_units=True)
         a = left.forward_sequences(packed, [len(frames)])
         b = right.forward_sequences(packed, [len(frames)])
         for i, frame in enumerate(frames):
             count = len(frame.sources)
-            probs = [v[0][i, :count].softmax(0) for v in (a, b)]
-            torch.testing.assert_close(*probs, atol=0, rtol=0)
+            scores = [v[0][i, :count] for v in (a, b)]
+            torch.testing.assert_close(*(scores if full else [v.softmax(0) for v in scores]), atol=0, rtol=0)
         torch.testing.assert_close(a[1], b[1], atol=0, rtol=0)
         if initial:
             torch.testing.assert_close(a[2], b[2], atol=0, rtol=0)
@@ -71,6 +75,13 @@ def check_prefixes(config, left_path, right_path, *, initial):
 
 def evaluate(config, plan, out, state):
     final = state["milestone_checkpoints"][str(config["experiment"]["decisions"])]
+    if config["experiment"]["fresh_c2_arm"] == "B":
+        from .b_evaluation import evaluate_b
+
+        evaluate_b(config, plan, out, final, public_prefixes(config, full=True))
+        state["final_mixture_evaluated"] = True
+        write_json(out / "state.json", state)
+        return
     reset = "evaluation-policies/final-half-turn-reset.pt"
     weights = torch.load(out / final, weights_only=False, map_location="cpu")
     modes = [("carry", final)]
@@ -136,6 +147,10 @@ def review_progress(session, first_rollout):
 
 def run_continuation(config, out, phase, device, runtime_path, max_updates):
     if phase == "report":
+        if config["experiment"]["fresh_c2_arm"] == "B":
+            from civ5rl.reporting.reports.ppo.b_teacher import report
+
+            report(config, out)
         return
     out.mkdir(parents=True, exist_ok=True)
     with experiment_run_guard(out, phase=phase, session=evaluation_session,

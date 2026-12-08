@@ -120,7 +120,7 @@ class ObservationEncoder:
         self.variant_spec = variant_spec(variant)
         self.variant = self.variant_spec.variant
         self.track_scouting = self.variant not in (
-            PolicyVariant.LEARNED_SCOUT, PolicyVariant.C2_FRAME,
+            PolicyVariant.LEARNED_SCOUT, PolicyVariant.C2_FRAME, PolicyVariant.C2_FRAME_RESET,
             PolicyVariant.C2_FRAME_MAP, PolicyVariant.C2_FRAME_MAP_RESET,
         )
         self.side = context["side"]

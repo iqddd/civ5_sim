@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from time import perf_counter
 
+import numpy as np
 import torch
 
 from civ5sim import Action, Battle
@@ -12,7 +13,7 @@ from civ5rl.core.context import context_from_spec
 from civ5rl.core.model import batch_inputs
 from civ5rl.core.observation import ObservationEncoder, public_decision_actions
 from civ5rl.engine.ppo.encoding import encode_episode
-from civ5rl.provenance.common import ROOT, atomic_output, file_sha256
+from civ5rl.provenance.common import ROOT, atomic_output, file_sha256, write_json
 
 
 def load_teacher(settings, device):
@@ -142,32 +143,64 @@ def label_rollout(model, episodes, device, *, batch_episodes=4):
     return rows
 
 
+@torch.inference_mode()
+def check_labels(model, episodes, rows, device):
+    """Compare batched labels against independent public encodings of both sides."""
+    examples = {}
+    for episode, labels in zip(episodes, rows, strict=True):
+        examples.setdefault(episode["spec"]["learner_side"], (episode, labels))
+    if set(examples) != {0, 1}:
+        raise ValueError("Teacher-label check requires both learner sides")
+    evidence = {}
+    for side, (episode, labels) in examples.items():
+        frames, orders = replay_episode(episode, model.variant)
+        packed = batch_inputs(frames, device, compact_units=model.attention_backend == "compact_fp32")
+        logits = model.forward_sequences(packed, [len(frames)], compute_value=False)[0]
+        logp = logits.float().masked_fill(~packed["action_mask"], -torch.inf).log_softmax(-1).cpu().numpy()
+        max_error = 0.0
+        for expected, permutation, actual in zip(logp, orders, labels, strict=True):
+            expected = expected[permutation]
+            np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=2e-5)
+            max_error = max(max_error, float(np.max(np.abs(actual - expected))))
+        evidence[str(side)] = {"episode": episode["spec"]["episode_id"], "decisions": len(frames),
+                               "forced": sum(len(orders_at_step) == 1 for orders_at_step in orders),
+                               "max_logp_error": max_error}
+    return evidence
+
+
 def attach_targets(session, episodes, rollout):
     from civ5rl.experiments.imitation.helpers import isolated_rng
 
-    settings = session.config["experiment"]["teacher"]
+    experiment = session.config["experiment"]
+    settings = experiment["teacher"]
     key = dict(version=1, rollout_sha256=file_sha256(rollout), teacher_sha256=settings["sha256"],
                temperature=1.0, variant="C2PA-current-visibility", order="student-kind-unit-target")
     path = session.out / "teacher-targets.pt"
     saved = torch.load(path, map_location="cpu", weights_only=False) if path.exists() else {}
     started = perf_counter()
-    if saved.get("key") != key:
+    first_b_rollout = experiment.get("fresh_c2_arm") == "B" and session.state["rollouts"] == 1
+    reused = saved.get("key") == key
+    check = saved.get("public_replay_check") if reused else None
+    if not reused or (first_b_rollout and check is None):
         with isolated_rng(session.shuffle):
             teacher = load_teacher(settings, session.device)
-            rows = label_rollout(teacher, episodes, session.device)
+            rows = saved["rows"] if reused else label_rollout(teacher, episodes, session.device)
+            if first_b_rollout:
+                check = check_labels(teacher, episodes, rows, session.device)
         with atomic_output(path) as tmp:
-            torch.save(dict(key=key, rows=rows), tmp)
+            torch.save(dict(key=key, rows=rows, **({"public_replay_check": check} if check else {})), tmp)
     else:
         rows = saved["rows"]
+    if first_b_rollout:
+        write_json(session.out / "teacher-first-label-check.json", {"inputs": key, "sides": check})
     for episode, labels in zip(episodes, rows, strict=True):
         episode["teacher_logp"] = labels
     return dict(seconds=perf_counter()-started, decisions=sum(map(len, rows)),
-                free_decisions=sum(len(r)>1 for game in rows for r in game), reused=saved.get("key")==key)
+                free_decisions=sum(len(r)>1 for game in rows for r in game), reused=reused)
 
 
 def gradient_ratios(episodes, config):
     """Measure raw-logit gradient norms before Adam on the collected policy."""
-    import numpy as np
     from civ5rl.engine.ppo.targets import prepare_rollout_targets
 
     ppo = config["ppo"]

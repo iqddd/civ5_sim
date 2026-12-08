@@ -9,7 +9,7 @@ from civ5rl.core.preview import model_extension
 from civ5rl.core.variants import variant_spec
 from civ5rl.protocols.evaluation import three_opponents
 from civ5rl.protocols.ppo.budget import compute_time_budget_check, stage2_timing_profile
-from civ5rl.protocols.ppo.rules import ADAPTIVE_KL, GROUP_ORDER
+from civ5rl.protocols.ppo.rules import ADAPTIVE_KL, GROUP_ORDER, fresh_c2_continuation
 from civ5rl.protocols.ppo.validation import validate_bounded_training
 from civ5rl.provenance.common import ROOT, file_sha256, read_json
 
@@ -70,11 +70,6 @@ def configure_pilot_namespaces(config):
     config["self_play"]["namespace"] += "_diagnostic"
 
 
-def fresh_c2_continuation(config):
-    exp = config["experiment"]
-    return exp.get("fresh_c2_arm") in ("A", "C") and exp.get("parent_optimizer") == "preserve"
-
-
 def check_continuation_kl(config):
     ppo, performance = config["ppo"], config["performance"]
     expected = {"kl_measurement": ADAPTIVE_KL, "step_acceptance": "full_categorical_kl_rollback",
@@ -82,7 +77,7 @@ def check_continuation_kl(config):
     if (any(ppo.get(k) != v for k, v in expected.items())
             or performance.get("kl_sort_sequences_by_length") is not True
             or performance.get("ppo_cell_scan_checkpointing") is not False):
-        raise ValueError("Effective continuation KL settings differ from the R141 protocol")
+        raise ValueError("Effective continuation KL settings differ from the preserved C2 protocol")
     return expected
 
 
@@ -241,11 +236,14 @@ def _validate_development_plan(config):
                     or experiment["initial_value"] != "preserve_parent"
                     or experiment["value_optimizer"] != "preserve"
                     or config["ppo"]["reward_profile"] != "win_probability"):
-                raise ValueError("R141 requires a preserved critic/Adam and a declared CP mixture")
+                raise ValueError("Fresh C2 continuation requires a preserved critic/Adam and a declared CP mixture")
             if teacher := experiment.get("teacher"):
                 if (teacher["weight"] != 0.0632 or mixture["cp_share"] != 0.5
                         or experiment["active_seconds"] is not None):
                     raise ValueError("M6 teacher requires weight 0.0632, equal bot shares and a decision-only limit")
+            if arm == "B" and (not teacher or teacher.get("move_target_weight", 0) != 0
+                               or not experiment.get("flank_selection") or not experiment.get("flank_reference")):
+                raise ValueError("B continuation requires ordinary M6 distillation and the registered flank evidence")
             return
         if (variants.get(arm) != config["model"]["variant"] or primary != "cpv2.06"
                 or not mixture or (mixture["cp_share"], mixture["cpv206_share"]) != (0.5, 0.5)
