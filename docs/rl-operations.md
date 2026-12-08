@@ -360,14 +360,16 @@ python tools/ctl_rl.py overhead --run RUN --out OUT --reference-start START_UPDA
 | `ppo_operation` | Полное время вызова PPO update |
 | `ppo_operation_without_compilation` | То же без записанных Dynamo callbacks |
 | `dynamo_callbacks` | Время tracing/backend callbacks |
-| GPU Core Load | Активность GPU по NVML; оценивать вместе с мощностью и trace |
-| Memory Controller Load | Активность контроллера памяти, не заполнение VRAM |
-| Power / % TDP | Мощность GPU; помогает заметить сериализованную работу |
+| GPU Core Load | Доля времени NVML, когда исполнялось хотя бы одно CUDA-ядро, не доля занятых SM |
+| Memory Controller Load | Доля времени чтения или записи памяти, не доля пропускной способности или занятой VRAM |
+| Power / % TDP | Мощность платы и её доля от штатного лимита NVML. Действующий лимит записывается отдельно |
 | Coverage | Доля интервала, покрытая замерами; пропуски не равны нулевой загрузке |
 
 Окна GPU Core Load взвешивают выборки по времени. При наличии `phases.jsonl` учитываются точные границы фаз. Окна прерываются при смене фазы, rollout или сессии и при пропусках телеметрии.
 
 Сравнивайте одинаковые фазы после прогрева. Среднее за весь запуск смешивает сбор, обучение и оценки. Вложенные KL/backward/cache timers не складывайте с полным временем PPO. `overhead` показывает также неатрибутированный остаток.
+
+На Ampere (кроме GA100) и более новых GPU `nvmlDeviceGetPowerUsage` возвращает среднее за секунду. Частый опрос не даёт мгновенной мощности. Для привязки мощности к работе GPU сопоставляйте показания с фазами в пределах окна датчика и сверяйте состав работы по CUDA-трассе. [Описание измерения NVML](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#group__nvmlDeviceQueries)
 
 OOM-тренд смотрите в `telemetry/cuda-memory.jsonl` на одинаковых границах updates:
 
