@@ -9,6 +9,7 @@ import numpy as np
 import torch
 
 from civ5rl.engine.evaluation.inference import AgentMember, AgentSession, BatchedInference, EncodedInferenceRequest
+from civ5rl.core.model import batch_inputs
 from civ5rl.engine.ppo.backend import BatchedBackend
 from civ5rl.engine.runtime.telemetry import CompilationClock, ResourceMonitor
 from civ5rl.experiments.benchmarks.ppo_update import _Trial, _parity
@@ -52,6 +53,23 @@ def check_labels(model, episodes, device):
             max_error = max(max_error, float(np.max(np.abs(log_q - expected))))
         net.release_agent(session)
     return {"decisions": sum(map(len, labels)), "maximum_logp_error": max_error}
+
+
+@torch.inference_mode()
+def label_reference(model, episodes, device):
+    """Time the separate full public encoding prior to sharing the student's frames."""
+    rows = []
+    for i in range(0, len(episodes), 4):
+        games = [replay_episode(ep, model.variant) for ep in episodes[i:i + 4]]
+        lengths = [len(frames) for frames, _ in games]
+        batch = batch_inputs([f for frames, _ in games for f in frames], device, compact_units=True)
+        logits = model.forward_sequences(batch, lengths, compute_value=False)[0]
+        logp = logits.float().masked_fill(~batch["action_mask"], -torch.inf).log_softmax(-1).cpu().numpy()
+        offset = 0
+        for frames, orders in games:
+            rows.append([logp[offset + j, order] for j, order in enumerate(orders)])
+            offset += len(frames)
+    return rows
 
 
 def measure(out, name, prepare, run):
@@ -101,7 +119,7 @@ def measure(out, name, prepare, run):
         mid = (stamps[indices[1:]] + stamps[indices[:-1]]) / 2
         weights[indices] += np.diff(np.r_[a, mid, b])
     live = [(r, w) for r,w in zip(rows, weights) if w]
-    means = {k:sum(r[k]*w for r,w in live)/duration for k in (
+    means = {k:float(sum(r[k]*w for r,w in live)/duration) for k in (
         "gpu_core_load_percent", "gpu_power_percent_tdp", "gpu_power_watts",
         "gpu_default_power_limit_watts", "gpu_enforced_power_limit_watts")}
     return dict(**means, seconds=duration, mean_iteration_seconds=duration/len(windows),
@@ -138,7 +156,8 @@ def trace_phase(out, name, fn):
         fn()
         torch.cuda.synchronize()
     trace.export_chrome_trace(str(out / f"{name}.kineto.json.gz"))
-    kernels = sorted((e for e in trace.key_averages() if e.self_device_time_total > 0),
+    kernels = sorted((e for e in trace.key_averages()
+                      if e.device_type == torch.autograd.DeviceType.CUDA and e.self_device_time_total > 0),
                      key=lambda e: -e.self_device_time_total)
     if not kernels:
         raise RuntimeError(f"No {name} CUDA trace")
@@ -172,6 +191,13 @@ def benchmark(args, parser, config, inputs):
         trial.decisions = 21119
         teacher = load_teacher(settings, args.device)
         result["prefix_check"] = check_labels(teacher, trial.episodes, args.device)
+        result["labeling_reference"] = measure(
+            out, "labeling-reference", lambda: None, lambda: label_reference(teacher, trial.episodes, args.device)
+        )
+        result["labeling_reference"]["top_kernels"] = trace_phase(
+            out, "labeling-reference", lambda: label_reference(teacher, trial.episodes[:4], args.device)
+        )
+        write_json(out / "summary.json", result)
         def annotate():
             rows = label_rollout(teacher, trial.episodes, args.device)
             for ep, targets in zip(trial.episodes, rows, strict=True):
@@ -186,6 +212,7 @@ def benchmark(args, parser, config, inputs):
             if "Behavior/replay mismatch" not in str(error):
                 raise
             result["archive_replay_error"] = str(error)
+            write_json(out / "summary.json", result)
             print("Archived behavior differs on this host. Timing the live rollout separately.", flush=True)
             trial = _Trial(args, parser, config, [inputs[0], work/"checkpoints/initial.pt", work/"rollouts/first.pt"])
             same_host_teacher = load_teacher(settings, args.device)
