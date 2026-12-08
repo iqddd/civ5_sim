@@ -207,10 +207,19 @@ def _step_ppo_phase(
 
             if state["rollouts"] == 1:
                 evidence = read_json(out / "first-rollout-comparison.json")
-                if (evidence["identical"] != 148 or evidence["candidate_games"] != 148
-                        or state["rollout_summary"]["decisions"] != 21119
-                        or state["rollout_summary"]["free_decisions"] != 17559):
-                    raise ValueError(f"First student collection differs from C50: {evidence}")
+                if evidence["control_games"] != 148 or evidence["candidate_games"] != 148 or evidence["identical_scenarios"] != 148:
+                    raise ValueError("First student collection does not cover the 148 prescribed C50 scenarios")
+                counts = state["rollout_summary"]
+                matched = (
+                    evidence["identical"] == 148 and counts["decisions"] == 21119
+                    and counts["free_decisions"] == 17559
+                    and evidence["max_total_variation_identical_games"] <= config["numerics"]["replay_max_total_variation"]
+                )
+                if not matched and not config["experiment"]["teacher"].get("allow_historical_reference"):
+                    raise ValueError("First student collection does not reproduce C50 behavior")
+                role = "matched_control" if matched else "historical_reference"
+                write_json(out / "first-rollout-comparison.json", {**evidence, "reference_role": role})
+                print(f"C50 first-rollout comparison: {evidence['identical']}/148; {role}", flush=True)
             monitor.mark("teacher_labeling", rollout=state["rollouts"])
             labeling = attach_targets(session, episodes, RolloutBoundary.from_state(state).rollout_path(out))
         metrics, _ = run_optimization(

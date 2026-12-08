@@ -11,9 +11,9 @@ def first_rollout_comparison(out, experiment):
     if file_sha256(control) != reference["sha256"]:
         raise ValueError("Initial control rollout changed")
 
-    def signatures(path):
+    def signatures(episodes):
         games = {}
-        for episode in load_rollout(path):
+        for episode in episodes:
             spec = episode["spec"]
             games[spec["episode_id"]] = digest([spec, episode["joint_commands"], episode["result"]["winner"]])
         first = experiment["start_episode"]
@@ -22,25 +22,42 @@ def first_rollout_comparison(out, experiment):
         return games
 
     candidate = out / "rollouts/first.pt"
-    expected, actual = signatures(control), signatures(candidate)
+    original, collected = load_rollout(control), load_rollout(candidate)
+    expected, actual = signatures(original), signatures(collected)
     paired = sorted(expected.keys() & actual.keys())
     mismatches = [i for i in paired if expected[i] != actual[i]]
     result = dict(control_games=len(expected), candidate_games=len(actual), paired=len(paired),
                   identical=len(paired) - len(mismatches), mismatches=mismatches,
                   control_sha256=reference["sha256"], candidate_sha256=file_sha256(candidate))
-    if mismatches and experiment.get("teacher"):
+    if experiment.get("teacher"):
         from itertools import zip_longest
+        import numpy as np
+
+        originals = {e["spec"]["episode_id"]: e for e in original}
         different = set(mismatches)
-        originals = {e["spec"]["episode_id"]: e for e in load_rollout(control) if e["spec"]["episode_id"] in different}
         divergences = {}
-        for game in load_rollout(candidate):
+        same_scenarios = 0
+        max_tv = None
+        for game in collected:
             number = game["spec"]["episode_id"]
-            if number not in different:
+            if number not in originals:
                 continue
             ref = originals[number]
+            same_spec = digest(game["spec"]) == digest(ref["spec"])
+            same_scenarios += same_spec
+            if number not in different:
+                if game["actions"] != ref["actions"]:
+                    raise ValueError(f"Different legal orders on identical histories in episode {number}")
+                for p, q in zip(game["old_log_probs"], ref["old_log_probs"], strict=True):
+                    p, q = np.exp(p, dtype=np.float64), np.exp(q, dtype=np.float64)
+                    tv = float(np.abs(p / p.sum() - q / q.sum()).sum() / 2)
+                    if not np.isfinite(tv):
+                        raise ValueError(f"Invalid behavior probabilities in episode {number}")
+                    max_tv = max(max_tv or 0, tv)
+                continue
             first = next(((i,x,y) for i,(x,y) in enumerate(zip_longest(ref["joint_commands"],game["joint_commands"]))
                           if x != y), None)
-            divergences[number] = {"same_spec": digest(game["spec"]) == digest(ref["spec"]),
-                                   "first_command_difference": first}
-        result["divergences"] = divergences
+            divergences[number] = {"same_spec": same_spec, "first_command_difference": first}
+        result.update(divergences=divergences, identical_scenarios=same_scenarios,
+                      max_total_variation_identical_games=max_tv)
     return result

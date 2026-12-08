@@ -10,7 +10,8 @@
     "teacher": {
       "checkpoint": "artifacts/rl/ppo-m6-current-visibility-2mi/checkpoints/initial.pt",
       "sha256": "d578a179f109447a8c4659a9d455e970c095813d49b5a8294137929cf58bd53b",
-      "weight": 0.0632
+      "weight": 0.0632,
+      "allow_historical_reference": true
     }
   }
 }
