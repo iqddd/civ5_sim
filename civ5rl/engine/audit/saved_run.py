@@ -1126,6 +1126,11 @@ def _audit_stable(directory):
 
         verify(directory, comparison_plan)
         return {"status": "passed", "sections": {"scouting_series": {"status": "passed"}}}
+    if comparison_kind == "rl01.learned_contacts":
+        from civ5rl.experiments.learned_scouting.contact_audit import verify
+
+        scope = verify(directory, comparison_plan)
+        return {"status": "passed", "sections": {"contact_memory": {"status": "passed", "scope": scope}}}
     if comparison_kind == "rl01.memory_capacity":
         from civ5rl.engine.audit.memory_capacity import audit
 

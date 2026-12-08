@@ -12,7 +12,7 @@ HELD_OUT = ROOT / "artifacts/preparations/m6-reveal/cases.json"
 DEVELOPMENT = ROOT / "artifacts/rl/ppo-m5-cpv206-clean-v1/manifest.json"
 
 
-def audit():
+def audit(*, publish=True):
     corpus = read_json(CORPUS)
     if file_sha256(HELD_OUT) != corpus["cases_sha256"]:
         raise ValueError("Held-out manifest changed")
@@ -43,7 +43,8 @@ def audit():
                 for a, b in combinations(keys, 2)}
     result = dict(decisions=lengths, games={k: len(v) for k, v in splits.items()},
                   worlds={k: len(v["world"]) for k, v in keys.items()}, overlap=overlaps)
-    write_json(PREPARATION / "split-check.json", result)
+    if publish:
+        write_json(PREPARATION / "split-check.json", result)
     if any(v for pair in overlaps.values() for v in pair.values()):
         raise ValueError(f"Overlapping partitions: {overlaps}")
     return result

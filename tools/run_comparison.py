@@ -108,6 +108,7 @@ def _report(parser, args, config, kind):
         "rl01.position_value": "position_value",
         "rl01.temperature_turn_diagnostic": "temperature_turn",
         "rl01.contact_ranker": "contact_ranker",
+        "rl01.learned_contacts": "learned_contacts",
     }
     renderer = modules.get(kind)
     if kind == "rl01.turn_comparison_collection":
@@ -135,6 +136,17 @@ def main():
         return compare(config, args.out or ROOT / config["output"], flanks=args.phase == "evaluate")
     if args.phase == "report":
         return _report(parser, args, config, kind)
+    if kind == "rl01.learned_contacts":
+        from civ5rl.config import load_config
+        from civ5rl.experiments.learned_scouting.contact_run import run
+
+        if args.phase not in ("train", "evaluate", "resume"):
+            parser.error("learned contacts supports train, evaluate, resume and report")
+        if (args.runtime_config or any(getattr(args, name) is not None for name in RUNTIME_FLAGS)
+                or args.history_microbatch is not None or args.compile is not None):
+            parser.error("learned contacts uses the fixed experiment configuration")
+        config = load_config(args.config)
+        return run(config, args.phase, (args.out or ROOT / config["output"]).resolve())
     if kind in {"rl01.fresh_c2_scouting", "rl01.fresh_c2_bc"}:
         from civ5rl.deploy.remote import _resolve_config
         from civ5rl.experiments.fresh_c2.run import precheck
