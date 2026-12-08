@@ -1,0 +1,14 @@
+{
+  "base_config": "configs/rl-fresh-c-r141-m6-teacher.json",
+  "output": "artifacts/rl/fresh-c-r141-move-target",
+  "experiment": {
+    "pilot_reference_rollout": {
+      "path": "artifacts/rl/fresh-c-r141-m6-teacher/rollouts/first.pt",
+      "sha256": "8b6e01fb9aa4227de009b6d26057b7029966e9a7c2b32ae8b0e98c02f281cc30"
+    },
+    "teacher": {
+      "move_target_weight": 1,
+      "allow_historical_reference": false
+    }
+  }
+}

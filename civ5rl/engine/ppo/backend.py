@@ -18,7 +18,7 @@ from civ5rl.engine.ppo.cache import RolloutCache
 from civ5rl.engine.ppo.auxiliary import AuxiliaryObjectives
 from civ5rl.engine.ppo.metrics import REPLAY_DIAGNOSTIC_KEYS, StepReplay
 from civ5rl.protocols.ppo.rules import ADAPTIVE_KL
-from civ5rl.engine.ppo.objective import objective, teacher_sums
+from civ5rl.engine.ppo.objective import move_target_sums, objective, teacher_sums
 from civ5rl.engine.ppo.replay_plan import _part_free_count
 from civ5rl.engine.ppo.replay import (
     measure_replay,
@@ -126,6 +126,8 @@ class BatchedBackend:
         self.auxiliary = AuxiliaryObjectives(
             policy, episodes, device, ppo_cfg, enemy_trace_gradient_interval=enemy_trace_gradient_interval
         )
+        teacher = config.get("experiment", {}).get("teacher", {})
+        self.move_target_weight = teacher.get("move_target_weight", 0)
         self.cache = RolloutCache(
             episodes,
             policy.variant,
@@ -138,7 +140,9 @@ class BatchedBackend:
             sort_replay_sequences=options.get("kl_sort_sequences_by_length", False),
         )
         self.target_statistics = self.cache.target_statistics
-        teacher = config.get("experiment", {}).get("teacher", {})
+        if self.move_target_weight:
+            self.cache.add_move_groups(episodes)
+            self.move_totals = torch.zeros(3, device=device)
         self.teacher_weight = teacher.get("weight", 0)
         if self.teacher_weight:
             if "teacher_logp" not in self.cache.labels:
@@ -282,6 +286,11 @@ class BatchedBackend:
             scaled_loss = loss * (valid_tokens / count)
             if teacher_free:
                 kl, sums = teacher_sums(logits, labels["teacher_logp"], batch["action_mask"])
+                if self.move_target_weight:
+                    conditional, move_sums = move_target_sums(logits, labels["teacher_logp"], labels["move_groups"])
+                    kl = kl + self.move_target_weight * conditional
+                    if self._record_statistics:
+                        self.move_totals += move_sums
                 scaled_loss = scaled_loss + kl * (self.teacher_weight / teacher_free)
                 if self._record_statistics:
                     self.teacher_totals += sums
@@ -378,6 +387,11 @@ class BatchedBackend:
             kl, hq, hp, agreement, free = self.teacher_totals.tolist()
             teacher_metrics = dict(zip(("teacher_kl", "teacher_entropy", "student_entropy", "teacher_agreement"),
                                        (x / free if free else None for x in (kl, hq, hp, agreement))))
+            teacher_metrics["teacher_free_decisions"] = int(free)
+            if self.move_target_weight:
+                total, groups, mass = self.move_totals.tolist()
+                teacher_metrics.update(teacher_move_kl=total/free if free else None,
+                                       teacher_move_groups=int(groups), teacher_move_mass=mass)
         return {
             **teacher_metrics,
             **self.auxiliary.extras(),

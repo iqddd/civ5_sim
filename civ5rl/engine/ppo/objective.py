@@ -21,6 +21,28 @@ def teacher_sums(logits, log_q, legal):
     return kl, torch.stack((kl.detach(), entropy_q, entropy_p, agree, free.sum()))
 
 
+def move_target_sums(logits, log_q, groups):
+    """Conditional destination KL, weighted by teacher mass per moving unit.
+
+    Positive group IDs are local to each row. Zero includes padding, non-moves
+    and moves with only one legal destination.
+    """
+    index = groups.long()
+    valid = index > 0
+    raw = logits.float().masked_fill(~valid, 0)
+    zeros = raw.new_zeros((len(raw), raw.shape[1] + 1))
+    peak = zeros.new_full(zeros.shape, -torch.inf)
+    peak.scatter_reduce_(1, index, raw.detach(), reduce="amax")
+    shifted = raw - peak.gather(1, index)
+    normalizer = zeros.scatter_add(1, index, shifted.exp()).gather(1, index)
+    log_cond_p = shifted - normalizer.log()
+    q = log_q.exp().masked_fill(~valid, 0)
+    mass = zeros.scatter_add(1, index, q)
+    log_mass = mass.gather(1, index).clamp_min(torch.finfo(q.dtype).tiny).log()
+    loss = (q * (log_q - log_mass - log_cond_p)).sum()
+    return loss, torch.stack((loss.detach(), (mass > 0).sum(), mass.sum()))
+
+
 def objective(
     logits,
     values,

@@ -58,7 +58,8 @@ def replay_episode(episode, variant):
 def _preview_frames(episode):
     """C and M6 share the public current-visibility frame and executed-action history."""
     spec = episode["spec"]
-    encoded = encode_episode(episode, "C2-current-visibility-F4")
+    frame_variant = "C2-current-visibility-F4"
+    encoded = encode_episode(episode, frame_variant, reuse_cached=episode.get("encoded_variant") == frame_variant)
     frames = []
     active = spec["scenario"].get("active_side", 0)
     with Battle(spec["scenario"]) as battle:
@@ -162,3 +163,44 @@ def attach_targets(session, episodes, rollout):
         episode["teacher_logp"] = labels
     return dict(seconds=perf_counter()-started, decisions=sum(map(len, rows)),
                 free_decisions=sum(len(r)>1 for game in rows for r in game), reused=saved.get("key")==key)
+
+
+def gradient_ratios(episodes, config):
+    """Measure raw-logit gradient norms before Adam on the collected policy."""
+    import numpy as np
+    from civ5rl.engine.ppo.targets import prepare_rollout_targets
+
+    ppo = config["ppo"]
+    advantages = prepare_rollout_targets(episodes, gamma=ppo["gamma"], gae_lambda=ppo["gae_lambda"]).advantages
+    temperature = config["policy_temperature"]
+    actor = teacher = move = 0.0
+    index = free = 0
+    for ep in episodes:
+        for orders, logs, labels, chosen in zip(ep["actions"], ep["old_log_probs"], ep["teacher_logp"],
+                                                ep["chosen"], strict=True):
+            advantage = advantages[index]
+            index += 1
+            if len(orders) == 1:
+                continue
+            free += 1
+            log_b = np.asarray(logs, dtype=np.float64)
+            q = np.exp(labels.astype(np.float64))
+            q /= q.sum()
+            s = np.exp(temperature * log_b - np.logaddexp.reduce(temperature * log_b))
+            policy_gradient = np.exp(log_b - np.logaddexp.reduce(log_b))
+            policy_gradient[chosen] -= 1
+            actor += np.linalg.norm(policy_gradient) * abs(advantage) / temperature
+            teacher += np.linalg.norm(s - q)
+            groups = {}
+            for i, order in enumerate(orders):
+                if order.kind == "move":
+                    groups.setdefault(order.unit, []).append(i)
+            gradient = np.zeros_like(s)
+            for ids in groups.values():
+                if len(ids) > 1:
+                    gradient[ids] = q[ids].sum() * s[ids] / s[ids].sum() - q[ids]
+            move += np.linalg.norm(gradient)
+    weight = config["experiment"]["teacher"]["weight"]
+    return dict(decisions=index, free=free, actor_norm_sum=float(actor), teacher_norm_sum=float(teacher),
+                move_norm_sum=float(move), move_over_teacher=float(move / teacher) if teacher else None,
+                weighted_teacher_over_actor=float(weight*teacher*index/(actor*free)) if actor and free else None)

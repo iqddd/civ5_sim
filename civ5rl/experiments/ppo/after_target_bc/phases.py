@@ -205,23 +205,30 @@ def _step_ppo_phase(
         if config["experiment"].get("teacher"):
             from civ5rl.experiments.fresh_c2.teacher import attach_targets
 
-            if state["rollouts"] == 1:
+            if state["rollouts"] == 1 and config["experiment"].get("pilot_reference_rollout"):
                 evidence = read_json(out / "first-rollout-comparison.json")
-                if evidence["control_games"] != 148 or evidence["candidate_games"] != 148 or evidence["identical_scenarios"] != 148:
-                    raise ValueError("First student collection does not cover the 148 prescribed C50 scenarios")
                 counts = state["rollout_summary"]
+                same_scenarios = evidence["control_games"] == evidence["candidate_games"] == evidence["identical_scenarios"] == 148
                 matched = (
-                    evidence["identical"] == 148 and counts["decisions"] == 21119
+                    same_scenarios and evidence["identical"] == 148 and counts["decisions"] == 21119
                     and counts["free_decisions"] == 17559
                     and evidence["max_total_variation_identical_games"] <= config["numerics"]["replay_max_total_variation"]
                 )
-                if not matched and not config["experiment"]["teacher"].get("allow_historical_reference"):
-                    raise ValueError("First student collection does not reproduce C50 behavior")
                 role = "matched_control" if matched else "historical_reference"
-                write_json(out / "first-rollout-comparison.json", {**evidence, "reference_role": role})
-                print(f"C50 first-rollout comparison: {evidence['identical']}/148; {role}", flush=True)
+                write_json(out / "first-rollout-comparison.json", {**evidence, "reference_role": role,
+                           "decisions": counts["decisions"], "free_decisions": counts["free_decisions"],
+                           "spatial_batch_size": policy.spatial_batch_size})
+                if not same_scenarios or (not matched and not config["experiment"]["teacher"].get("allow_historical_reference")):
+                    write_json(out / "status.json", {"status": "paused", "reason": "first_rollout_mismatch"})
+                    raise ValueError("First student collection differs from the registered control")
+                print(f"First-rollout comparison: {evidence['identical']}/148; {role}", flush=True)
             monitor.mark("teacher_labeling", rollout=state["rollouts"])
             labeling = attach_targets(session, episodes, RolloutBoundary.from_state(state).rollout_path(out))
+            settings = config["experiment"]["teacher"]
+            if (settings.get("move_target_weight") or config["experiment"].get("fresh_c2_arm") == "A") and (
+                    state["rollouts"] == 1 or state["decisions"] >= config["experiment"]["decisions"]):
+                from civ5rl.experiments.fresh_c2.teacher import gradient_ratios
+                labeling["gradient_norms"] = gradient_ratios(episodes, config)
         metrics, _ = run_optimization(
             session, cast("list[Episode]", episodes), monitor, deadline,
             decisions=state["decisions"], number=state["rollouts"], phased=True,

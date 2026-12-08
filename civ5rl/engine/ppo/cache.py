@@ -79,6 +79,24 @@ class RolloutCache(SequenceBuffer):
         self.replay_memory_admission = None
         self.resident_replay_indices = False
 
+    def add_move_groups(self, episodes):
+        """Index legal move destinations by their actual unit ID within each decision."""
+        from collections import Counter
+
+        shape = self.labels["teacher_logp"].shape
+        indices = np.zeros(shape, dtype=np.int16)
+        i = 0
+        for episode in episodes:
+            for actions in episode["actions"]:
+                counts = Counter(a.unit for a in actions if a.kind == "move")
+                groups = {unit: j for j, unit in enumerate((u for u in counts if counts[u] >= 2), 1)}
+                for j, action in enumerate(actions):
+                    if action.kind == "move":
+                        indices[i, j] = groups.get(action.unit, 0)
+                i += 1
+        self.labels["move_groups"] = torch.from_numpy(indices).to(self.labels["indices"].device)
+        self.resident_bytes = _part_tensor_bytes(self.data or {}, self.labels, None)
+
     def _prepare_labels(self, episodes, *, gamma, gae_lambda, episode_equal_weighting):
         label_device = "cpu" if self.cpu_labels else self.device
         targets = prepare_rollout_targets(
@@ -339,7 +357,7 @@ class RolloutCache(SequenceBuffer):
         if "old_log_probs" in data:
             labels["old_log_probs"] = data.pop("old_log_probs")
         for key, value in self.labels.items():
-            if key == "teacher_logp":
+            if key in ("teacher_logp", "move_groups"):
                 if include_behavior:
                     continue
                 width = data["action_mask"].shape[1]

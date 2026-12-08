@@ -63,6 +63,8 @@ def check_prefixes(config, left_path, right_path, *, initial):
             probs = [v[0][i, :count].softmax(0) for v in (a, b)]
             torch.testing.assert_close(*probs, atol=0, rtol=0)
         torch.testing.assert_close(a[1], b[1], atol=0, rtol=0)
+        if initial:
+            torch.testing.assert_close(a[2], b[2], atol=0, rtol=0)
         lengths[str(side)] = len(frames)
     return {"prefix_lengths": lengths, "policy_hash": policy_hash(child["model"])}
 
@@ -71,13 +73,17 @@ def evaluate(config, plan, out, state):
     final = state["milestone_checkpoints"][str(config["experiment"]["decisions"])]
     reset = "evaluation-policies/final-half-turn-reset.pt"
     weights = torch.load(out / final, weights_only=False, map_location="cpu")
-    with atomic_output(out / reset) as tmp:
-        torch.save({"variant": PolicyVariant.C2_FRAME_MAP_RESET.value, "model": weights["model"]}, tmp)
-    parity = check_prefixes(config, out / final, out / reset, initial=False)
+    modes = [("carry", final)]
+    parity = {"policy_hash": policy_hash(weights["model"])}
+    if config["experiment"]["fresh_c2_arm"] == "C":
+        with atomic_output(out / reset) as tmp:
+            torch.save({"variant": PolicyVariant.C2_FRAME_MAP_RESET.value, "model": weights["model"]}, tmp)
+        parity = check_prefixes(config, out / final, out / reset, initial=False)
+        modes.append(("reset", reset))
     cases = {case["case_hash"] for case in plan["development_512"]}
     if len(cases) != 512:
         raise ValueError("Expected 512 distinct paired cases")
-    for mode, path in (("carry", final), ("reset", reset)):
+    for mode, path in modes:
         for opponent in ("cpv2.06", "cp"):
             result = evaluate_target_scale(config, plan, out, path, "development_512", opponent=opponent)
             if (result["policy_hash"] != parity["policy_hash"] or result["checkpoint"] != path

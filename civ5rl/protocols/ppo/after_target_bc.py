@@ -72,7 +72,7 @@ def configure_pilot_namespaces(config):
 
 def fresh_c2_continuation(config):
     exp = config["experiment"]
-    return exp.get("fresh_c2_arm") == "C" and exp.get("parent_optimizer") == "preserve"
+    return exp.get("fresh_c2_arm") in ("A", "C") and exp.get("parent_optimizer") == "preserve"
 
 
 def check_continuation_kl(config):
@@ -236,7 +236,7 @@ def _validate_development_plan(config):
         mixture = self_play_config(config)
         if fresh_c2_continuation(config):
             check_continuation_kl(config)
-            if (config["model"]["variant"] != variants["C"] or primary != "cpv2.06"
+            if (config["model"]["variant"] != variants[arm] or primary != "cpv2.06"
                     or not mixture or (mixture["cp_share"], mixture["cpv206_share"]) not in ((.5, .5), (.2, .8))
                     or experiment["initial_value"] != "preserve_parent"
                     or experiment["value_optimizer"] != "preserve"
