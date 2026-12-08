@@ -1,5 +1,7 @@
 """Replay student commands through the public current-visibility teacher."""
 
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from time import perf_counter
 
 import torch
@@ -9,6 +11,7 @@ from civ5rl.core.agent import RLAgent
 from civ5rl.core.context import context_from_spec
 from civ5rl.core.model import batch_inputs
 from civ5rl.core.observation import ObservationEncoder, public_decision_actions
+from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.provenance.common import ROOT, atomic_output, file_sha256
 
 
@@ -52,19 +55,65 @@ def replay_episode(episode, variant):
     return frames, orders
 
 
+def _preview_frames(episode):
+    """C and M6 share the public current-visibility frame and executed-action history."""
+    spec = episode["spec"]
+    encoded = encode_episode(episode, "C2-current-visibility-F4")
+    frames = []
+    active = spec["scenario"].get("active_side", 0)
+    with Battle(spec["scenario"]) as battle:
+        for raw in episode["joint_commands"]:
+            action = Action(**raw)
+            if active == spec["learner_side"]:
+                i = len(frames)
+                expected = episode["actions"][i]
+                legal, preview = battle.actions_with_previews()
+                if len(set(legal)) != len(legal):
+                    raise ValueError(f"Duplicate order at episode {spec['episode_id']} decision {i}")
+                if legal != expected:
+                    by_action = {cmd: j for j, cmd in enumerate(legal)}
+                    if len(by_action) != len(legal) or len(expected) != len(legal) or set(expected) != by_action.keys():
+                        raise ValueError(f"Army orders differ at episode {spec['episode_id']} decision {i}")
+                    preview = preview[[by_action[cmd] for cmd in expected]]
+                if expected[episode["chosen"][i]] != action:
+                    raise ValueError(f"Chosen order differs at episode {spec['episode_id']} decision {i}")
+                frames.append(replace(encoded[i], attack_preview=preview))
+            if not battle.step(action).ok:
+                raise ValueError(f"Illegal replay command {action} in episode {spec['episode_id']}")
+            if action.kind == "end_turn":
+                active = 1 - active
+    if len(frames) != len(encoded):
+        raise ValueError(f"Incomplete teacher replay in episode {spec['episode_id']}")
+    return frames
+
+
+def _prepare_batch(episodes):
+    games = [_preview_frames(episode) for episode in episodes]
+    frames = [frame for game in games for frame in game]
+    batch = batch_inputs(frames, "cpu", compact_units=True)
+    return batch, [len(game) for game in games], [len(frame.sources) for frame in frames]
+
+
 @torch.inference_mode()
 def label_rollout(model, episodes, device, *, batch_episodes=4):
     rows = []
-    for start in range(0, len(episodes), batch_episodes):
-        games = [replay_episode(e, model.variant) for e in episodes[start:start + batch_episodes]]
-        lengths = [len(frames) for frames, _ in games]
-        batch = batch_inputs([f for frames, _ in games for f in frames], device, compact_units=True)
-        logits = model.forward_sequences(batch, lengths, compute_value=False)[0]
-        logp = logits.float().masked_fill(~batch["action_mask"], -torch.inf).log_softmax(-1).cpu().numpy()
-        offset = 0
-        for frames, orders in games:
-            rows.append([logp[offset + i, order] for i, order in enumerate(orders)])
-            offset += len(frames)
+    groups = (episodes[i:i + batch_episodes] for i in range(0, len(episodes), batch_episodes))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = None
+        group = next(groups, None)
+        if group is not None:
+            pending = pool.submit(_prepare_batch, group)
+        while pending is not None:
+            batch, lengths, orders = pending.result()
+            group = next(groups, None)
+            pending = pool.submit(_prepare_batch, group) if group is not None else None
+            batch = {key: value.to(device) for key, value in batch.items()}
+            logits = model.forward_sequences(batch, lengths, compute_value=False)[0]
+            logp = logits.float().masked_fill(~batch["action_mask"], -torch.inf).log_softmax(-1).cpu().numpy()
+            offset = 0
+            for length in lengths:
+                rows.append([logp[i, :orders[i]].copy() for i in range(offset, offset + length)])
+                offset += length
     return rows
 
 
