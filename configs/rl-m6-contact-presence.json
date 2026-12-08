@@ -1,0 +1,20 @@
+{
+  "base_config": "configs/rl-m6-learned-contacts.json",
+  "kind": "rl01.contact_presence",
+  "output": "artifacts/rl/m6-contact-presence",
+  "contact_memory": {
+    "evaluation_site": "local"
+  },
+  "contact_presence": {
+    "initial": "artifacts/rl/m6-learned-contacts/timing/carry.pt",
+    "initial_sha256": "f4c734e09811f1697e20ba0137c7da0de3b483ce68a0f2d98a419700348507f4",
+    "initial_weights": "5b5c083600dbbfbf649d7e3f1ad4ceab9b486ca574182f44e41f45550683166c",
+    "attributes": "artifacts/rl/m6-learned-contacts/checkpoints/carry.pt",
+    "attributes_sha256": "7623b448602d734b2a0520c63de794e72b2b3e84d84ea48965464f40a72102d7",
+    "class_counts": "artifacts/rl/m6-learned-contacts/class-counts.json",
+    "class_counts_sha256": "319519a94eb6cea65c6a6339073f8b0071337c10e80aa23b52c1d5142ca5e6c4",
+    "archive_dir": "artifacts/rl/m6-learned-contacts/derived/threshold-0035-local",
+    "archive_protocol_sha256": "e4783f13c8cc1c25199c21fb82f8207443ce45415728837283bdce7ecf5a22f4",
+    "archive_results_sha256": "b65845f671e27c61fcb75400d93e3236bbddc2955c86cee57fd41be590b10fac"
+  }
+}

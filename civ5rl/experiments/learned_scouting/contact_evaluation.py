@@ -112,7 +112,7 @@ def references(config, cases):
     return records
 
 
-def paired(records, cases):
+def paired(records, cases, *, candidate="carry"):
     result = {}
     for group in ("all", "contact", "separated"):
         subset = [c for c in cases if group == "all" or c["placement"] == group]
@@ -122,8 +122,8 @@ def paired(records, cases):
         result[group] = {
             "games": len(subset), "worlds": len(set(worlds)),
             "wdl": {k: {value: rows.count(value) for value in ("W", "D", "L")} for k, rows in outcomes.items()},
-            "carry_minus": {k: paired_delta_pp(wins["carry"] - wins[k], worlds, seed=20261103)
-                            for k in records if k != "carry"},
+            f"{candidate}_minus": {k: paired_delta_pp(wins[candidate] - wins[k], worlds, seed=20261103)
+                                   for k in records if k != candidate},
         }
     return result
 

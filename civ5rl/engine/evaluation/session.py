@@ -116,11 +116,13 @@ def evaluation_policy_identity(checkpoint):
         scout = saved["scout"]
         semantics = {"variant": saved["variant"], "decode_version": scout.get("decode_version", 1), "carry": scout["carry"],
                      "threshold": scout["threshold"], "scout_weights": policy_hash(scout["weights"])}
-        if semantics["decode_version"] == 2:
+        if semantics["decode_version"] in (2, 3):
             semantics["contact_source"] = scout["contact_source"]
         if contact := scout.get("contact_memory"):
             semantics["contact_memory"] = {"weights": policy_hash(contact["weights"]), "carry": contact["carry"],
                                            "threshold": contact["threshold"], "supported": contact["supported"]}
+            if semantics["decode_version"] == 3:
+                semantics["contact_memory"]["attributes"] = policy_hash(contact["attributes"])
     identity = fingerprint, semantics
     if session is not None:
         session.checkpoint_hashes[key] = identity

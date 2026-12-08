@@ -44,7 +44,7 @@ def _summands(raw, targets, eligible, weight):
     return classification, regression
 
 
-def batch_step(model, games, carry, optimizer, weights, device):
+def batch_step(model, games, carry, optimizer, weights, device, *, regression_weight=1):
     """Accumulate each whole-game graph with the logical batch's denominators."""
     denom_class, denom_regression = _denominators(games, weights)
     weight = weights.to(device)
@@ -53,7 +53,9 @@ def batch_step(model, games, carry, optimizer, weights, device):
     for game in games:
         raw, _ = model(game.features.to(device), carry)
         a, b = _summands(raw, game.targets.to(device), game.eligible.to(device), weight)
-        loss = a / max(1., denom_class) + b / max(1, denom_regression)
+        loss = a / max(1., denom_class)
+        if regression_weight:
+            loss = loss + regression_weight * b / max(1, denom_regression)
         loss.backward()
         metrics += torch.stack((a.detach(), b.detach()))
     optimizer.step()
@@ -61,24 +63,24 @@ def batch_step(model, games, carry, optimizer, weights, device):
 
 
 @torch.no_grad()
-def validation_loss(model, games, carry, weights, device):
+def validation_loss(model, games, carry, weights, device, *, regression_weight=1):
     weight = weights.to(device)
     sums = torch.zeros(2, device=device)
     for game in games:
         raw, _ = model(game.features.to(device), carry)
         sums += torch.stack(_summands(raw, game.targets.to(device), game.eligible.to(device), weight))
-    return _mean(sums, _denominators(games, weights))
+    return _mean(sums, _denominators(games, weights), regression_weight=regression_weight)
 
 
-def _mean(sums, denoms):
+def _mean(sums, denoms, *, regression_weight=1):
     cls, reg = (float(value) / max(1, count) for value, count in zip(sums.tolist(), denoms, strict=True))
-    return {"loss": cls + reg, "bce": cls, "mae": reg, "denominators": list(denoms)}
+    return {"loss": cls + regression_weight * reg, "bce": cls, "mae": reg, "denominators": list(denoms)}
 
 
-def fit_arm(arm, games, initial, schedule, weights, out, *, device, monitor=None):
-    model = copy.deepcopy(initial).to(device)
+def fit_arm(arm, games, initial, schedule, weights, out, *, device, monitor=None, carry=None, regression_weight=1):
+    model = copy.deepcopy(initial).to(device).train()
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
-    carry = arm == "carry"
+    carry = arm == "carry" if carry is None else carry
     path = out / "fit" / f"{arm}.pt"
     path.parent.mkdir(exist_ok=True)
     curve = []
@@ -97,12 +99,15 @@ def fit_arm(arm, games, initial, schedule, weights, out, *, device, monitor=None
         steps = 0
         for i in range(0, len(order), 4):
             batch = [games["train"][j] for j in order[i:i+4]]
-            terms, denoms = batch_step(model, batch, carry, optimizer, weights, device)
+            terms, denoms = batch_step(model, batch, carry, optimizer, weights, device,
+                                       regression_weight=regression_weight)
             sums += terms
             denominators = [a + b for a, b in zip(denominators, denoms, strict=True)]
             steps += 1
-        curve.append({"epoch": epoch, "train": _mean(sums, denominators), "steps": steps,
-                      "validation": validation_loss(model, games["validation"], carry, weights, device),
+        curve.append({"epoch": epoch, "train": _mean(sums, denominators, regression_weight=regression_weight),
+                      "steps": steps,
+                      "validation": validation_loss(model, games["validation"], carry, weights, device,
+                                                    regression_weight=regression_weight),
                       "seconds": perf_counter() - tick})
         with atomic_output(path) as tmp:
             torch.save({"weights": model.state_dict(), "optimizer": optimizer.state_dict(), "curve": curve}, tmp)

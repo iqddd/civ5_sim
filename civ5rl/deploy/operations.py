@@ -29,6 +29,7 @@ CAPABILITIES = {
     "rl01.fresh_c2_bc": {"run", "resume"},
     "rl01.learned_scouting": {"run", "resume"},
     "rl01.learned_contacts": {"run", "resume"},
+    "rl01.contact_presence": {"run", "resume"},
     "rl01.memory_capacity": {"run", "resume"},
     "rl01.position_value": {"run", "resume"},
     "rl01.frozen_critic_probe": {"run", "resume"},
@@ -46,7 +47,9 @@ CAPABILITIES = {
 }
 
 COMPARISON_AUDIT_KINDS = {"rl01.contact_ranker", "rl01.temperature_turn_diagnostic", "rl01.frozen_critic_probe",
-                         "rl01.position_value", "rl01.memory_capacity", "rl01.learned_contacts"}
+                         "rl01.position_value", "rl01.memory_capacity", "rl01.learned_contacts", "rl01.contact_presence"}
+
+CONTACT_FIT_KINDS = {"rl01.learned_contacts", "rl01.contact_presence"}
 
 SYNC_MAX_ENTRIES = 100000
 SYNC_MAX_MIB = 16384
@@ -225,7 +228,7 @@ def package(
         "schema": 2,
         "archive_transport": 1,
         "final_run_bundle": int(resolved_config.get("kind") not in COMPARISON_AUDIT_KINDS
-                                or resolved_config.get("kind") == "rl01.learned_contacts"),
+                                or resolved_config.get("kind") in CONTACT_FIT_KINDS),
         "input_packets": input_packets,
         "input_packet_files": input_packet_files,
         "kind": resolved_config["kind"],
@@ -618,7 +621,7 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
         if mode == "profile" and not deployment.get("tuning_rollout"):
             raise ValueError("Profiling requires one explicit case carrier PT via --extra-input")
         local_output_path = Path(deployment["local_output"])
-        progress_files = ("execution.json",) if deployment["kind"] == "rl01.learned_contacts" else (
+        progress_files = ("execution.json",) if deployment["kind"] in CONTACT_FIT_KINDS else (
             "state.json", "collection.json", "run.json")
         local_has_progress = any(
             (local_output_path / name).exists()
@@ -919,7 +922,7 @@ def pull(directory, *, delete_instance=False, transport=None):
                     from civ5rl.engine.evaluation.storage import archive_evaluations
 
                     archive_evaluations(destination)
-            progress_files = ("execution.json",) if deployment["kind"] == "rl01.learned_contacts" else (
+            progress_files = ("execution.json",) if deployment["kind"] in CONTACT_FIT_KINDS else (
                 "state.json", "collection.json", "run.json")
             deployment["run_started"] = any((destination / name).is_file() for name in progress_files)
 

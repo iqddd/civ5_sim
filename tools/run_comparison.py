@@ -109,6 +109,7 @@ def _report(parser, args, config, kind):
         "rl01.temperature_turn_diagnostic": "temperature_turn",
         "rl01.contact_ranker": "contact_ranker",
         "rl01.learned_contacts": "learned_contacts",
+        "rl01.contact_presence": "contact_presence",
     }
     renderer = modules.get(kind)
     if kind == "rl01.turn_comparison_collection":
@@ -136,9 +137,12 @@ def main():
         return compare(config, args.out or ROOT / config["output"], flanks=args.phase == "evaluate")
     if args.phase == "report":
         return _report(parser, args, config, kind)
-    if kind == "rl01.learned_contacts":
+    if kind in {"rl01.learned_contacts", "rl01.contact_presence"}:
         from civ5rl.config import load_config
-        from civ5rl.experiments.learned_scouting.contact_run import run
+        if kind == "rl01.contact_presence":
+            from civ5rl.experiments.learned_scouting.presence_run import run
+        else:
+            from civ5rl.experiments.learned_scouting.contact_run import run
 
         if args.phase not in ("train", "evaluate", "resume"):
             parser.error("learned contacts supports train, evaluate, resume and report")

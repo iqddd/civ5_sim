@@ -63,16 +63,33 @@ class ContactMemory(nn.Module):
         return self.output(outputs).unflatten(-1, (4, CONTACT_TYPES)), last
 
 
-def decode_contacts(cells, public, raw, *, threshold, supported, valid=None):
-    """Threshold presence and convert predictions to the actor's three field scales."""
+def contact_numbers(public, raw):
+    """Decode attributes independently of any detector or selected cells."""
+    roster = (public[..., GLOBAL["enemy_roster"]] * ROSTER_SCALE).round()[:, None]
+    count = (raw[..., 1, :] * ROSTER_SCALE).round().clamp_min(1).minimum(roster) / ROSTER_SCALE
+    return count, raw[..., 2, :].clamp(0, 1), raw[..., 3, :].clamp(0, 1)
+
+
+def contact_mask(cells, public, probability, threshold, supported, valid=None):
     roster = (public[..., GLOBAL["enemy_roster"]] * ROSTER_SCALE).round()[:, None]
     fog = ~cells[..., TILE["visible"]].bool()
     if valid is not None:
         fog = fog & valid
+    return fog[..., None] & (roster > 0) & supported & (probability >= threshold)
+
+
+def contact_pair_step(detector, attributes, features, state=None):
+    """Run two carried one-frame transitions using independent army states."""
+    detector_state, attribute_state = state if state is not None else (None, None)
+    scores, detector_state = detector(features, True, detector_state)
+    values, attribute_state = attributes(features, True, attribute_state)
+    return scores[..., 0, :].sigmoid(), values, (detector_state, attribute_state)
+
+
+def decode_contacts(cells, public, raw, *, threshold, supported, valid=None):
+    """Threshold presence and convert predictions to the actor's three field scales."""
     if threshold == 1.0:
         absent = torch.zeros_like(raw[..., 0, :])
         return absent, absent, absent
-    present = fog[..., None] & (roster > 0) & supported & (raw[..., 0, :].sigmoid() >= threshold)
-    count = (raw[..., 1, :] * ROSTER_SCALE).round().clamp_min(1).minimum(roster) / ROSTER_SCALE
-    return tuple(value.masked_fill(~present, 0) for value in (count, raw[..., 2, :].clamp(0, 1),
-                                                             raw[..., 3, :].clamp(0, 1)))
+    present = contact_mask(cells, public, raw[..., 0, :].sigmoid(), threshold, supported, valid)
+    return tuple(value.masked_fill(~present, 0) for value in contact_numbers(public, raw))

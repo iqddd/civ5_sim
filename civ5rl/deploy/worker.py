@@ -104,7 +104,7 @@ def main(argv=None, *, root=ROOT):
     has_progress = any(
         (output / name).exists() for name in ("state.json", "collection.json", "run.json")
     )
-    if kind == "rl01.learned_contacts":
+    if kind in {"rl01.learned_contacts", "rl01.contact_presence"}:
         has_progress = (output / "execution.json").is_file()
     if args.host_resume_reason:
         if args.mode != "resume" or kind != "rl01.ppo_after_target_bc":
@@ -195,6 +195,7 @@ def main(argv=None, *, root=ROOT):
             "rl01.fresh_c2_bc",
             "rl01.learned_scouting",
             "rl01.learned_contacts",
+            "rl01.contact_presence",
             "rl01.rollout_comparison",
             "rl01.rollout_comparison_collection",
             "rl01.turn_comparison_fit",
@@ -221,7 +222,7 @@ def main(argv=None, *, root=ROOT):
             "train" if kind == "rl01.fresh_c2_bc" and args.mode == "run" else
             "precheck" if kind == "rl01.fresh_c2_scouting" else
             "resume" if kind in {"rl01.rollout_comparison", "rl01.contact_ranker", "rl01.learned_scouting",
-                                 "rl01.learned_contacts"} else
+                                 "rl01.learned_contacts", "rl01.contact_presence"} else
             "collect" if kind == "rl01.temperature_turn_diagnostic" and args.mode == "run" else
             "collect" if kind == "rl01.rollout_comparison_collection" and args.mode == "run" else
             "train" if kind == "rl01.turn_comparison_fit" and args.mode == "run" else args.mode,

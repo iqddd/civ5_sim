@@ -80,11 +80,26 @@ class ScoutReader:
         self.carry = saved["carry"]
         self.decode_version = saved.get("decode_version", 1)
         self.contact_memory = None
-        if self.decode_version == 2:
+        if self.decode_version in (2, 3):
             from civ5rl.core.contact_memory import CONTACT_TYPES, ContactMemory
 
             if not self.carry:
                 raise ValueError("Contact memory requires the frozen carried overview")
+            if self.decode_version == 3:
+                contact = saved["contact_memory"]
+                if saved["contact_source"] != "split" or contact["carry"] is not True:
+                    raise ValueError("Split contacts require two carried memories")
+                self.contact_source = "split"
+                self.contact_memory = ContactMemory().eval()
+                self.contact_memory.load_state_dict(contact["weights"])
+                self.contact_attributes = ContactMemory().eval()
+                self.contact_attributes.load_state_dict(contact["attributes"])
+                self.contact_threshold = contact["threshold"]
+                self.contact_supported = torch.as_tensor(contact["supported"], dtype=torch.bool)
+                if (self.contact_supported.shape != (CONTACT_TYPES,) or
+                        (self.contact_threshold is not None and not 0 <= self.contact_threshold <= 1)):
+                    raise ValueError("Invalid split contact threshold or coverage")
+                return
             self.contact_source = saved.get("contact_source", "learned" if "contact_memory" in saved else "off")
             if (self.contact_source not in {"off", "local_rule_v1", "learned"}
                     or (self.contact_source == "learned") != bool(saved.get("contact_memory"))):
@@ -110,14 +125,23 @@ class ScoutReader:
             raw, counts, owner.scout_state = self.model(cells, public, previous, self.carry, state)
             cells, public = decode(cells, public, raw, counts, self.threshold)
         else:
-            from civ5rl.core.contact_memory import CONTACT_FIELDS, contact_features, decode_contacts, local_rule_v1
+            from civ5rl.core.contact_memory import (
+                CONTACT_FIELDS, contact_features, contact_mask, contact_numbers, contact_pair_step,
+                decode_contacts, local_rule_v1,
+            )
 
             overview_state, contact_state = state if state is not None else (None, None)
             cells, public = current_frame(cells, public)
             raw, _, overview_state = self.model(cells, public, previous, True, overview_state)
             cells, public = decode_overview(cells, public, raw)
             fields = ()
-            if self.contact_source == "local_rule_v1":
+            if self.contact_source == "split":
+                if self.contact_threshold is not None:
+                    probability, raw, contact_state = contact_pair_step(
+                        self.contact_memory, self.contact_attributes, contact_features(cells, public, previous), contact_state)
+                    mask = contact_mask(cells, public, probability, self.contact_threshold, self.contact_supported)
+                    fields = tuple(value.masked_fill(~mask, 0) for value in contact_numbers(public, raw))
+            elif self.contact_source == "local_rule_v1":
                 fields, contact_state = local_rule_v1(cells, public, contact_state)
             elif self.contact_memory is not None and self.contact_threshold < 1:
                 raw, contact_state = self.contact_memory(contact_features(cells, public, previous),
