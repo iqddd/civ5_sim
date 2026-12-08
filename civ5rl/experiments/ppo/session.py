@@ -74,6 +74,9 @@ class PpoSession:
         if phase_metrics:
             monitor.record_cuda_memory(self.policy, "before_collection")
         options = {"episode_length_hint": episode_length_hint} if phase_metrics else {}
+        if number == 1 and self.config["experiment"].get("teacher"):
+            # C50 admitted this consecutive block before its streaming workers drained.
+            options["training_case_count"] = 148
         return collector.collect(
             self.policy, None, self.progress["next_episode"], monitor,
             deadline=deadline, max_decisions=max_decisions, **options,

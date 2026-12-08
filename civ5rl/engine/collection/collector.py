@@ -885,9 +885,13 @@ class Collector:
         deadline=None,
         max_decisions=None,
         episode_length_hint=None,
+        training_case_count=None,
     ):
         if fixed_specs is not None:
             validate_cases(fixed_specs, trusted_manifest)
+        elif training_case_count is not None:
+            fixed_specs = [self.factory.make(next_episode + i, stage) for i in range(training_case_count)]
+            self.factory.validate_specs(fixed_specs)
 
         return self._strategy.collect(
             self,

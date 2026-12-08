@@ -20,6 +20,8 @@ def load_teacher(settings, device):
     if model.variant != "C2PA-current-visibility":
         raise ValueError("Expected current-visibility M6")
     model.enable_amp(False)
+    if str(device).startswith("cuda"):
+        model.enable_compile(spatial_mode="default")
     return model.eval().requires_grad_(False)
 
 

@@ -163,13 +163,10 @@ def benchmark(args, parser, config, inputs):
         collected = collect_once(config, work, args.device)
         result["collection"] = collected
         write_json(out / "summary.json", result)
-        if (collected["identical"] != 148 or collected["candidate_games"] != 148
-                or collected["summary"]["decisions"] != 21119 or collected["summary"]["free_decisions"] != 17559):
-            result["status"] = "first_collection_mismatch"
-            result["protected_inputs_unchanged"] = all(file_sha256(p)==h for p,h in protected.items())
-            write_json(out / "summary.json", result)
-            print("Collection differs from C50", collected["identical"], collected["candidate_games"], flush=True)
-            return
+        result["collection_matches"] = (collected["identical"] == collected["candidate_games"] == 148
+            and collected["summary"]["decisions"] == 21119 and collected["summary"]["free_decisions"] == 17559)
+        if not result["collection_matches"]:
+            print("First collection differs. Timing is diagnostic only.", flush=True)
         args.configured_epochs = True
         trial = _Trial(args, parser, config, [inputs[0],work/"checkpoints/initial.pt",inputs[2]])
         trial.decisions = 21119
@@ -183,7 +180,21 @@ def benchmark(args, parser, config, inputs):
         write_json(out / "summary.json", result)
         result["labeling"]["top_kernels"] = trace_phase(out, "labeling", lambda: label_rollout(teacher, trial.episodes[:4], args.device))
         del teacher
-        result["optimizer_checks"] = verify_update(trial, config)
+        try:
+            result["optimizer_checks"] = verify_update(trial, config)
+        except RuntimeError as error:
+            if "Behavior/replay mismatch" not in str(error):
+                raise
+            result["archive_replay_error"] = str(error)
+            print("Archived behavior differs on this host. Timing the live rollout separately.", flush=True)
+            trial = _Trial(args, parser, config, [inputs[0], work/"checkpoints/initial.pt", work/"rollouts/first.pt"])
+            same_host_teacher = load_teacher(settings, args.device)
+            live_rows = label_rollout(same_host_teacher, trial.episodes, args.device)
+            del same_host_teacher
+            for ep, targets in zip(trial.episodes, live_rows, strict=True):
+                ep["teacher_logp"] = targets
+            result["optimizer_checks"] = verify_update(trial, config)
+        write_json(out / "summary.json", result)
         def update():
             metrics = trial.run(config)
             if not metrics["accepted_optimizer_steps"] or metrics["behavior_check"] != "full_distribution":
@@ -200,6 +211,7 @@ def benchmark(args, parser, config, inputs):
                 return captured[0]
         trial.reset()
         trial.run(config, _backend=ProfileBackend)
-    result["passed"] = result["ppo"]["passed"] and result["labeling"]["passed"]
+    result["passed"] = (result["collection_matches"] and "archive_replay_error" not in result
+                        and result["ppo"]["passed"] and result["labeling"]["passed"])
     result["protected_inputs_unchanged"] = all(file_sha256(p)==h for p,h in protected.items())
     write_json(out / "summary.json", result)
