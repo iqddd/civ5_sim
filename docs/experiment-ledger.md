@@ -4,8 +4,7 @@
 
 [Паспорт чемпионов](#champions) · [Эталоны среды](#environment) · [Журнал прогонов](#runs) · [Досье кампаний](#campaigns)
 
-<a id="имена-моделей"></a>
-<a id="champions"></a>
+<a id="имена-моделей"></a> <a id="champions"></a>
 
 ## Паспорт чемпионов
 
@@ -39,8 +38,7 @@
 
 В [архиве RL](../artifacts/rl/development-history-3.7z) отчёт о смене горизонта лежит в `c2-dev512-h60-baseline/c2-dev512-h60-baseline.7z → report.md`, зеркало M3 — в `cpv2/two-visible-compact/mirror-u84-contact-256.json`. Сверка M2 хранится как `c2p-u171-dev512-end-turn-comparison/report.md` в [архиве матчей](../artifacts/matches/matches-history.7z). [История версий соперника и контактных стартов](research/cp-coordinator.md)
 
-<a id="цепочка-rl"></a>
-<a id="runs"></a>
+<a id="цепочка-rl"></a> <a id="runs"></a>
 
 ## Журнал прогонов
 
@@ -108,8 +106,7 @@
 | Премия 0,25 за любую ничью | Лучшие из новых весов — 272 на 1 Mi; 264 на 3 Mi | Dev, пик: −0,20 [−4,30; +3,71]. Отбор оставил M4. | [Прогон](../artifacts/rl/ppo-m4-loss-averse-v1/report.md) · [пилот](../artifacts/rl/ppo-m4-loss-averse-v1-pilot/pilot-report.json) |
 | **M4 → M5.** T=0,75 и премия за ничью стороны 1 при равенстве или отставании по числу живых юнитов | **273 → 326 на 8 Mi**, обновление **209** | **Additional: +9,38 [+2,34; +16,02]**, 136 → 160/256. Продвинута M5. | [Прогон](../artifacts/rl/ppo-m4-t075-side1-draw-v1/report.md) · [подтверждение](../artifacts/rl/ppo-m4-t075-side1-draw-v1/confirmation.json) · [повторный пилот](../artifacts/rl/ppo-m4-t075-side1-draw-v1-pilot-retry/pilot-report.json) |
 
-<a id="второй-этап-m5"></a>
-<a id="m5-против-cpv206-с-пошаговым-ppo"></a>
+<a id="второй-этап-m5"></a> <a id="m5-против-cpv206-с-пошаговым-ppo"></a>
 
 ### От M5 к M6 · переход на CPv2.06
 
@@ -152,13 +149,9 @@
 | C R141 → C80, ещё 2 Mi, R236 | **75/54/383**, у R141 83 победы | К R141 −1,56 [−4,88; +1,56]. К C50 +1,17 [−2,73; +5,08]. На классическом CP 272/512, к C50 +3,71 [0,00; +7,42]. Основное сравнение оставляет выбор доли CPv2.06 открытым. | [Чекпойнт](../artifacts/rl/fresh-c-r141-80/checkpoints/update-0095.pt) · [план](../artifacts/preparations/fresh-c2-scouting/ppo-opponent-mixture.md) · [исходы и интервалы](../artifacts/rl/fresh-c-r141-mixture/paired.json) |
 
 У C50 и C80 перенос поклеточной памяти дал соответственно −2 и +10 побед против CPv2.06 и +66 и +64 против CP. Разность эффектов между смесями составила +2,34 [−1,17; +5,66] и −0,39 [−6,64; +5,66] п.п. соответственно. Интервалы охватывают 16 миров Development для одной обученной пары. [Результаты по каждому сопернику](../artifacts/rl/fresh-c-r141-mixture/report.md)
+| C R141 → C с замороженной M6, ещё 2 Mi, R228 | **193/57/262**, у C50 69 побед, у R141 83 | К C50 +24,22 [18,75; 29,89], к R141 +21,48 [16,99; 25,98] п.п. На классическом CP 390/512 против 253 у C50, +26,76 [23,24; 30,08]. Первый сбор совпал с C50 в 148/148 боях, обучен один кандидат. | [Чекпойнт](../artifacts/rl/fresh-c-r141-m6-teacher/checkpoints/update-0087.pt) · [Парный отчёт](../artifacts/rl/fresh-c-r141-m6-teacher/report.md) · [Отладочный R142](../artifacts/deployments/r141-m6-teacher-debug/followup/report.md) · [Протокол и калибровка](../artifacts/preparations/fresh-c2-scouting/ppo-m6-teacher.md) |
 
-Для продолжения C R141 с замороженной M6 контроль закреплён на конечной C50 (69/512 против CPv2.06). На отладочной RTX 5060 Ti разметка прошла допуск, PPO дал 79,58% TDP, первый сбор совпал с C50 в 40/148 боях. Исследование побед ожидает воспроизведения исходного поведения. [Отладочный R142](../artifacts/benchmarks/r141-m6-teacher-debug/report.md) [Протокол и калибровка](../artifacts/preparations/fresh-c2-scouting/ppo-m6-teacher.md)
-
-<a id="тактический-ии-и-отдельные-исследования"></a>
-<a id="combat-ai-и-отдельные-исследования"></a>
-<a id="сравнительное-обучение-и-доигрывания"></a>
-<a id="campaigns"></a>
+<a id="тактический-ии-и-отдельные-исследования"></a> <a id="combat-ai-и-отдельные-исследования"></a> <a id="сравнительное-обучение-и-доигрывания"></a> <a id="campaigns"></a>
 
 ## Досье исследовательских кампаний
 

@@ -9,7 +9,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+if __name__ != "__mp_main__":
+    sys.path.insert(0, str(ROOT))
 
 
 def resolve_inputs(args, parser):
@@ -207,6 +208,7 @@ def main():
         choices=(
             "full-cycle",
             "teacher-r142",
+            "warm-cycles",
             "replay",
             "ppo-update",
             "ppo-r1-replay",
@@ -226,6 +228,7 @@ def main():
         help="Resolve saved config, latest checkpoint and rollout from RUN",
     )
     parser.add_argument("--config", type=Path)
+    parser.add_argument("--execution-root", type=Path, help="Clean recorded checkout for warm-cycles")
     parser.add_argument(
         "--history-microbatch",
         type=int,
@@ -379,6 +382,15 @@ def main():
         from civ5rl.experiments.benchmarks.teacher import benchmark
         config, inputs = resolve_inputs(args, parser)
         return benchmark(args, parser, config, inputs)
+    if args.phase == "warm-cycles":
+        if args.run is None or min(args.repeats, args.warmup) < 1:
+            parser.error("warm-cycles requires --run, positive --warmup and --repeats")
+        # Load the instrumentation separately from the archived training revision.
+        sys.path.insert(0, str(ROOT / "civ5rl/experiments/benchmarks"))
+        from warm_cycles import measure_copy
+
+        sys.path.insert(0, str((args.execution_root or ROOT).resolve()))
+        return measure_copy(args.run.resolve(), args.out.resolve(), warmup=args.warmup, samples=args.repeats)
     if args.phase == "ppo-r1-replay":
         if args.run is None:
             parser.error("ppo-r1-replay requires --run with the archived pilot")

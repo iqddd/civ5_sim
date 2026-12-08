@@ -10,6 +10,8 @@
 - The first intermediate objective is to explore how far memory learned from public observations and executed actions can replace hand-coded scouting history (last-known enemy contacts, previously seen cells, and time since visibility).
 - The second intermediate objective is 75% wins against CPv2.06 (384/512 on Development).
 - The long-term goal is a strong combat policy across opponents.
+- In exploratory RL protocols, specify the question, comparisons, and measurements in advance. After reviewing the results, choose the next experiment by its expected value given the time, compute, and alternatives. A weak or negative result applies to the tested variant. Consider continuing a branch when it opens a specific possibility worth testing.
+- Use a scientific metric as an automatic cutoff only when there is a concrete reason that crossing that boundary changes the resource decision. Confidence intervals describe uncertainty in the measured effect. Apply the established rules for technical validity and champion promotion separately.
 - When starting or resuming RL research, including after compaction, recover the goal above, the closest prior result in `docs/experiment-ledger.md`, and the [principles for interpreting comparisons](docs/rl-architecture.md#rl-comparison-inference). Carry the outstanding decision across handoffs.
 - Before proposing a diagnostic, identify the decision its result could change and what earlier evidence leaves unresolved. When reporting, say which next step the evidence supports, including when to stop or when the result is inconclusive. Keep these notes with the existing experiment record.
 
@@ -67,6 +69,8 @@ Before adding a test, identify the specific failure it catches and why a normal 
 - If the 60-second average is below 60%, investigate bottlenecks and optimization options. Continuing below this target requires an explicit, evidence-based explanation.
 
 ## Vast.ai machine selection
+
+- Reserve RTX 5090 rentals for full-scale training. Run standalone pilots, profiling, and reproducibility checks locally or on the Vast debug profile.
 
 - Unless explicitly agreed otherwise, search and prepare two parallel candidates (`--parallel 2`) when creating a Vast.ai instance. Use the project rental defaults in `tools/remote_rl.py rent` for the requested profile; explicit per-rental options take precedence. Follow the remote packaging, tuning, launch, and pull command sequence in `docs/rl-operations.md`.
 - For tasks requiring a CPU-bound phase (for example, PPO simulator collection), future Vast.ai candidates must additionally satisfy `cpu_cores_effective * (100 * PassMark Single Thread / 2067) >= 1250`, using the offer's available logical CPU allocation, not the processor's total core count. Do not apply this filter to BC training alone; determine applicability from the planned phases, not merely the runner name. Use the machine-readable CPU reference in `configs/vast-cpu-ratings.json`; look up missing models in PassMark Single Thread and extend that reference before selecting them. This CPU filter does not replace the other agreed rental filters or authorize a rental.

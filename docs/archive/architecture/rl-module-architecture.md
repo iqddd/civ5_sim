@@ -1,8 +1,6 @@
 # RL module architecture
 
-> Архив: исторический протокол, исследование или прежний справочник.
-> Числа, команды, версии и формулировки «следующий шаг» относятся к описанному этапу.
-> Проверенные статусы и ограничения: [журнал](../../experiment-ledger.md); текущее устройство: [справочник](../../rl-architecture.md).
+> Архив: исторический протокол, исследование или прежний справочник. Числа, команды, версии и формулировки «следующий шаг» относятся к описанному этапу. Проверенные статусы и ограничения: [журнал](../../experiment-ledger.md); текущее устройство: [справочник](../../rl-architecture.md).
 
 The package separates policy inputs and simulation adapters, reusable learning algorithms, experiment protocols, run orchestration, and reproducibility checks:
 
