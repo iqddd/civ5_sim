@@ -1,0 +1,16 @@
+{
+  "base_config": "configs/rl-m6-contact-presence.json",
+  "kind": "rl01.contact_presence",
+  "output": "artifacts/rl/m6-contact-retention",
+  "contact_retention": {
+    "held_manifest": "artifacts/preparations/m6-turn-record/cases.json",
+    "held_manifest_sha256": "ede494671eafe32d54ff1359fb181ce9623eb65b48247751d365ca35a4a0968f",
+    "held_evaluations": "artifacts/rl/m6-turn-record/evaluations.json",
+    "held_evaluations_sha256": "9439bb0c07558ccb8b69e19ad370f1e738e26c0fd43ca5d9db1bd9fc26b78c08",
+    "held_replays_sha256": "d165b6623816d529858848f4cc4342fa42a19c06ba62e1bbf11ce2be623e68ac",
+    "base_dir": "artifacts/rl/m6-contact-presence",
+    "base_selection_sha256": "5dfe8c4c3277df33fa98c6f53c3031f8c3931f4af69bb09d23815b1ac28022d8",
+    "base_result_sha256": "ee42288857119ac8d5bbd07af7b7e7a89462e252f4acded7b54437b740e86a13",
+    "base_evaluations_sha256": "3cc281687bfa88f2c3d966b1e8677413f289d25be27a3f2cf375f25d90892e54"
+  }
+}

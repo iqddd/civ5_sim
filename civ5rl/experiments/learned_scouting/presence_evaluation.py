@@ -32,7 +32,7 @@ def check_record(folder, record, cases, wins=None):
         raise ValueError("Archive win count differs from the frozen receipt")
 
 
-def archive_inputs(config, out, cases):
+def pinned_runtime(config, out):
     setup = config["contact_presence"]
     folder = ROOT / setup["archive_dir"]
     if file_sha256(folder / "protocol.json") != setup["archive_protocol_sha256"]:
@@ -43,7 +43,13 @@ def archive_inputs(config, out, cases):
     fingerprint = evaluator_fingerprint()
     if (platform.system() != "Windows" or runtime != protocol["runtime"] or fingerprint != protocol["evaluator"]
             or protocol["manifest_sha256"] != config["experiment"]["parent_manifest_sha256"]):
-        raise ValueError("Local evaluator differs from the archive. Do not start a third series without a new decision.")
+        raise ValueError("Local evaluator differs from the pinned Windows FP32 profile")
+    return folder, protocol, runtime, fingerprint
+
+
+def archive_inputs(config, out, cases):
+    setup = config["contact_presence"]
+    folder, protocol, runtime, fingerprint = pinned_runtime(config, out)
     off = references(config, cases)["off"]
     check_record(ARCHIVE / "overview-only", off, cases, 244)
     _, off_key = evaluation_key(config, {off["purpose"]: cases}, ROOT, config["contact_memory"]["overview"],
@@ -69,6 +75,31 @@ def archive_inputs(config, out, cases):
     return archive, protocol, runtime, fingerprint, old_error
 
 
+def fresh_series(config, out, cases, arm, arms, runtime, monitor, *, existing=False):
+    plan = {PURPOSE: cases}
+    checkpoint = f"checkpoints/{arm}.pt"
+    policy, cache_key = evaluation_key(config, plan, out, checkpoint, PURPOSE, runtime, opponent="cpv2.06")
+    if not existing:
+        monitor.mark("evaluation", arm=arm)
+        result = evaluate_target_scale(config, plan, out, checkpoint, PURPOSE, opponent="cpv2.06")
+    else:
+        result = read_json(out / "evaluations.json")[cache_key]
+    directory = f"evaluation/{PURPOSE}/{policy[:16]}/{cache_key[:16]}/argmax/cpv2.06"
+    if (result["runtime"] != runtime or result["policy_hash"] != policy or result["purpose"] != PURPOSE
+            or result["runs"]["argmax"]["cpv2.06"]["directory"] != directory):
+        raise ValueError(f"Evaluation cache does not bind to the decoder and evaluator for {arm}")
+    if result["checkpoint"] != checkpoint:
+        old_checkpoint = result["checkpoint"]
+        if old_checkpoint not in {f"checkpoints/{name}.pt" for name in arms}:
+            raise ValueError("Unexpected checkpoint alias")
+        _, old_key = evaluation_key(config, plan, out, old_checkpoint, PURPOSE, runtime, opponent="cpv2.06")
+        if old_key != cache_key:
+            raise ValueError("Incompatible checkpoint alias")
+        result = {**result, "checkpoint": checkpoint}
+    check_record(out, result, cases)
+    return result, cache_key
+
+
 def source_for(arm, policy, semantics, protocol, wiring):
     """Canonical identity for the two scientifically authorized reuse paths."""
     contact = semantics["contact_memory"]
@@ -89,7 +120,6 @@ def battles(config, out, cases, monitor, *, existing=None):
     wiring = read_json(out / "wiring.json")
     outcomes = {"off": archive["off"]}
     sources = {"off": {"source": "off"}}
-    plan = {PURPOSE: cases}
     with evaluation_session():
         for arm in ARMS:
             checkpoint = f"checkpoints/{arm}.pt"
@@ -99,25 +129,7 @@ def battles(config, out, cases, monitor, *, existing=None):
                 source = "fresh"
             entry = {"source": source, "checkpoint": checkpoint, "semantics": semantics}
             if source == "fresh":
-                _, cache_key = evaluation_key(config, plan, out, checkpoint, PURPOSE, runtime, opponent="cpv2.06")
-                if existing is None:
-                    monitor.mark("evaluation", arm=arm)
-                    result = evaluate_target_scale(config, plan, out, checkpoint, PURPOSE, opponent="cpv2.06")
-                else:
-                    result = read_json(out / "evaluations.json")[cache_key]
-                directory = f"evaluation/{PURPOSE}/{policy[:16]}/{cache_key[:16]}/argmax/cpv2.06"
-                if (result["runtime"] != runtime or result["policy_hash"] != policy or result["purpose"] != PURPOSE
-                        or result["runs"]["argmax"]["cpv2.06"]["directory"] != directory):
-                    raise ValueError(f"Evaluation cache does not bind to the decoder and evaluator for {arm}")
-                if result["checkpoint"] != checkpoint:
-                    old_checkpoint = result["checkpoint"]
-                    if old_checkpoint not in {f"checkpoints/{name}.pt" for name in ARMS}:
-                        raise ValueError("Unexpected checkpoint alias")
-                    _, old_key = evaluation_key(config, plan, out, old_checkpoint, PURPOSE, runtime, opponent="cpv2.06")
-                    if old_key != cache_key:
-                        raise ValueError("Incompatible checkpoint alias")
-                    result = {**result, "checkpoint": checkpoint}
-                check_record(out, result, cases)
+                result, cache_key = fresh_series(config, out, cases, arm, ARMS, runtime, monitor, existing=existing is not None)
                 entry.update(cache_key=cache_key, seconds=result["seconds"])
             else:
                 result = archive[source]

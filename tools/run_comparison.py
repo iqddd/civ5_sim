@@ -112,6 +112,8 @@ def _report(parser, args, config, kind):
         "rl01.contact_presence": "contact_presence",
     }
     renderer = modules.get(kind)
+    if kind == "rl01.contact_presence" and "contact_retention" in config:
+        renderer = "contact_retention"
     if kind == "rl01.turn_comparison_collection":
         renderer = {
             "m4_contact_cpv2": "contact_diagnostic",
