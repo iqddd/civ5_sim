@@ -83,6 +83,8 @@ def compute_time_budget_check(config):
     """
     experiment = config["experiment"]
     spec = experiment.get("time_budget_check")
+    if experiment.get("teacher") and experiment["active_seconds"] is None:
+        return {"basis": "decision_limit", "decisions": experiment["decisions"], "active_seconds_limit": None}
     if experiment.get("stage2_pilot_budget"):
         return read_json(ROOT / experiment["stage2_pilot_budget"]["path"])
     if not spec:

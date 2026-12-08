@@ -111,15 +111,17 @@ def review_progress(session, first_rollout):
     remaining = max(0, session.config["experiment"]["decisions"] - last["total_decisions"])
     elapsed = session.state["active_seconds"]
     eta = remaining * seconds / decisions
-    limit = session.clock.limit(session.config)
+    limit = session.config["experiment"]["active_seconds"]
+    if limit is not None:
+        limit = session.clock.limit(session.config)
     estimate = {"rollout": last["lineage_rollout"], "warm_cycles": len(window),
                 "decisions_per_second": decisions / seconds, "elapsed_active_seconds": elapsed,
                 "collection_seconds": sum(row["collection"]["collection_seconds"] for row, _ in window),
                 "ppo_seconds": sum(row["ppo"]["operation_seconds"] for row, _ in window),
                 "remaining_seconds": eta, "projected_active_seconds": elapsed + eta,
-                "limit": limit, "fits": elapsed + eta <= limit}
+                "limit": limit, "fits": None if limit is None else elapsed + eta <= limit}
     write_json(session.out / "warm-eta.json", estimate)
-    if len(window) >= 2 and not estimate["fits"] and not session.state["stop_reason"]:
+    if len(window) >= 2 and estimate["fits"] is False and not session.state["stop_reason"]:
         write_json(session.out / "status.json", {"status": "paused", "reason": "warm_eta_over_budget",
                                                 "checkpoint": session.state["latest"], **estimate})
         return True

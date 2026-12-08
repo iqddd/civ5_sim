@@ -216,7 +216,11 @@ def train(
     if "checkpoint_identity" in record:
         checkpoint.verify_execution_passport(out, config, plan)
     shuffle = random.Random(record["shuffle_seed"])
-    clock = ActiveClock(state, out)
+    if config["experiment"]["active_seconds"] is None:
+        clock = ActiveClock(state, out, fixed_limit=float("inf"))
+        clock.resume()
+    else:
+        clock = ActiveClock(state, out)
     try:
         policy = make_policy(config, device)
         optimizer = (

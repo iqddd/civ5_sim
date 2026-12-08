@@ -242,6 +242,10 @@ def _validate_development_plan(config):
                     or experiment["value_optimizer"] != "preserve"
                     or config["ppo"]["reward_profile"] != "win_probability"):
                 raise ValueError("R141 requires a preserved critic/Adam and a declared CP mixture")
+            if teacher := experiment.get("teacher"):
+                if (teacher["weight"] != 0.0632 or mixture["cp_share"] != 0.5
+                        or experiment["active_seconds"] is not None):
+                    raise ValueError("M6 teacher requires weight 0.0632, equal bot shares and a decision-only limit")
             return
         if (variants.get(arm) != config["model"]["variant"] or primary != "cpv2.06"
                 or not mixture or (mixture["cp_share"], mixture["cpv206_share"]) != (0.5, 0.5)

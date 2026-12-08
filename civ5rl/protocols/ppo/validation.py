@@ -14,7 +14,9 @@ def validate_bounded_training(config, *, kinds, draw_reward=0):
     if not is_int_at_least(experiment["decisions"]):
         raise ValueError("experiment.decisions must be a positive integer")
     seconds = experiment["active_seconds"]
-    if isinstance(seconds, bool) or not math.isfinite(seconds) or seconds <= 0:
+    decision_only = seconds is None and bool(experiment.get("teacher"))
+    if not decision_only and (not isinstance(seconds, (float, int)) or isinstance(seconds, bool)
+                              or not math.isfinite(seconds) or seconds <= 0):
         raise ValueError("experiment.active_seconds must be positive and finite")
     milestones = experiment["milestones"]
     if any(not is_int_at_least(point) for point in milestones) or (

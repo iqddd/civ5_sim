@@ -206,6 +206,7 @@ def main():
         nargs="?",
         choices=(
             "full-cycle",
+            "teacher-r142",
             "replay",
             "ppo-update",
             "ppo-r1-replay",
@@ -374,6 +375,10 @@ def main():
         help="Former per-fork barrier control; 0 skips",
     )
     args = parser.parse_args()
+    if args.phase == "teacher-r142":
+        from civ5rl.experiments.benchmarks.teacher import benchmark
+        config, inputs = resolve_inputs(args, parser)
+        return benchmark(args, parser, config, inputs)
     if args.phase == "ppo-r1-replay":
         if args.run is None:
             parser.error("ppo-r1-replay requires --run with the archived pilot")

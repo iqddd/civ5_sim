@@ -127,6 +127,12 @@ def main(argv=None, *, root=ROOT):
         if kind != "rl01.ppo_after_target_bc" or not args.tuning_dir or not args.tuning_rollout:
             raise ValueError("Self-play profiling requires the PPO config, output directory and case carrier")
         history = bool(cfg["experiment"].get("map_history_probe"))
+        if cfg["experiment"].get("teacher"):
+            return subprocess.run([
+                sys.executable, "-u", "tools/bench_rl.py", "teacher-r142", "--config", args.config,
+                "--checkpoint", cfg["experiment"]["parent"], "--rollout", args.tuning_rollout,
+                "--out", args.tuning_dir,
+            ], cwd=root, check=False).returncode
         if history or cfg["experiment"].get("cell_memory_probe"):
             return subprocess.run([
                 sys.executable, "-u", "tools/bench_rl.py", "map-history" if history else "cell-memory", "--config", args.config,

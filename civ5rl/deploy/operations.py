@@ -894,6 +894,8 @@ def pull(directory, *, delete_instance=False, transport=None):
                 traces = ("m6.kineto.json.gz", "f4.kineto.json.gz")
             elif summary.get("kind") == "map_history_step":
                 traces = ("m6.kineto.json.gz", "map-history.kineto.json.gz")
+            elif summary.get("kind") == "teacher_r142":
+                traces = ("labeling.kineto.json.gz", "ppo.kineto.json.gz")
             profile_verified = (
                 exit_code == 0 and summary.get("protected_inputs_unchanged") is True
                 and all((destination / name).is_file() for name in traces)

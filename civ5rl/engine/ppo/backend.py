@@ -18,7 +18,8 @@ from civ5rl.engine.ppo.cache import RolloutCache
 from civ5rl.engine.ppo.auxiliary import AuxiliaryObjectives
 from civ5rl.engine.ppo.metrics import REPLAY_DIAGNOSTIC_KEYS, StepReplay
 from civ5rl.protocols.ppo.rules import ADAPTIVE_KL
-from civ5rl.engine.ppo.objective import objective
+from civ5rl.engine.ppo.objective import objective, teacher_sums
+from civ5rl.engine.ppo.replay_plan import _part_free_count
 from civ5rl.engine.ppo.replay import (
     measure_replay,
     ppo_replay_forward,
@@ -137,6 +138,12 @@ class BatchedBackend:
             sort_replay_sequences=options.get("kl_sort_sequences_by_length", False),
         )
         self.target_statistics = self.cache.target_statistics
+        teacher = config.get("experiment", {}).get("teacher", {})
+        self.teacher_weight = teacher.get("weight", 0)
+        if self.teacher_weight:
+            if "teacher_logp" not in self.cache.labels:
+                raise ValueError("Missing teacher targets for the candidate update")
+            self.teacher_totals = torch.zeros(5, device=device)
         if consume_encoded and self.cache.resident:
             for episode in episodes:
                 episode.pop("encoded", None)
@@ -239,6 +246,7 @@ class BatchedBackend:
         )
         forward_options = auxiliary.forward_options(enemy_trace=self.auxiliary.trace_targets is not None)
         tokens = 0
+        teacher_free = _part_free_count(self.cache, minibatch) if self.teacher_weight else 0
         accumulator = GradientAccumulator(
             self.policy.parameters(), coalesced=self.policy.coalesced_accumulation
         )
@@ -272,6 +280,11 @@ class BatchedBackend:
             )
             valid_tokens = sum(lengths)
             scaled_loss = loss * (valid_tokens / count)
+            if teacher_free:
+                kl, sums = teacher_sums(logits, labels["teacher_logp"], batch["action_mask"])
+                scaled_loss = scaled_loss + kl * (self.teacher_weight / teacher_free)
+                if self._record_statistics:
+                    self.teacher_totals += sums
             scaled_loss = self.auxiliary.loss(
                 scaled_loss, auxiliary, spans, labels, features
             )
@@ -360,7 +373,13 @@ class BatchedBackend:
         )
 
     def extras(self, optimizer_seconds):
+        teacher_metrics = {}
+        if self.teacher_weight:
+            kl, hq, hp, agreement, free = self.teacher_totals.tolist()
+            teacher_metrics = dict(zip(("teacher_kl", "teacher_entropy", "student_entropy", "teacher_agreement"),
+                                       (x / free if free else None for x in (kl, hq, hp, agreement))))
         return {
+            **teacher_metrics,
             **self.auxiliary.extras(),
             **{
                 k: v

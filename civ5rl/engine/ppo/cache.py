@@ -59,6 +59,14 @@ class RolloutCache(SequenceBuffer):
             episodes, gamma=gamma, gae_lambda=gae_lambda, episode_equal_weighting=episode_equal_weighting
         )
         self._prepare_behavior_distribution(episodes)
+        if "teacher_logp" in episodes[0]:
+            rows = [r for ep in episodes for r in ep["teacher_logp"]]
+            packed = np.zeros((len(self.action_counts), int(self.action_counts.max())), np.float32)
+            for i, (row, count) in enumerate(zip(rows, self.action_counts, strict=True)):
+                if len(row) != count or not np.isfinite(row).all() or abs(np.exp(row).sum() - 1) > 1e-5:
+                    raise ValueError(f"Invalid teacher probabilities at decision {i}")
+                packed[i, :count] = row
+            self.labels["teacher_logp"] = torch.from_numpy(packed).to(self.labels["indices"].device)
         self.resident_bytes = _part_tensor_bytes(self.data or {}, self.labels, None)
         self.spatial_cell_padding = 0
         self.replay_inputs = False
@@ -331,6 +339,13 @@ class RolloutCache(SequenceBuffer):
         if "old_log_probs" in data:
             labels["old_log_probs"] = data.pop("old_log_probs")
         for key, value in self.labels.items():
+            if key == "teacher_logp":
+                if include_behavior:
+                    continue
+                width = data["action_mask"].shape[1]
+                selected_rows = value[:, :width].index_select(0, selected).to(device)
+                labels[key] = torch.nn.functional.pad(selected_rows, (0, width - selected_rows.shape[1]))
+                continue
             if key in ("old_log_probs", "behavior_log_normalizer") and not include_behavior:
                 continue
             if key == "loss_weights" and include_behavior:

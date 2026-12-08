@@ -1,0 +1,16 @@
+{
+  "base_config": "configs/rl-fresh-c-r141-50.json",
+  "output": "artifacts/rl/fresh-c-r141-m6-teacher",
+  "experiment": {
+    "active_seconds": null,
+    "pilot_reference_rollout": {
+      "path": "artifacts/rl/fresh-c-r141-50/rollouts/first.pt",
+      "sha256": "21ec39ebbd6a680dcba0b0d765ee222990ac86c43ddfdacc2ebfebba8480d53a"
+    },
+    "teacher": {
+      "checkpoint": "artifacts/rl/ppo-m6-current-visibility-2mi/checkpoints/initial.pt",
+      "sha256": "d578a179f109447a8c4659a9d455e970c095813d49b5a8294137929cf58bd53b",
+      "weight": 0.0632
+    }
+  }
+}

@@ -201,6 +201,18 @@ def _step_ppo_phase(
         trace_rates = config["optimizer"].get("first_update_group_lrs")
         if trace_rates:
             before = check_counters(session.optimizer, state)
+        labeling = None
+        if config["experiment"].get("teacher"):
+            from civ5rl.experiments.fresh_c2.teacher import attach_targets
+
+            if state["rollouts"] == 1:
+                evidence = read_json(out / "first-rollout-comparison.json")
+                if (evidence["identical"] != 148 or evidence["candidate_games"] != 148
+                        or state["rollout_summary"]["decisions"] != 21119
+                        or state["rollout_summary"]["free_decisions"] != 17559):
+                    raise ValueError(f"First student collection differs from C50: {evidence}")
+            monitor.mark("teacher_labeling", rollout=state["rollouts"])
+            labeling = attach_targets(session, episodes, RolloutBoundary.from_state(state).rollout_path(out))
         metrics, _ = run_optimization(
             session, cast("list[Episode]", episodes), monitor, deadline,
             decisions=state["decisions"], number=state["rollouts"], phased=True,
@@ -215,6 +227,8 @@ def _step_ppo_phase(
                 ),
             ),
         )
+        if labeling is not None:
+            metrics["teacher_labeling"] = labeling
         if trace_rates:
             metrics["group_lrs"] = {g["name"]: g["lr"] for g in session.optimizer.param_groups}
             metrics["adam_before"] = before

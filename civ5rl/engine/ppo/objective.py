@@ -6,6 +6,21 @@ from civ5rl.core.distributions import policy_logits
 from civ5rl.core.model import distribution_stats
 
 
+def teacher_sums(logits, log_q, legal):
+    """Unnormalized sums over free decisions at the two policies' raw temperature."""
+    log_p = logits.float().masked_fill(~legal, -torch.inf).log_softmax(-1).masked_fill(~legal, 0)
+    free = legal.sum(-1) > 1
+    valid = legal & free[:, None]
+    q = log_q.exp().masked_fill(~valid, 0)
+    kl = (q * (log_q - log_p)).sum()
+    with torch.no_grad():
+        entropy_q = -(q * log_q).sum()
+        entropy_p = -(log_p.exp().masked_fill(~valid, 0) * log_p).sum()
+        agree = ((logits.masked_fill(~legal, -torch.inf).argmax(-1)
+                  == log_q.masked_fill(~legal, -torch.inf).argmax(-1)) & free).sum()
+    return kl, torch.stack((kl.detach(), entropy_q, entropy_p, agree, free.sum()))
+
+
 def objective(
     logits,
     values,
