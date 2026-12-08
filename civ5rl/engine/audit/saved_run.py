@@ -1131,6 +1131,11 @@ def _audit_stable(directory):
 
         scope = verify(directory, comparison_plan)
         return {"status": "passed", "sections": {"contact_memory": {"status": "passed", "scope": scope}}}
+    if comparison_kind == "rl01.contact_presence":
+        from civ5rl.experiments.learned_scouting.presence_run import verify
+
+        scope = verify(directory, comparison_plan)
+        return {"status": "passed", "sections": {"contact_presence": {"status": "passed", "scope": scope}}}
     if comparison_kind == "rl01.memory_capacity":
         from civ5rl.engine.audit.memory_capacity import audit
 

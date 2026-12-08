@@ -276,7 +276,7 @@ def stage_inputs(
     if cfg.get("kind") == "rl01.fresh_c2_bc":
         names.extend(f"{cfg['precheck']}/{name}" for name in
                      ("result.json", "corpus.json", "initial-A.pt", "initial-B.pt", "initial-C.pt"))
-    if cfg.get("kind") in {"rl01.learned_scouting", "rl01.learned_contacts"}:
+    if cfg.get("kind") in {"rl01.learned_scouting", "rl01.learned_contacts", "rl01.contact_presence"}:
         corpus_path = "artifacts/preparations/m6-enemy-trace/corpus.json"
         cases_path = "artifacts/preparations/m6-reveal/cases.json"
         corpus = _read(root / corpus_path)
@@ -286,6 +286,14 @@ def stage_inputs(
         if contact:
             names.extend((contact["overview"], contact["schedule"],
                           "artifacts/preparations/m6-learned-scouting/split-check.json"))
+        if presence := cfg.get("contact_presence"):
+            names.extend(presence[key] for key in ("initial", "attributes", "class_counts"))
+            picked = set()
+            for case in sorted(_read(root / cases_path), key=lambda row: row["case_hash"]):
+                group = (case["parent_world"], case["learner_side"])
+                if group not in picked:
+                    picked.add(group)
+                    names.append(f"{corpus['replay_dir']}/case-{case['case_id']:03}-side-{case['learner_side']}/replay.json")
         if not contact or contact["evaluation_site"] == "remote":
             names.extend(f"{corpus['replay_dir']}/case-{c['case_id']:03}-side-{c['learner_side']}/replay.json"
                          for c in _read(root / cases_path))
@@ -399,7 +407,7 @@ def stage_inputs(
     if cfg.get("kind") in ("rl01.frozen_critic_probe", "rl01.position_value"):
         names.extend(entry["path"] for entry in _read(root / manifest)["base"]["maps"] if entry["split"] == "train")
     elif not fresh and not memory_probe and cfg.get("kind") not in {
-        "rl01.temperature_turn_diagnostic", "rl01.learned_scouting", "rl01.learned_contacts",
+        "rl01.temperature_turn_diagnostic", "rl01.learned_scouting", "rl01.learned_contacts", "rl01.contact_presence",
     }:
         names.extend(_open_maps(_read(root / _relative_file(root, manifest))))
 
