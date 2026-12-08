@@ -194,7 +194,7 @@ def _write_report(path, state, parent_rollouts, result, sources, flanks):
     lines += ["## Чувствительность к прошлому флангу", "",
               f"Подмена GRU изменила команду на {flanks['parent']['worlds']} из 44 миров "
               f"при повторе R133 ({flanks['parent']['pairs']} из 88 пар) и "
-              f"на {flanks['final']['worlds']} мирах у конечной B ({flanks['final']['pairs']} пар). Реакция появилась "
+              f"на {flanks['final']['worlds']} из 44 миров у конечной B ({flanks['final']['pairs']} из 88 пар). Реакция появилась "
               f"в {flanks['appeared']['pairs']} парах и исчезла в {flanks['disappeared']['pairs']}.",
               "", "[Парные исходы, миры и разрезы](paired.json) · [Команды на развилках](flanks.json)"]
     if flanks["parent_choice_mismatches"]:
