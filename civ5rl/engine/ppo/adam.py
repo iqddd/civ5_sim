@@ -230,6 +230,46 @@ def _split_legacy_adam(policy, settings, optimizer, *, fused, separate_value_act
     return grouped
 
 
+def extend_ungrouped_adam(policy, settings, parent, parameter_names, *, fused):
+    """Relabel a verified single-group parent by its original named-parameter order."""
+    groups = parent.source["param_groups"]
+    if len(groups) != 1 or "name" in groups[0] or parent.group_steps is not None:
+        raise ValueError("Expected one ungrouped parent Adam group")
+    group = groups[0]
+    ids_by_name = dict(zip(parameter_names, group["params"], strict=True))
+    if (len(ids_by_name) != len(group["params"]) or len(set(group["params"])) != len(ids_by_name)
+            or set(group["params"]) != set(parent.source["state"])):
+        raise ValueError("Invalid ungrouped parent Adam parameter layout")
+    optimizer = named_adam(policy, settings, fused=fused, separate_value_actions=True)
+    serialized = optimizer.state_dict()
+    mapped = {}
+    inherited_groups = {}
+    has_new = set()
+    for dest in serialized["param_groups"]:
+        names = dest["parameter_names"]
+        if set(names) <= parent.new_parameters:
+            has_new.update(names)
+            continue
+        if set(names) & parent.new_parameters:
+            raise ValueError("Adam group mixes inherited and added parameters")
+        for dst, name in zip(dest["params"], names, strict=True):
+            mapped[dst] = parent.source["state"][ids_by_name[name]]
+        inherited_groups[dest["name"]] = parent.steps
+        dest.update({k: v for k, v in group.items() if k != "params"})
+    inherited_names = set(dict(policy.named_parameters())) - parent.new_parameters
+    if set(ids_by_name) != inherited_names or has_new != parent.new_parameters:
+        raise ValueError("Parent and child Adam parameter names differ")
+    if (group["lr"] != parent.lr or group["weight_decay"] != settings["weight_decay"]
+            or tuple(group["betas"]) != tuple(settings["betas"])):
+        raise ValueError("Ungrouped parent Adam options differ")
+    serialized["state"] = mapped
+    optimizer.load_state_dict(serialized)
+    check_group_eps({"optimizer": settings}, optimizer.param_groups)
+    _check_inherited_moments(policy, optimizer, parent, serialized)
+    check_steps(optimizer, {g["name"]: inherited_groups.get(g["name"], 0) for g in optimizer.param_groups})
+    return optimizer
+
+
 def inherit_adam(
     policy, settings, parent: InheritedAdam, *, fused, separate_value_actions=False, reset_value=False,
 ):

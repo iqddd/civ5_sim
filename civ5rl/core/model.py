@@ -11,6 +11,7 @@ from civ5rl.core.cell_memory import CellMemoryCore
 
 from civ5rl.core.schema import (
     ACTION,
+    GLOBAL,
     KINDS,
     ACTION_DIM,
     ACTION_INPUT_DIM,
@@ -1015,8 +1016,8 @@ class Policy(nn.Module):
         self, batch, lengths, hidden=None, *, memory_only=False, compute_value=True,
         spatial_runner=None, return_actions=False, return_memory=False, checkpoint_cells=True,
     ):
-        if self.variant_spec.reset_army_each_decision:
-            raise ValueError("The per-command reset variant requires independent evaluation decisions")
+        if self.variant_spec.reset_army_each_decision or self.variant_spec.reset_army_each_half_turn:
+            raise ValueError("Army reset variants require independent evaluation decisions")
         if self.variant_spec.cell_memory:
             x, h, last = self.cell_memory_features(
                 batch, lengths, hidden, spatial_runner=spatial_runner,
@@ -1249,6 +1250,11 @@ class Policy(nn.Module):
             if sequence:
                 raise ValueError("The per-command reset variant is for independent evaluation decisions")
             hidden = None
+        if self.variant_spec.reset_army_each_half_turn:
+            if sequence:
+                raise ValueError("Army half-turn reset requires independent evaluation decisions")
+            if hidden is not None:
+                hidden = hidden.masked_fill(batch["globals"][:, GLOBAL["new_turn"]].bool()[None, :, None], 0)
         if self.variant_spec.cell_memory:
             count = len(batch["cells"])
             x, h, last = self.cell_memory_features(batch, [count] if sequence else [1]*count, hidden)

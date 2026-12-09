@@ -35,12 +35,15 @@ def adapts_value(config):
 
 
 def uses_grouped_adam(config):
-    return adapts_value(config) or bool(config.get("experiment", {}).get("parent_optimizer_counters"))
+    experiment = config.get("experiment", {})
+    return (adapts_value(config) or bool(experiment.get("parent_optimizer_counters"))
+            or experiment.get("model_extension") == "current_visibility_attack_context_v1")
 
 
 def separates_value_actions(config, variant_spec):
     origins = config.get("experiment", {}).get("parent_optimizer_counters") or {}
-    return variant_spec.action_context and (adapts_value(config) or "value_actions" in origins)
+    return variant_spec.action_context and (adapts_value(config) or "value_actions" in origins
+        or config.get("experiment", {}).get("model_extension") == "current_visibility_attack_context_v1")
 
 
 def expected_counters(state, extra_ppo_steps=0):
@@ -204,7 +207,7 @@ def _validate_value_and_optimizer(config, episode_equal, positive_draw, profile)
         value_mode = ("preserve_parent", "preserve")
     if extension and extension.adds_action_context and (
         config["model"]["variant"] != extension.child or not inherited
-        or not experiment.get("parent_optimizer_counters")
+        or (not experiment.get("parent_optimizer_counters") and not experiment.get("stock_teacher_stage2"))
         or (mode, experiment.get("value_optimizer")) != value_mode
     ):
         raise ValueError("C2PA requires the configured value handoff and named parent Adam groups")
@@ -228,6 +231,11 @@ def _validate_development_plan(config):
         from civ5rl.protocols.ppo.opponents import self_play_config
 
         variants = {"A": "C2", "B": "C2-current-visibility", "C": "C2-current-visibility-F4"}
+        if experiment.get("stock_teacher_stage2"):
+            variants["B"] = "C2PA-current-visibility"
+            if (arm != "B" or experiment.get("model_extension") != "current_visibility_attack_context_v1"
+                    or experiment.get("teacher", {}).get("encoder") != "stock"):
+                raise ValueError("Invalid B architecture handoff")
         mixture = self_play_config(config)
         if fresh_c2_continuation(config):
             check_continuation_kl(config)

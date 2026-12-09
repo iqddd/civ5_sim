@@ -104,6 +104,10 @@ python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --evaluation
 
 Для продолжения B R133 используйте `configs/rl-fresh-b-r133-m6-teacher.json` и `launch --mode run --evaluation-device cuda`. Этот профиль принимает M6 с текущей видимостью и формирует метки на кадрах с обнулёнными контактами. На +2 Mi выполняются четыре серии Dev-512 и проверка 88 фланговых пар. На первом роллауте `teacher-first-label-check.json` фиксирует сверку пакетной разметки с независимым кодированием M6. После выгрузки команда `python tools/run_ppo.py report --config configs/rl-fresh-b-r133-m6-teacher.json` связывает новые серии с архивными и пишет `paired.json` и `report.md`. Повтор архивной серии при расхождении согласуется отдельно.
 
+Для [двухстадийного продолжения B](../configs/rl-fresh-b-stock-teacher-8mi.json) сначала используйте [отдельный пилот](../configs/rl-fresh-b-stock-teacher-8mi-pilot.json) на отладочной карте. Выполните `package`, `launch --mode run --transport rclone-drive --evaluation-device cuda` и `pull --transport rclone-drive`. Пилот запускает C2 от R133 и C2PA с пробным переносом R217. В `pilot.json` отдельно видны прогретые циклы, NVML и расчёт времени. Трассы PPO находятся рядом со сводками каждой стадии. 90% не служат порогом допуска.
+
+Полный профиль запускается отдельно на RTX 5090 после решения о бюджете. `paused_before_adam` оставляет живой R1 и исходный Adam на диске. Обычный `resume` не обходит сверку. Для нового сбора после исправления нужен новый каталог запуска от исходного R133. После +2 Mi этап C2PA сохраняется в подкаталоге `c2pa/` с собственным паспортом. Этап снова открывается только из того же проверенного чекпойнта C2. Для локального прогресса второго этапа указывайте его каталог. `run_ppo.py report` объединяет обе стадии и сравнивает R217 только при подтверждённых условиях оценки.
+
 #### Пилот CPv2
 
 Для пилота используйте отдельные CONFIG, DEPLOYMENT и выходной каталог. Здесь PILOT_CONFIG — `configs/rl-ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts-pilot.json`, а PILOT_RUN — локальный каталог результатов, заданный конфигом.

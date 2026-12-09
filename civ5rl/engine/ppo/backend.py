@@ -101,6 +101,7 @@ class BatchedBackend:
         consume_encoded=False,
         sequence_observer=None,
         enemy_trace_gradient_interval=0,
+        after_replay=None,
     ):
         self.policy, self.config, self.device, self.monitor = (
             policy,
@@ -109,6 +110,7 @@ class BatchedBackend:
             monitor,
         )
         options = config.get("performance", {})
+        self.after_replay = after_replay
         self.replay_forward = ppo_replay_forward(
             policy, spatial_graph=options.get("ppo_spatial_cuda_graph", True)
         )
@@ -225,6 +227,8 @@ class BatchedBackend:
             self.monitor.mark("ppo", ppo_epoch=0)
         if not 1 <= self.micro_chunks <= self.config["ppo"]["sequences_per_minibatch"]:
             raise ValueError("Microbatch must contain 1..minibatch chunks")
+        if self.after_replay is not None:
+            self.after_replay(self.replay)
         return dict(self.replay)
 
     def backward(self, minibatch, count, entropy_coefficient):

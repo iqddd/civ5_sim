@@ -1,0 +1,10 @@
+{
+  "base_config": "configs/rl-fresh-b-stock-teacher-8mi.json",
+  "output": "artifacts/rl/fresh-b-r133-stock-teacher-pilot",
+  "experiment": {
+    "stock_teacher_pilot": true
+  },
+  "performance": {
+    "spatial_batch_size": 16
+  }
+}

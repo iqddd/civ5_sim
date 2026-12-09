@@ -31,6 +31,11 @@ def run(
     continue_dual_target: bool = False,
 ) -> None:
     out = Path(out)
+    if config["experiment"].get("stock_teacher_8mi"):
+        from civ5rl.experiments.fresh_c2.stock_teacher import run
+
+        validate_profile(config)
+        return run(config, out, phase, device, runtime_path, max_updates)
     if config["experiment"].get("fresh_c2_arm") and phase != "pause":
         from civ5rl.experiments.fresh_c2.ppo import run_arm
 

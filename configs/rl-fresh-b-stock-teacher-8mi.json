@@ -1,0 +1,46 @@
+{
+  "base_config": "configs/rl-fresh-b-r133-m6-teacher.json",
+  "output": "artifacts/rl/fresh-b-r133-stock-teacher-8mi",
+  "experiment": {
+    "stock_teacher_8mi": true,
+    "milestones": [2097152],
+    "teacher": {
+      "checkpoint": "artifacts/rl/ppo-m5-cpv206-clean-v1/checkpoints/update-0204.pt",
+      "sha256": "4725488744851f764fd27eee3da21e631c72c2a72493e715e8cf0ba1996dcf0a",
+      "encoder": "stock"
+    },
+    "pilot_reference_rollout": {
+      "path": "artifacts/rl/fresh-b-r133-m6-teacher/rollouts/first.pt",
+      "sha256": "d6c9733b5f1c0d0cf0674293b09182ff74e7da7e1712de785245ea3b3e298bb6",
+      "episodes": 148,
+      "decisions": 21357,
+      "free_decisions": 18013,
+      "strict": true
+    },
+    "stock_teacher_inputs": {
+      "control_run": "artifacts/rl/fresh-b-r133-m6-teacher",
+      "control_checkpoint": "checkpoints/update-0084.pt",
+      "control_checkpoint_sha256": "b584b1882b1524a64d7192233a8713c7352dc1ebaa92ee2404fbaeeb52ba1fd1",
+      "archive_evaluations": {
+        "evaluations.json": "4fe462b601e1f92bac7fbd3fe813a708615ded3873e1038348af240d707fb8ed",
+        "derived/army-half-turn/evaluations.json": "00f8d060b2d1a8183859a95c33ba34bb7f808b8d2107464aeda5b69dcad47c4d",
+        "execution.json": "09aa1c594e2526457c4fde925946cffce58eb07a6293edd3ae9f03c917420e9b"
+      },
+      "masked_teacher": {
+        "checkpoint": "artifacts/rl/ppo-m6-current-visibility-2mi/checkpoints/initial.pt",
+        "sha256": "d578a179f109447a8c4659a9d455e970c095813d49b5a8294137929cf58bd53b"
+      },
+      "held_manifest": "artifacts/preparations/m6-turn-record/cases.json",
+      "held_manifest_sha256": "ede494671eafe32d54ff1359fb181ce9623eb65b48247751d365ca35a4a0968f",
+      "held_evaluations": "artifacts/rl/m6-turn-record/evaluations.json",
+      "held_evaluations_sha256": "9439bb0c07558ccb8b69e19ad370f1e738e26c0fd43ca5d9db1bd9fc26b78c08",
+      "held_replays_sha256": "d165b6623816d529858848f4cc4342fa42a19c06ba62e1bbf11ce2be623e68ac"
+    }
+  },
+  "evaluation_runtime": {
+    "device": "cuda",
+    "workers": 14,
+    "max_batch": 32,
+    "wait_seconds": 0.001
+  }
+}

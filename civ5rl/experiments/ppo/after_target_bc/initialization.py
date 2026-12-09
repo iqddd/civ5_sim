@@ -202,16 +202,22 @@ def initialize(config: dict[str, Any], out: Path) -> dict[str, Any]:
         from civ5rl.provenance.rng import capture_rng, restore_rng
 
         origin = saved["state"]
-        expected = {"A": (140, 3151228, 22115), "B": (133, 3160461, 20433),
-                    "C": (141, 3166757, 21378)}[experiment["fresh_c2_arm"]]
+        stage2 = experiment.get("stock_teacher_stage2")
+        expected = ((stage2["rollouts"], stage2["decisions"], experiment["start_episode"]) if stage2 else
+                    {"A": (140, 3151228, 22115), "B": (133, 3160461, 20433),
+                     "C": (141, 3166757, 21378)}[experiment["fresh_c2_arm"]])
         if (origin["rollouts"], origin["decisions"], origin["next_episode"]) != expected:
             raise ValueError("Unexpected parent rollout/decision/episode boundary")
         parent_exp = parent_record["config"]["experiment"]
         if experiment["training_sequence_start"] != parent_exp.get("training_sequence_start", parent_exp["start_episode"]):
             raise ValueError("Parent training scenario sequence origin differs")
         record["lineage"].update(parent_rollouts=origin["rollouts"], parent_decisions=origin["decisions"])
+        if stage2:
+            for key in ("parent_rollouts", "parent_decisions"):
+                record["lineage"][key] += int(parent_record["lineage"][key])
         state["rollout_summary"] = origin["rollout_summary"]
-        assert_equal(optimizer.state_dict(), saved["optimizer"])
+        if not stage2:
+            assert_equal(optimizer.state_dict(), saved["optimizer"])
         restore_rng(saved, shuffle)
         for key, value in capture_rng(shuffle).items():
             assert_equal(value, saved[key])
@@ -353,6 +359,12 @@ def _initial_training_state(
     }
     if value_optimizer is not None:
         state["value_optimizer"] = value_optimizer
+    if experiment.get("stock_teacher_stage2"):
+        state.pop("origin_Adam_counter")
+        state["origin_Adam_counters"] = {
+            group["name"]: experiment["parent_optimizer_steps"] if group["name"] in ("shared_actor", "value") else 0
+            for group in optimizer.param_groups
+        }
     if config.get("self_play", {}).get("enabled"):
         state["self_play_archive"] = []
         state["self_play_last_archived_optimizer_steps"] = 0

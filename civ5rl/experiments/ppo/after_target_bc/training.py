@@ -203,6 +203,9 @@ def train(
     device: str | torch.device,
     runtime_path: Path | str | None = None,
     max_updates: int | None = None,
+    *,
+    on_boundary=None,
+    controlling_out: Path | None = None,
 ) -> None:
     state = read_json(out / "state.json")
     heal_interrupted_update(out, state)
@@ -327,7 +330,10 @@ def train(
 
             def advance(deadline):
                 nonlocal checked_final_evaluation
-                if pause_due(out, "update", state["updates"], at_boundary=session.phase is Phase.COLLECT):
+                pause_root = controlling_out or out
+                if (pause_due(out, "update", state["updates"], at_boundary=session.phase is Phase.COLLECT)
+                        or (pause_root != out and pause_due(pause_root, "update", state["updates"],
+                                                            at_boundary=session.phase is Phase.COLLECT))):
                     write_json(out / "status.json", {"status": "paused"})
                     return RolloutOutcome.PAUSED
                 critic_started = perf_counter() if session.phase is Phase.CRITIC else None
@@ -342,13 +348,25 @@ def train(
                 monitor.record_cuda_memory(policy, "before_optimization", rollout=state["rollouts"])
                 if not state["stop_reason"] and session.phase is Phase.CRITIC:
                     _step_critic_phase(session, episodes, monitor, deadline, critic_started)
-                metrics = _step_ppo_phase(session, episodes, monitor, deadline, metrics)
+                from civ5rl.experiments.ppo.after_target_bc.phases import FirstRolloutMismatch
+
+                try:
+                    metrics = _step_ppo_phase(session, episodes, monitor, deadline, metrics)
+                except FirstRolloutMismatch:
+                    write_json(out / "status.json", {"status": "paused", "reason": "paused_before_adam"})
+                    return RolloutOutcome.PAUSED
                 _record_replay_runtime(out, metrics)
                 del episodes
                 gc.collect()
                 checked_final_evaluation = _commit_ppo_rollout(
                     session, metrics, monitor, factory, opponent_pool
                 )
+                if on_boundary is not None:
+                    clock.pause()
+                    try:
+                        on_boundary(state)
+                    finally:
+                        clock.resume()
                 return RolloutOutcome.COMMITTED
 
             def after_rollout():

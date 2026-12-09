@@ -539,6 +539,21 @@ def verify_checkpoint_chain(directory, *, adam_offset=0, parent_checkpoint=None)
                                 raise ValueError("Initial value Adam was not reset")
                         elif not _equal(item, parent["optimizer"]["state"][parent_named[name]]):
                             raise ValueError("Initial shared/actor Adam differs from parent")
+            elif extension and initial["config"]["experiment"].get("stock_teacher_stage2"):
+                from civ5rl.engine.ppo.adam import InheritedAdam, extend_ungrouped_adam
+                from civ5rl.core.model import Policy
+
+                with torch.random.fork_rng(devices=[]):
+                    source_names = tuple(dict(Policy(parent["variant"]).named_parameters()))
+                    destination = Policy(initial["variant"])
+                settings = initial["config"]["optimizer"]
+                exp = initial["config"]["experiment"]
+                source = InheritedAdam(parent["optimizer"], exp["parent_optimizer_steps"], None,
+                                       settings["lr"], None, extension.new_parameters)
+                expected = extend_ungrouped_adam(destination, settings, source, source_names,
+                    fused=bool(initial["config"]["performance"].get("fused_adam")))
+                if not _equal(initial["optimizer"], expected.state_dict()):
+                    raise ValueError("Initial regrouped Adam differs from the migrated parent")
             elif extension:
                 groups = initial["optimizer"]["param_groups"]
                 extras_count = len(extension.adam_groups)

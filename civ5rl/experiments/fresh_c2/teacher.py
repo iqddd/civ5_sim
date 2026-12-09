@@ -1,4 +1,4 @@
-"""Replay student commands through the public current-visibility teacher."""
+"""Label the learner's executed public history with a frozen M6."""
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -12,8 +12,15 @@ from civ5rl.core.agent import RLAgent
 from civ5rl.core.context import context_from_spec
 from civ5rl.core.model import batch_inputs
 from civ5rl.core.observation import ObservationEncoder, public_decision_actions
+from civ5rl.core.variants import PolicyVariant
 from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.provenance.common import ROOT, atomic_output, file_sha256, write_json
+
+
+TEACHER_VARIANTS = {
+    "current_visibility": PolicyVariant.CURRENT_VISIBILITY,
+    "stock": PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU,
+}
 
 
 def load_teacher(settings, device):
@@ -21,15 +28,15 @@ def load_teacher(settings, device):
     if file_sha256(path) != settings["sha256"]:
         raise ValueError("Frozen M6 checkpoint differs")
     model = RLAgent.from_checkpoint(path, device=device, mode="argmax").policy
-    if model.variant != "C2PA-current-visibility":
-        raise ValueError("Expected current-visibility M6")
+    if model.variant != TEACHER_VARIANTS[settings.get("encoder", "current_visibility")]:
+        raise ValueError("Frozen M6 architecture does not match the declared encoder")
     model.enable_amp(False)
     if str(device).startswith("cuda"):
         model.enable_compile(spatial_mode="default")
     return model.eval().requires_grad_(False)
 
 
-def replay_episode(episode, variant):
+def replay_episode(episode, variant, *, student_order=False):
     spec = episode["spec"]
     side = spec["learner_side"]
     encoder = ObservationEncoder(context_from_spec(spec, seed=spec["agent_seeds"][side]), variant)
@@ -46,8 +53,13 @@ def replay_episode(episode, variant):
                 if (len(by_action) != len(legal) or len(set(expected)) != len(expected)
                         or by_action.keys() != set(expected) or expected[episode["chosen"][i]] != action):
                     raise ValueError(f"Army orders differ at episode {spec['episode_id']} decision {i}")
-                frames.append(encoder.encode(obs, legal))
-                orders.append([by_action[cmd] for cmd in expected])
+                permutation = [by_action[cmd] for cmd in expected]
+                if student_order:
+                    obs["attack_previews"] = np.asarray(obs["attack_previews"])[permutation]
+                    frames.append(encoder.encode(obs, expected))
+                else:
+                    frames.append(encoder.encode(obs, legal))
+                orders.append(list(range(len(expected))) if student_order else permutation)
                 encoder.remember_action(action, obs)
             if not battle.step(action).ok:
                 raise ValueError(f"Illegal replay command {action} in episode {spec['episode_id']}")
@@ -89,8 +101,12 @@ def _preview_frames(episode):
     return frames
 
 
-def _prepare_batch(episodes, *, compact_units, pin):
-    games = [_preview_frames(episode) for episode in episodes]
+def _prepare_batch(episodes, *, compact_units, pin, variant):
+    games = [
+        _preview_frames(episode) if variant == PolicyVariant.CURRENT_VISIBILITY
+        else replay_episode(episode, variant, student_order=True)[0]
+        for episode in episodes
+    ]
     frames = [frame for game in games for frame in game]
     batch = batch_inputs(frames, "cpu", compact_units=compact_units)
     if pin:
@@ -120,11 +136,12 @@ def label_rollout(model, episodes, device, *, batch_episodes=4):
         pending = None
         group = next(groups, None)
         if group is not None:
-            pending = pool.submit(_prepare_batch, group, compact_units=use_keys, pin=cuda)
+            pending = pool.submit(_prepare_batch, group, compact_units=use_keys, pin=cuda, variant=model.variant)
         while pending is not None:
             batch, lengths, orders = pending.result()
             group = next(groups, None)
-            pending = pool.submit(_prepare_batch, group, compact_units=use_keys, pin=cuda) if group is not None else None
+            pending = (pool.submit(_prepare_batch, group, compact_units=use_keys, pin=cuda, variant=model.variant)
+                       if group is not None else None)
             batch = {key: value.to(device, non_blocking=cuda) for key, value in batch.items()}
             logits = model.forward_sequences(batch, lengths, compute_value=False)[0]
             logp = logits.float().masked_fill(~batch["action_mask"], -torch.inf).log_softmax(-1)
@@ -178,7 +195,10 @@ def attach_targets(session, episodes, rollout):
     path = session.out / "teacher-targets.pt"
     saved = torch.load(path, map_location="cpu", weights_only=False) if path.exists() else {}
     started = perf_counter()
-    first_b_rollout = experiment.get("fresh_c2_arm") == "B" and session.state["rollouts"] == 1
+    encoder = settings.get("encoder", "current_visibility")
+    if encoder != "current_visibility":
+        key.update(version=2, variant=str(TEACHER_VARIANTS[encoder]), encoder=encoder)
+    first_b_rollout = (experiment.get("fresh_c2_arm") == "B" or encoder == "stock") and session.state["rollouts"] == 1
     reused = saved.get("key") == key
     check = saved.get("public_replay_check") if reused else None
     if not reused or (first_b_rollout and check is None):

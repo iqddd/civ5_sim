@@ -75,6 +75,12 @@ _EXTENSIONS["map_pool_v2"] = replace(_EXTENSIONS["map_pool_v1"], child=PolicyVar
 _EXTENSIONS["action_context_pre_gelu_v1"] = replace(
     _EXTENSIONS["action_context_v1"], child=PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU,
 )
+_EXTENSIONS["current_visibility_attack_context_v1"] = ModelExtension(
+    PolicyVariant.C2_FRAME, PolicyVariant.CURRENT_VISIBILITY, "attack_preview",
+    _EXTENSIONS["attack_preview_v1"].new_parameters | _EXTENSIONS["action_context_v1"].new_parameters,
+    _EXTENSIONS["attack_preview_v1"].zero_parameters + _EXTENSIONS["action_context_v1"].zero_parameters,
+    ("action_context", "value_actions"),
+)
 
 
 def model_extension(config):
@@ -92,7 +98,8 @@ def extends_parent(config):
 
 def public_frame_transfer(config):
     return (config.get("model", {}).get("variant") in (PolicyVariant.PUBLIC_FRAME_GRU, PolicyVariant.CURRENT_VISIBILITY)
-            and config.get("experiment", {}).get("parent_optimizer") == "preserve")
+            and config.get("experiment", {}).get("parent_optimizer") == "preserve"
+            and not extends_parent(config))
 
 
 def inherited_model(model, parent, extension=_EXTENSIONS["attack_preview_v1"]):

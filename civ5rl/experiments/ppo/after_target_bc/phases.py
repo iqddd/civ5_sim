@@ -42,6 +42,10 @@ if TYPE_CHECKING:
 PILOT_ENEMY_TRACE_GRADIENT_INTERVAL = 16
 
 
+class FirstRolloutMismatch(ValueError):
+    """Keep the saved rollout as a pending, pre-Adam boundary."""
+
+
 def _step_collect_phase(
     session: PpoSession,
     collector: Collector,
@@ -202,26 +206,47 @@ def _step_ppo_phase(
         if trace_rates:
             before = check_counters(session.optimizer, state)
         labeling = None
+        after_replay = None
         if config["experiment"].get("teacher"):
             from civ5rl.experiments.fresh_c2.teacher import attach_targets
 
-            if state["rollouts"] == 1 and config["experiment"].get("pilot_reference_rollout"):
+            reference = config["experiment"].get("pilot_reference_rollout")
+            if state["rollouts"] == 1 and reference:
                 evidence = read_json(out / "first-rollout-comparison.json")
                 counts = state["rollout_summary"]
-                same_scenarios = evidence["control_games"] == evidence["candidate_games"] == evidence["identical_scenarios"] == 148
+                strict = reference.get("strict", False)
+                expected_games = reference.get("episodes", 148)
+                expected_decisions = reference.get("decisions", 21119)
+                expected_free = reference.get("free_decisions", 17559)
+                same_scenarios = (evidence["control_games"] == evidence["candidate_games"]
+                                  == evidence["identical_scenarios"] == expected_games)
                 matched = (
-                    same_scenarios and evidence["identical"] == 148 and counts["decisions"] == 21119
-                    and counts["free_decisions"] == 17559
+                    same_scenarios and evidence["identical"] == expected_games
+                    and counts["decisions"] == expected_decisions and counts["free_decisions"] == expected_free
+                    and (not strict or (evidence["same_order"] and evidence["control_decisions"] == expected_decisions
+                                        and evidence["control_free_decisions"] == expected_free))
+                    and evidence["max_total_variation_identical_games"] is not None
                     and evidence["max_total_variation_identical_games"] <= config["numerics"]["replay_max_total_variation"]
                 )
+                if strict and not matched and config["experiment"]["teacher"].get("allow_historical_reference"):
+                    raise ValueError("Strict archival comparison cannot authorize a historical-reference run")
                 role = "matched_control" if matched else "historical_reference"
-                write_json(out / "first-rollout-comparison.json", {**evidence, "reference_role": role,
+                details = {**evidence, "reference_role": "pending_replay" if strict else role,
                            "decisions": counts["decisions"], "free_decisions": counts["free_decisions"],
-                           "spatial_batch_size": policy.spatial_batch_size})
-                if not same_scenarios or (not matched and not config["experiment"]["teacher"].get("allow_historical_reference")):
+                           "spatial_batch_size": policy.spatial_batch_size}
+                write_json(out / "first-rollout-comparison.json", details)
+                if strict:
+                    def after_replay(replay):
+                        write_json(out / "first-rollout-comparison.json", {
+                            **details, "reference_role": role, "behavior_replay": replay,
+                            "adam_before": state["origin_Adam_counter"] + state["optimizer_steps"],
+                        })
+                        if not matched:
+                            raise FirstRolloutMismatch("First live collection differs from the registered control")
+                elif not same_scenarios or (not matched and not config["experiment"]["teacher"].get("allow_historical_reference")):
                     write_json(out / "status.json", {"status": "paused", "reason": "first_rollout_mismatch"})
                     raise ValueError("First student collection differs from the registered control")
-                print(f"First-rollout comparison: {evidence['identical']}/148; {role}", flush=True)
+                print(f"First-rollout comparison: {evidence['identical']}/{expected_games}; {role}", flush=True)
             monitor.mark("teacher_labeling", rollout=state["rollouts"])
             labeling = attach_targets(session, episodes, RolloutBoundary.from_state(state).rollout_path(out))
             settings = config["experiment"]["teacher"]
@@ -238,6 +263,7 @@ def _step_ppo_phase(
             ),
             backend=partial(
                 BatchedBackend, pinned_replay=True, consume_encoded=True,
+                after_replay=after_replay,
                 enemy_trace_gradient_interval=(
                     PILOT_ENEMY_TRACE_GRADIENT_INTERVAL if config["experiment"].get("pilot_only") else 0
                 ),

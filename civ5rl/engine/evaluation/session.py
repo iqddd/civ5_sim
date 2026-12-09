@@ -99,6 +99,7 @@ def evaluation_policy_identity(checkpoint):
     fingerprint = policy_hash(saved["model"])
     # F2 v1 and v2 have identical tensor layouts but different forward scales.
     versioned = (PolicyVariant.C2_FRAME, PolicyVariant.C2_FRAME_RESET, PolicyVariant.C2_FRAME_MAP, PolicyVariant.C2_FRAME_MAP_RESET,
+                 PolicyVariant.C2_FRAME_HALF_TURN_RESET, PolicyVariant.CURRENT_VISIBILITY_HALF_TURN_RESET,
                  PolicyVariant.MAP_POOL_V2, PolicyVariant.CELL_MEMORY, PolicyVariant.CELL_MEMORY_HALF_TURN,
                  PolicyVariant.MAP_HISTORY, PolicyVariant.MAP_HISTORY_OFF,
                  PolicyVariant.MOVE_REVEAL, PolicyVariant.MOVE_REVEAL_ERASED, PolicyVariant.PUBLIC_FRAME_GRU,
@@ -112,6 +113,8 @@ def evaluation_policy_identity(checkpoint):
         semantics["gru_mode"] = "reset" if saved["variant"] == PolicyVariant.CURRENT_VISIBILITY_RESET else "carry"
     if saved["variant"] == PolicyVariant.C2_FRAME_RESET:
         semantics["gru_mode"] = "reset"
+    if saved["variant"] in (PolicyVariant.C2_FRAME_HALF_TURN_RESET, PolicyVariant.CURRENT_VISIBILITY_HALF_TURN_RESET):
+        semantics["gru_mode"] = "half_turn_reset"
     if saved["variant"] == PolicyVariant.LEARNED_SCOUT:
         scout = saved["scout"]
         semantics = {"variant": saved["variant"], "decode_version": scout.get("decode_version", 1), "carry": scout["carry"],

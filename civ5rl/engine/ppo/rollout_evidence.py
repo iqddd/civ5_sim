@@ -15,6 +15,8 @@ def first_rollout_comparison(out, experiment):
         games = {}
         for episode in episodes:
             spec = episode["spec"]
+            if spec["episode_id"] in games:
+                raise ValueError("Duplicated episode in first rollout")
             games[spec["episode_id"]] = digest([spec, episode["joint_commands"], episode["result"]["winner"]])
         first = experiment["start_episode"]
         if not games or sorted(games) != list(range(first, first + len(games))):
@@ -29,6 +31,9 @@ def first_rollout_comparison(out, experiment):
     result = dict(control_games=len(expected), candidate_games=len(actual), paired=len(paired),
                   identical=len(paired) - len(mismatches), mismatches=mismatches,
                   control_sha256=reference["sha256"], candidate_sha256=file_sha256(candidate))
+    result["same_order"] = list(expected) == list(actual)
+    result["control_decisions"] = sum(len(e["chosen"]) for e in original)
+    result["control_free_decisions"] = sum(len(a) > 1 for e in original for a in e["actions"])
     if experiment.get("teacher"):
         from itertools import zip_longest
         import numpy as np
@@ -47,7 +52,19 @@ def first_rollout_comparison(out, experiment):
             same_scenarios += same_spec
             if number not in different:
                 if game["actions"] != ref["actions"]:
-                    raise ValueError(f"Different legal orders on identical histories in episode {number}")
+                    if not reference.get("strict"):
+                        raise ValueError(f"Different legal orders on identical histories in episode {number}")
+                    step = next((i for i, (p, q) in enumerate(zip(ref["actions"], game["actions"]))
+                                 if p != q), min(len(ref["actions"]), len(game["actions"])))
+                    divergences[number] = {"same_spec": same_spec, "first_legal_order_difference": step}
+                    result["identical"] -= 1
+                    result["mismatches"].append(number)
+                    continue
+                if reference.get("strict") and game["chosen"] != ref["chosen"]:
+                    divergences[number] = {"same_spec": same_spec, "chosen_index_mismatch": True}
+                    result["identical"] -= 1
+                    result["mismatches"].append(number)
+                    continue
                 for p, q in zip(game["old_log_probs"], ref["old_log_probs"], strict=True):
                     p, q = np.exp(p, dtype=np.float64), np.exp(q, dtype=np.float64)
                     tv = float(np.abs(p / p.sum() - q / q.sum()).sum() / 2)

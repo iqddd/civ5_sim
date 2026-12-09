@@ -347,6 +347,20 @@ def stage_inputs(
         names.append(experiment["teacher"]["checkpoint"])
         if experiment.get("pilot_reference_rollout"):
             names.append(experiment["pilot_reference_rollout"]["path"])
+    if stock := experiment.get("stock_teacher_inputs"):
+        control = PurePosixPath(stock["control_run"])
+        names.append(str(control / stock["control_checkpoint"]))
+        if experiment.get("stock_teacher_pilot"):
+            names.extend(str(control / name) for name in (
+                "run.json", "state.json", "manifest.json", "rollouts/latest.json", "rollouts/latest.pt",
+            ))
+        else:
+            from civ5rl.experiments.fresh_c2.stock_teacher_prefixes import sources
+
+            names.extend((stock["masked_teacher"]["checkpoint"], stock["held_manifest"], stock["held_evaluations"]))
+            names.extend(str(control / name) for name in ("run.json", "manifest.json", "resolved-config.json",
+                                                         *stock["archive_evaluations"]))
+            names.extend(path.relative_to(root).as_posix() for _, path in sources(stock))
     if experiment.get("parent_prefix_rollout"):
         names.append(experiment["parent_prefix_rollout"])
     elif experiment.get("fresh_c2_arm"):
