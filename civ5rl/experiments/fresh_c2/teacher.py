@@ -12,6 +12,7 @@ from civ5rl.core.agent import RLAgent
 from civ5rl.core.context import context_from_spec
 from civ5rl.core.model import batch_inputs
 from civ5rl.core.observation import ObservationEncoder, public_decision_actions
+from civ5rl.core.schema import TILE
 from civ5rl.core.variants import PolicyVariant
 from civ5rl.engine.ppo.encoding import encode_episode
 from civ5rl.provenance.common import ROOT, atomic_output, file_sha256, write_json
@@ -165,12 +166,21 @@ def check_labels(model, episodes, rows, device):
     """Compare batched labels against independent public encodings of both sides."""
     examples = {}
     for episode, labels in zip(episodes, rows, strict=True):
-        examples.setdefault(episode["spec"]["learner_side"], (episode, labels))
+        side = episode["spec"]["learner_side"]
+        if side in examples:
+            continue
+        frames, orders = replay_episode(episode, model.variant)
+        forced = sum(len(at_step) == 1 for at_step in orders)
+        contacts = sum(bool(frame.cells[:, TILE["contact_count"]].any()) for frame in frames)
+        if model.variant != PolicyVariant.CURRENT_VISIBILITY and not (forced and contacts):
+            continue
+        examples[side] = (episode, labels, frames, orders, forced, contacts)
+        if len(examples) == 2:
+            break
     if set(examples) != {0, 1}:
         raise ValueError("Teacher-label check requires both learner sides")
     evidence = {}
-    for side, (episode, labels) in examples.items():
-        frames, orders = replay_episode(episode, model.variant)
+    for side, (episode, labels, frames, orders, forced, contacts) in examples.items():
         packed = batch_inputs(frames, device, compact_units=model.attention_backend == "compact_fp32")
         logits = model.forward_sequences(packed, [len(frames)], compute_value=False)[0]
         logp = logits.float().masked_fill(~packed["action_mask"], -torch.inf).log_softmax(-1).cpu().numpy()
@@ -180,7 +190,7 @@ def check_labels(model, episodes, rows, device):
             np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=2e-5)
             max_error = max(max_error, float(np.max(np.abs(actual - expected))))
         evidence[str(side)] = {"episode": episode["spec"]["episode_id"], "decisions": len(frames),
-                               "forced": sum(len(orders_at_step) == 1 for orders_at_step in orders),
+                               "forced": forced, "scouting_history_frames": contacts,
                                "max_logp_error": max_error}
     return evidence
 

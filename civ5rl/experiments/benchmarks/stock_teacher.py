@@ -36,7 +36,7 @@ def _nvml(out, warm):
     return result
 
 
-def _measure_stage(config, plan, out, device, runtime_path, limit):
+def _measure_stage(config, plan, out, device, runtime_path, limit, *, controlling_out=None):
     path = out / "pilot-cycles.json"
     if path.exists() and read_json(path).get("finished"):
         return read_json(path)
@@ -99,7 +99,6 @@ def _measure_stage(config, plan, out, device, runtime_path, limit):
         write_json(path, {"cycles": cycles, "warm_rollouts": [r["rollout"] for r in warm], "top_kernels": trace})
         return done
 
-    (out / "pause.request").unlink(missing_ok=True)
     write_json(out / "status.json", {"status": "training"})
     callback_handler.register_start_callback(compilation)
     try:
@@ -107,11 +106,13 @@ def _measure_stage(config, plan, out, device, runtime_path, limit):
               patch.object(parallel, "_serve", measured_inference_service),
               patch.object(training, "_commit_ppo_rollout", commit),
               patch.object(BatchedBackend, "backward_minibatch", backward)):
-            training.train(config, plan, out, device, runtime_path, old["rollouts"] + limit)
+            training.train(config, plan, out, device, runtime_path, old["rollouts"] + limit,
+                           controlling_out=controlling_out)
     finally:
         callback_handler.remove_start_callback(compilation)
     elapsed = sum(r["seconds"] for r in warm)
-    result = {"finished": True, "cycles": cycles, "warm_rollouts": [r["rollout"] for r in warm],
+    finished = bool(trace) or read_json(out / "status.json").get("reason") == "max_updates"
+    result = {"finished": finished, "cycles": cycles, "warm_rollouts": [r["rollout"] for r in warm],
               "top_kernels": trace, "passed": len(warm) == 3 and bool(trace),
               "decisions_s": sum(r["decisions"] for r in warm) / elapsed if elapsed > 0 else None,
               "nvml": _nvml(out, {r["rollout"]: r["session"] for r in warm})}
@@ -122,7 +123,10 @@ def _measure_stage(config, plan, out, device, runtime_path, limit):
 def measure(config, plan, out, expanded, child_plan, child, device, runtime_path, max_updates):
     limit = max_updates or 12
     c2 = _measure_stage(config, plan, out, device, runtime_path, limit)
-    c2pa = _measure_stage(expanded, child_plan, child, device, runtime_path, limit)
+    if not c2["finished"]:
+        return
+    (out / "pause.request").unlink(missing_ok=True)  # Only the completed timing trace requests this pause.
+    c2pa = _measure_stage(expanded, child_plan, child, device, runtime_path, limit, controlling_out=out)
     budgets = {k: (n * 2**20 / r["decisions_s"] if r["passed"] else None)
                for k, n, r in (("c2", 2, c2), ("c2pa", 6, c2pa))}
     result = {"c2": c2, "c2pa": c2pa, "projected_training_seconds_debug_gpu": budgets}
