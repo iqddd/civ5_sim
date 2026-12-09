@@ -13,6 +13,8 @@ from pathlib import Path
 import numpy as np
 
 from civ5rl.engine.evaluation.storage import readable_evaluations
+from civ5rl.engine.audit.stock_teacher import indexed_outcomes as stock_teacher_outcomes
+from civ5rl.engine.audit.stock_teacher import is_stock_teacher, verify_schedule as verify_stock_teacher_schedule
 from civ5rl.protocols.ppo.rules import ADAPTIVE_KL
 from civ5rl.provenance.lock import RunLock
 from civ5rl.engine.runtime.control import target_bc_evaluation_due
@@ -969,7 +971,7 @@ def _passport_check(directory, config):
     }
 
 
-def _evaluation_check(directory, evaluations, adaptive_points=None):
+def _evaluation_check(directory, evaluations, adaptive_points=None, *, check_stock_teacher_cases=False):
     results = []
     summaries = {}
     development_dirs = set()
@@ -986,6 +988,9 @@ def _evaluation_check(directory, evaluations, adaptive_points=None):
         summary = {key: entry["summary"][key] for key in ("matches", "W", "D", "L")}
         if summaries.setdefault(entry["directory"], summary) != summary:
             raise ValueError(f"Saved summaries disagree: {entry['directory']}")
+    indexed = stock_teacher_outcomes(directory) if check_stock_teacher_cases else {}
+    if indexed.keys() - summaries.keys():
+        raise ValueError("Unregistered stock-teacher evaluation directory")
     for relative, summary in summaries.items():
         path = (directory / relative).resolve()
         if not path.is_relative_to(directory.resolve()):
@@ -993,6 +998,11 @@ def _evaluation_check(directory, evaluations, adaptive_points=None):
         rows = load_eval_rows(path, summary["matches"])
         if relative in development_dirs and {row.case["case_hash"] for row in rows.values()} != case_hashes:
             raise ValueError(f"CPv2 evaluation cases differ from Development-512: {path}")
+        if relative in indexed:
+            actual = {row.case["case_hash"]: [row.case["learner_side"], row.case["army_size"], row.outcome]
+                      for row in rows.values()}
+            if len(actual) != len(rows) or actual != indexed[relative]:
+                raise ValueError(f"Stock-teacher casewise outcomes differ from saved matches: {path}")
         counts = eval_wdl_summary(rows)
         if any(counts[k] != summary[k] for k in ("W", "D", "L")):
             raise ValueError(f"W/D/L differs: {path}")
@@ -1033,8 +1043,11 @@ def _cold_start_schedule(config, state, evaluations):
             "scheduled": len(required), "scope": "fixed_checkpoints"}
 
 
-def _audit_scheduling(sections, kind, supported_bc, config, state, evals_dict):
-    if kind == "rl01.ppo_after_target_bc" and config["experiment"].get("initial_value") == "random":
+def _audit_scheduling(sections, directory, kind, supported_bc, config, state, evals_dict):
+    if kind == "rl01.ppo_after_target_bc" and is_stock_teacher(config):
+        _audit_section(sections, "scheduled_evaluations",
+                       partial(verify_stock_teacher_schedule, directory, config, state, evals_dict))
+    elif kind == "rl01.ppo_after_target_bc" and config["experiment"].get("initial_value") == "random":
         _audit_section(sections, "scheduled_evaluations",
                        partial(_cold_start_schedule, config, state, evals_dict), None)
     elif kind == "rl01.ppo_after_target_bc":
@@ -1205,23 +1218,25 @@ def _audit_stable(directory):
         status = "passed" if all(section["status"] == "passed" for section in sections.values()) else "failed"
         return {"status": status, "sections": sections}
     adaptive_points = state.get("three_opponent_points") if config.get("experiment", {}).get("early_gain_rule") else None
+    stock_teacher = kind == "rl01.ppo_after_target_bc" and is_stock_teacher(config)
     _audit_section(
         sections,
         "evaluation_completeness_wdl",
-        partial(_evaluation_check, directory, entries, adaptive_points),
+        partial(_evaluation_check, directory, entries, adaptive_points, check_stock_teacher_cases=stock_teacher),
         None if entries or adaptive_points else "No recognized saved evaluation directory references",
     )
-    _audit_scheduling(sections, kind, supported_bc, config, state, evaluations)
-    _audit_section(
-        sections,
-        "confirmation_bootstrap",
-        partial(_confirmation_check, directory, state, confirmation, config),
-        None
-        if {"baseline", "candidate"} <= confirmation.keys()
-        or "additional" in confirmation
-        or confirmation.get("status") in SKIPPED_CONFIRMATION
-        else "No recognized paired confirmation; special historical analyses are not covered",
-    )
+    _audit_scheduling(sections, directory, kind, supported_bc, config, state, evaluations)
+    if not stock_teacher:
+        _audit_section(
+            sections,
+            "confirmation_bootstrap",
+            partial(_confirmation_check, directory, state, confirmation, config),
+            None
+            if {"baseline", "candidate"} <= confirmation.keys()
+            or "additional" in confirmation
+            or confirmation.get("status") in SKIPPED_CONFIRMATION
+            else "No recognized paired confirmation; special historical analyses are not covered",
+        )
     revisions = sorted((directory / "source-revisions").glob("host-*/revision.json"))
     if revisions:
         _audit_section(sections, "host_resume_revisions", partial(_host_resume_check, directory, revisions))
