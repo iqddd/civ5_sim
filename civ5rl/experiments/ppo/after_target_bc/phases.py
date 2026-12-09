@@ -242,6 +242,10 @@ def _step_ppo_phase(
                             "adam_before": state["origin_Adam_counter"] + state["optimizer_steps"],
                         })
                         if not matched:
+                            from civ5rl.experiments.fresh_c2.first_rollout_diagnostics import reconstruct_prefixes
+
+                            with isolated_rng(shuffle):
+                                reconstruct_prefixes(config, out, evidence)
                             raise FirstRolloutMismatch("First live collection differs from the registered control")
                 elif not same_scenarios or (not matched and not config["experiment"]["teacher"].get("allow_historical_reference")):
                     write_json(out / "status.json", {"status": "paused", "reason": "first_rollout_mismatch"})
