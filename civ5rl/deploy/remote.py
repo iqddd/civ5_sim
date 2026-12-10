@@ -432,7 +432,12 @@ def stage_inputs(
     ):
         names.append("artifacts/rl/corpus/manifest.json")
         names.extend(_open_maps(_read(root / "artifacts/rl/corpus/manifest.json")))
-    if cfg.get("kind") in ("rl01.frozen_critic_probe", "rl01.position_value"):
+    if cfg.get("kind") == "rl01.r50_value_of_scouting":
+        from civ5rl.experiments.architecture_probes.scouting_value_inputs import inputs
+
+        plan, _, _ = inputs(root, cfg)
+        names.extend(plan["files"])
+    elif cfg.get("kind") in ("rl01.frozen_critic_probe", "rl01.position_value"):
         names.extend(entry["path"] for entry in _read(root / manifest)["base"]["maps"] if entry["split"] == "train")
     elif not fresh and not memory_probe and cfg.get("kind") not in {
         "rl01.temperature_turn_diagnostic", "rl01.learned_scouting", "rl01.learned_contacts", "rl01.contact_presence",

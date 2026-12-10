@@ -33,6 +33,7 @@ CAPABILITIES = {
     "rl01.memory_capacity": {"run", "resume"},
     "rl01.position_value": {"run", "resume"},
     "rl01.frozen_critic_probe": {"run", "resume"},
+    "rl01.r50_value_of_scouting": {"run", "resume"},
     "rl01.rollout_comparison_collection": {"run", "tune", "resume"},
     "rl01.rollout_comparison": {"run", "resume"},
     "rl01.turn_comparison_fit": {"run", "resume"},
@@ -47,9 +48,11 @@ CAPABILITIES = {
 }
 
 COMPARISON_AUDIT_KINDS = {"rl01.contact_ranker", "rl01.temperature_turn_diagnostic", "rl01.frozen_critic_probe",
+                         "rl01.r50_value_of_scouting",
                          "rl01.position_value", "rl01.memory_capacity", "rl01.learned_contacts", "rl01.contact_presence"}
 
 CONTACT_FIT_KINDS = {"rl01.learned_contacts", "rl01.contact_presence"}
+EXECUTION_PROGRESS_KINDS = CONTACT_FIT_KINDS | {"rl01.r50_value_of_scouting"}
 
 SYNC_MAX_ENTRIES = 100000
 SYNC_MAX_MIB = 16384
@@ -624,7 +627,7 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
         if mode == "profile" and not deployment.get("tuning_rollout"):
             raise ValueError("Profiling requires one explicit case carrier PT via --extra-input")
         local_output_path = Path(deployment["local_output"])
-        progress_files = ("execution.json",) if deployment["kind"] in CONTACT_FIT_KINDS else (
+        progress_files = ("execution.json",) if deployment["kind"] in EXECUTION_PROGRESS_KINDS else (
             "state.json", "collection.json", "run.json")
         local_has_progress = any(
             (local_output_path / name).exists()
@@ -928,7 +931,7 @@ def pull(directory, *, delete_instance=False, transport=None):
                     from civ5rl.engine.evaluation.storage import archive_evaluations
 
                     archive_evaluations(destination)
-            progress_files = ("execution.json",) if deployment["kind"] in CONTACT_FIT_KINDS else (
+            progress_files = ("execution.json",) if deployment["kind"] in EXECUTION_PROGRESS_KINDS else (
                 "state.json", "collection.json", "run.json")
             deployment["run_started"] = any((destination / name).is_file() for name in progress_files)
 

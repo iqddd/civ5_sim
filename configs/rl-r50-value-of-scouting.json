@@ -1,0 +1,30 @@
+{
+  "kind": "rl01.r50_value_of_scouting",
+  "output": "artifacts/rl/r50-value-of-scouting",
+  "seed": 20261103,
+  "parent": "artifacts/rl/fresh-b-r464-teacher-pair/teacher-on/checkpoints/update-0050.pt",
+  "parent_sha256": "6c652a7011894eca8513d0e7a7a797f7abb48a2853660be633fd6d6b86f6ddb3",
+  "parent_policy_hash": "0aa9035baccc82be2599b927fb9f6356d03f9b2c3ffbaaafb7ceb482b5e08a2a",
+  "target_manifest": "artifacts/rl/fresh-b-r464-teacher-pair/teacher-on/manifest.json",
+  "flanks": {
+    "directory": "artifacts/rl/fresh-b-r464-teacher-pair/derived/paired-flank-signal",
+    "selection": "artifacts/rl/m6-flank-queue/readout-manifest.json",
+    "selection_sha256": "fa056ec18380b75ccf87853a89a7ef41e42027a45d6cf706b53656179d91c55a",
+    "branch_plan_sha256": "effb10414a00705ec4d5096b613619b981b63373e3c0e48e8402e09d5cc5d5df",
+    "reader_sha256": "89a0d327f970d8b6d4a1b3f47966d158e3ee81a4d74b7d46827cba2e9635e434"
+  },
+  "development": {
+    "run": "artifacts/rl/fresh-b-r464-teacher-pair/teacher-on",
+    "manifest_sha256": "6de307c4329da4cc8be13bce99e4fb4cf8ea338a86d7eaaf99a9bc26b37e5ba0",
+    "series_sha256": "4ceff7c9386def84984607704af91c18c1697f88fc99179f7a33ba736cac25a2",
+    "storage_manifest_sha256": "081ad6a80e6147c54abb11e64774ff65fa007901e1dfdbdf2154163b22957323"
+  },
+  "open_worlds": {
+    "run": "artifacts/rl/fresh-b-r464-teacher-pair/derived/r50-r99-open-worlds",
+    "cases": "artifacts/preparations/m6-turn-record/cases.json",
+    "cases_sha256": "ede494671eafe32d54ff1359fb181ce9623eb65b48247751d365ca35a4a0968f",
+    "protocol_sha256": "453615d10ba6d0601a22a0fd9268d772d702d3621efe60f89e9d6276e0d7709d",
+    "series_sha256": "45d12c147f0d29d869b1284e82bdddbc5633c2c71e318e7715e11f62037c2db2",
+    "input_inventory_sha256": "ddda9860d8180348a99b81a460d90ad4e8091ceb3ebbac738c152d39d3ecaba7"
+  }
+}

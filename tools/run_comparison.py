@@ -101,6 +101,10 @@ def _report(parser, args, config, kind):
         parser.error("report reads existing artifacts and takes no runtime options")
     if args.history_microbatch is not None or args.compile is not None:
         parser.error("report reads existing artifacts and takes no training options")
+    if kind == "rl01.r50_value_of_scouting":
+        from civ5rl.reporting.reports.probes.scouting_value import report
+
+        return report((args.out or ROOT / config["output"]).resolve())
     modules = {
         "rl01.action_value": "action_value",
         "rl01.rollout_comparison": "rollout",
@@ -139,6 +143,20 @@ def main():
         return compare(config, args.out or ROOT / config["output"], flanks=args.phase == "evaluate")
     if args.phase == "report":
         return _report(parser, args, config, kind)
+    if kind == "rl01.r50_value_of_scouting":
+        from civ5rl.experiments.architecture_probes.scouting_value import run
+        from civ5rl.provenance.execution import execution_session
+
+        if args.phase not in ("prepare", "precheck", "resume"):
+            parser.error("R50 scouting value supports prepare, precheck, resume and report")
+        if (args.runtime_config or any(getattr(args, name) is not None for name in RUNTIME_FLAGS)
+                or args.history_microbatch is not None or args.compile is not None):
+            parser.error("R50 scouting value uses the fixed experiment configuration")
+        if args.phase == "precheck":
+            _check_output(parser, args, config)
+        out = (args.out or ROOT / config["output"]).resolve()
+        execution_session(out, args.phase)
+        return run(args.phase, config, out)
     if kind in {"rl01.learned_contacts", "rl01.contact_presence"}:
         from civ5rl.config import load_config
         if kind == "rl01.contact_presence":

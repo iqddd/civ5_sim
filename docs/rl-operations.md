@@ -110,6 +110,15 @@ python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --evaluation
 
 Пара R464 использует `configs/rl-fresh-b-r464-teacher-pair.json` и отдельный `-pilot.json` для одной прогретой итерации каждого плеча без Dev. На Vast используйте `package`, `launch --mode run --transport rclone-drive --evaluation-device cuda` и `pull --transport rclone-drive`. В полном запуске после общей границы `critic-ready` можно возобновить только выбранное плечо через `resume --arm teacher-on` или `resume --arm teacher-off`. Для продолжения после исчерпания общего бюджета критика используйте `extend-budget --phase critic` с причиной и добавляемыми секундами, затем обычный `resume`. Учебные обновления и ETA находятся по каталогам плеч, общий итог — в `paired.json`. Чтобы получить смету измеренных фаз, перед упаковкой задайте фактический тариф в `experiment.r464_tariff_usd_hour`. Additional не запускается. Оценочные архивы полного запуска готовятся на сервере после аудита.
 
+Для двух проб замороженной R50 используйте `configs/rl-r50-value-of-scouting.json`. Команда
+`run_comparison.py prepare` фиксирует хеши входов, а `precheck --out OUT` проверяет одну
+пару префиксов, восстановление ветви и по одному архивному реплею из каждого корпуса.
+Для полного прогона на отладочном Vast используйте `package`, `launch --mode run --transport rclone-drive`
+и `pull --transport rclone-drive --delete-instance`. При прерывании продолжайте через
+`launch --mode resume`. Проверенные ветви и признаки реплеев переиспользуются.
+В `phases.json` видны время и состояние обеих частей, в `summary.json` — парные оценки.
+Команда `run_comparison.py report` заново формирует сводку из локальных результатов.
+
 #### Пилот CPv2
 
 Для пилота используйте отдельные CONFIG, DEPLOYMENT и выходной каталог. Здесь PILOT_CONFIG — `configs/rl-ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts-pilot.json`, а PILOT_RUN — локальный каталог результатов, заданный конфигом.
