@@ -5,6 +5,12 @@
   "preferred_machine_id": 154209,
   "processors": [
     {
+      "name": "AMD EPYC 7663 56-Core Processor",
+      "single_thread": 2508,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+EPYC+7663+56-Core&id=5827",
+      "provenance": "PassMark Single Thread, 2026-12-09"
+    },
+    {
       "name": "AMD Ryzen 5 5600X 6-Core Processor",
       "single_thread": 3366,
       "source": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+Ryzen+5+5600X&id=3859",
