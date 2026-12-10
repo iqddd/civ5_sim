@@ -32,6 +32,7 @@ def _parser():
         "--config", type=Path, default=Path("configs/rl-c2p-rollout-comparison.json")
     )
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--game", type=Path, help="Game assets for independent R50 readout worlds")
     parser.add_argument(
         "--history-microbatch",
         type=int,
@@ -135,6 +136,35 @@ def main():
     started = perf_counter()
     config = json.loads(args.config.read_text(encoding="utf-8"))
     kind = config.get("kind")
+    if kind == "rl01.r50_action_readout":
+        from civ5rl.provenance.execution import execution_session
+
+        if args.phase not in ("prepare", "precheck", "train", "evaluate", "resume", "report"):
+            parser.error("R50 action readout supports prepare, precheck, train, evaluate, resume and report")
+        if args.game is not None and args.phase != "prepare":
+            parser.error("--game applies only to initial preparation")
+        if (args.runtime_config or any(getattr(args, name) is not None for name in RUNTIME_FLAGS)
+                or args.history_microbatch is not None or args.compile is not None):
+            parser.error("R50 action readout uses its fixed experiment configuration")
+        if args.phase == "precheck":
+            _check_output(parser, args, config)
+        out = (args.out or ROOT / config["output"]).resolve()
+        if args.phase == "prepare":
+            from civ5rl.experiments.architecture_probes.action_readout_worlds import prepare_panel
+
+            if args.game is None:
+                parser.error("R50 action readout prepare requires --game")
+            return prepare_panel(config, args.game)
+        if args.phase == "report":
+            from civ5rl.reporting.reports.probes.action_readout import report
+
+            return report(out)
+        from civ5rl.experiments.architecture_probes.action_readout import run
+
+        execution_session(out, args.phase)
+        return run(config, out, smoke=args.phase == "precheck", phase=args.phase)
+    if args.game is not None:
+        parser.error("--game is supported only by R50 action readout prepare")
     if kind == "rl01.fresh_c2_ppo_comparison":
         from civ5rl.experiments.fresh_c2.comparison import compare
 

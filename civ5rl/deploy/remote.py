@@ -432,7 +432,12 @@ def stage_inputs(
     ):
         names.append("artifacts/rl/corpus/manifest.json")
         names.extend(_open_maps(_read(root / "artifacts/rl/corpus/manifest.json")))
-    if cfg.get("kind") == "rl01.r50_value_of_scouting":
+    if cfg.get("kind") == "rl01.r50_action_readout":
+        from civ5rl.experiments.architecture_probes.action_readout_inputs import sources
+
+        hashes, _, _, _ = sources(root, cfg)
+        names.extend(hashes)
+    elif cfg.get("kind") == "rl01.r50_value_of_scouting":
         from civ5rl.experiments.architecture_probes.scouting_value_inputs import inputs
 
         plan, _, _ = inputs(root, cfg)

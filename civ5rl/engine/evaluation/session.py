@@ -126,6 +126,11 @@ def evaluation_policy_identity(checkpoint):
                                            "threshold": contact["threshold"], "supported": contact["supported"]}
             if semantics["decode_version"] == 3:
                 semantics["contact_memory"]["attributes"] = policy_hash(contact["attributes"])
+    if readout := saved.get("action_readout"):
+        semantics["action_readout"] = {
+            "mode": readout["mode"], "rms": list(readout["rms"]), "gate": readout["gate"],
+            "weights": policy_hash(readout["weights"]),
+        }
     identity = fingerprint, semantics
     if session is not None:
         session.checkpoint_hashes[key] = identity

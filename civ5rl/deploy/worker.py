@@ -114,6 +114,19 @@ def main(argv=None, *, root=ROOT):
         revision = record_host_resume(output, args.host_resume_id, args.host_resume_reason)
         print(json.dumps({"host_resume": revision}), flush=True)
 
+    if kind == "rl01.r50_action_readout":
+        if not (output / "machine.json").exists():
+            _write(output / "machine.json", {"hardware": hardware()})
+        for phase in ("train", "evaluate"):
+            code = subprocess.run([sys.executable, "-u", "tools/run_comparison.py", phase, "--config",
+                                   args.config], cwd=root, check=False).returncode
+            if code:
+                return code
+        if args.final_run_bundle:
+            from civ5rl.deploy.final_run import publish_final_run
+
+            publish_final_run(output, args.transfer_dir, args.transfer_token)
+        return 0
     if kind in {"rl01.frozen_critic_probe", "rl01.position_value", "rl01.memory_capacity", "rl01.r50_value_of_scouting"}:
         if not (output / "machine.json").exists():
             _write(output / "machine.json", {"hardware": hardware()})

@@ -51,6 +51,12 @@ class RLAgent(ActionSelection):
         checkpoint = torch.load(path, map_location=device, weights_only=False)
         policy = Policy(PolicyVariant(checkpoint["variant"])).to(device)
         policy.load_state_dict(checkpoint["model"])
+        if readout := checkpoint.get("action_readout"):
+            from civ5rl.core.action_readout import ActionReadout
+
+            if policy.variant != PolicyVariant.CURRENT_VISIBILITY:
+                raise ValueError("Action readout requires the frozen C2PA current-visibility actor")
+            policy.action_readout = ActionReadout.from_record(readout).to(device)
         if policy.variant == PolicyVariant.LEARNED_SCOUT:
             from civ5rl.core.scouting import ScoutReader
 

@@ -119,6 +119,15 @@ python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --evaluation
 В `phases.json` видны время и состояние обеих частей, в `summary.json` — парные оценки.
 Команда `run_comparison.py report` заново формирует сводку из локальных результатов.
 
+Для [обучаемой поправки R50](../configs/rl-r50-action-readout.json) создайте единый
+манифест новых оценочных миров через `run_comparison.py prepare --config CONFIG --game GAME_DIRECTORY`.
+`precheck --out OUT` проверяет короткую разметку и сохранение обеих голов.
+На отладочном Vast используйте `package`, `launch --mode run --transport rclone-drive`
+и `pull --transport rclone-drive --delete-instance`. На стороне воркера фазы `train` и
+`evaluate` запускаются в разных процессах. При прерывании используйте `launch --mode resume`.
+Сохранённые признаки, веса и завершённые бои переиспользуются после проверки ключей.
+Отчёт повторно формируется командой `run_comparison.py report --config CONFIG`.
+
 #### Пилот CPv2
 
 Для пилота используйте отдельные CONFIG, DEPLOYMENT и выходной каталог. Здесь PILOT_CONFIG — `configs/rl-ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts-pilot.json`, а PILOT_RUN — локальный каталог результатов, заданный конфигом.

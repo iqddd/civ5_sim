@@ -1181,6 +1181,10 @@ def _audit_stable(directory):
         from civ5rl.engine.audit.scouting_value import audit
 
         return audit(directory, comparison_plan)
+    if comparison_kind == "rl01.r50_action_readout":
+        from civ5rl.engine.audit.action_readout import audit
+
+        return audit(directory, comparison_plan)
     if comparison_kind == "rl01.frozen_critic_probe":
         from civ5rl.provenance.critic_probe import audit
 

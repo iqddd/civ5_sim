@@ -7,6 +7,7 @@ import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional as F
+from civ5rl.core.action_readout import correct_logits
 from civ5rl.core.cell_memory import CellMemoryCore
 
 from civ5rl.core.schema import (
@@ -1032,6 +1033,8 @@ class Policy(nn.Module):
         if memory_only:
             return last
         logits, value, *features = self.score_heads(batch, x, h, compute_value=compute_value, return_actions=return_actions)
+        if hasattr(self, "action_readout"):
+            logits = correct_logits(self, batch, x, context_embedding, h, logits)
         if return_actions or return_memory:
             return logits, value, last, SequenceFeatures(
                 actions=features[0] if return_actions else None,
@@ -1272,6 +1275,8 @@ class Policy(nn.Module):
             output, hidden = self.memory(recurrent_input.float(), None if hidden is None else hidden.float())
         h = output[:, 0] if sequence else output[0]
         logits, value, *features = self.score_heads(batch, x, h, compute_value=compute_value, return_actions=return_actions)
+        if hasattr(self, "action_readout"):
+            logits = correct_logits(self, batch, x, context_embedding, h, logits)
         return (logits, value, hidden, x, features[0]) if return_actions else (logits, value, hidden)
 
 

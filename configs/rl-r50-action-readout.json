@@ -1,0 +1,22 @@
+{
+  "kind": "rl01.r50_action_readout",
+  "output": "artifacts/rl/r50-action-readout",
+  "seed": 20261103,
+  "parent": "artifacts/rl/fresh-b-r464-teacher-pair/teacher-on/checkpoints/update-0050.pt",
+  "parent_sha256": "6c652a7011894eca8513d0e7a7a797f7abb48a2853660be633fd6d6b86f6ddb3",
+  "parent_policy_hash": "0aa9035baccc82be2599b927fb9f6356d03f9b2c3ffbaaafb7ceb482b5e08a2a",
+  "target_manifest": "artifacts/preparations/fresh-c2-scouting/r50-action-readout-eval/manifest.json",
+  "evaluation_preparation": "artifacts/preparations/fresh-c2-scouting/r50-action-readout-eval",
+  "case_recipe": "artifacts/rl/fresh-b-r464-teacher-pair/teacher-on/resolved-config.json",
+  "case_recipe_sha256": "b54d55a3dc936c3c6ba900790579f583601100cfcd67b7329119d6ee5a5d68f4",
+  "corpus": "artifacts/preparations/fresh-c2-scouting/r50-action-reader-corpus.json",
+  "corpus_sha256": "7bbc3413582374e74a00c1dbc7de86446f0713c3c57a14de7ab5028ec01d6478",
+  "teacher": {
+    "path": "artifacts/rl/ppo-m5-cpv206-clean-v1/checkpoints/update-0204.pt",
+    "sha256": "4725488744851f764fd27eee3da21e631c72c2a72493e715e8cf0ba1996dcf0a"
+  },
+  "flanks": {
+    "selection": "artifacts/rl/m6-flank-queue/readout-manifest.json",
+    "sha256": "fa056ec18380b75ccf87853a89a7ef41e42027a45d6cf706b53656179d91c55a"
+  }
+}
