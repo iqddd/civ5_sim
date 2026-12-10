@@ -227,6 +227,7 @@ class _AdaptiveKLGate(_KLGate):
     def __init__(self, *args):
         super().__init__(*args)
         self.limit = self.options["stop_kl"]
+        self.spike_threshold = self.options.get("adaptive_kl_spike_threshold", self.limit)
         limit = Decimal(str(self.limit))
         self.boundaries = tuple(float(limit - Decimal(margin)) for margin in (
             "0.0030", "0.0024", "0.0016", "0.0008",
@@ -313,7 +314,7 @@ class _AdaptiveKLGate(_KLGate):
         k3 = self.backend.last_minibatch_approx_kl
         record["minibatch_approx_kl"] = k3
         self.pending.append((minibatch, record))
-        if len(self.pending) == self.stride or k3 > self.limit or deadline_reached(deadline):
+        if len(self.pending) == self.stride or k3 > self.spike_threshold or deadline_reached(deadline):
             steps = self.metrics.steps
             count = len(self.pending)
             reason = self._verify(deadline)

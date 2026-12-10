@@ -383,7 +383,7 @@ class CachedCriticFit:
     def batches(self):
         return (len(self.labels) + self.settings.batch_size - 1) // self.settings.batch_size
 
-    def run(self, deadline, *, update_clock, publish):
+    def run(self, deadline, *, update_clock, publish, active_limit=None):
         settings = self.settings
         optimizer = self.fitter.optimizer
         optimizer.zero_grad(set_to_none=True)
@@ -396,7 +396,8 @@ class CachedCriticFit:
         try:
             while self.progress.cursor < self.batches * settings.epochs:
                 update_clock(persist=False)
-                if self.progress.fit_seconds >= settings.active_seconds or deadline_reached(deadline):
+                limit = active_limit() if active_limit is not None else settings.active_seconds
+                if self.progress.fit_seconds >= limit or deadline_reached(deadline):
                     break
                 epoch_idx, batch_idx = divmod(self.progress.cursor, self.batches)
                 first = batch_idx * settings.batch_size

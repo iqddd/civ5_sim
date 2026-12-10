@@ -102,17 +102,25 @@ def _preview_frames(episode):
     return frames
 
 
-def _prepare_batch(episodes, *, compact_units, pin, variant):
-    games = [
-        _preview_frames(episode) if variant == PolicyVariant.CURRENT_VISIBILITY
-        else replay_episode(episode, variant, student_order=True)[0]
-        for episode in episodes
-    ]
+def _prepare_batch(episodes, *, compact_units, pin, variant, native_order=False):
+    permutations = []
+    if native_order:
+        games = []
+        for episode in episodes:
+            frames, orders = replay_episode(episode, variant, student_order=False)
+            games.append(frames)
+            permutations.extend(orders)
+    else:
+        games = [
+            _preview_frames(episode) if variant == PolicyVariant.CURRENT_VISIBILITY
+            else replay_episode(episode, variant, student_order=True)[0]
+            for episode in episodes
+        ]
     frames = [frame for game in games for frame in game]
     batch = batch_inputs(frames, "cpu", compact_units=compact_units)
     if pin:
         batch = {key: value.pin_memory() for key, value in batch.items()}
-    return batch, [len(game) for game in games], [len(frame.sources) for frame in frames]
+    return batch, [len(game) for game in games], permutations if native_order else [len(frame.sources) for frame in frames]
 
 
 def _unpack_targets(rows, completed):
@@ -122,26 +130,28 @@ def _unpack_targets(rows, completed):
     values = logp.numpy()
     offset = 0
     for length in lengths:
-        rows.append([values[i, :orders[i]].copy() for i in range(offset, offset + length)])
+        rows.append([(values[i, :order] if isinstance(order, int) else values[i, order]).copy()
+                     for i in range(offset, offset + length) for order in (orders[i],)])
         offset += length
 
 
 @torch.inference_mode()
-def label_rollout(model, episodes, device, *, batch_episodes=4):
+def label_rollout(model, episodes, device, *, batch_episodes=4, native_order=False):
     rows = []
     cuda = torch.device(device).type == "cuda"
     use_keys = model.attention_backend == "compact_fp32"
     previous = None
     groups = (episodes[i:i + batch_episodes] for i in range(0, len(episodes), batch_episodes))
+    options = dict(compact_units=use_keys, pin=cuda, variant=model.variant, native_order=native_order)
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = None
         group = next(groups, None)
         if group is not None:
-            pending = pool.submit(_prepare_batch, group, compact_units=use_keys, pin=cuda, variant=model.variant)
+            pending = pool.submit(_prepare_batch, group, **options)
         while pending is not None:
             batch, lengths, orders = pending.result()
             group = next(groups, None)
-            pending = (pool.submit(_prepare_batch, group, compact_units=use_keys, pin=cuda, variant=model.variant)
+            pending = (pool.submit(_prepare_batch, group, **options)
                        if group is not None else None)
             batch = {key: value.to(device, non_blocking=cuda) for key, value in batch.items()}
             logits = model.forward_sequences(batch, lengths, compute_value=False)[0]
@@ -162,23 +172,25 @@ def label_rollout(model, episodes, device, *, batch_episodes=4):
 
 
 @torch.inference_mode()
-def check_labels(model, episodes, rows, device):
+def check_labels(model, episodes, rows, device, *, require_self_play=False):
     """Compare batched labels against independent public encodings of both sides."""
     examples = {}
     for episode, labels in zip(episodes, rows, strict=True):
         side = episode["spec"]["learner_side"]
-        if side in examples:
+        opponent = episode["spec"]["opponent"]
+        key = (side, opponent == "policy") if require_self_play else side
+        if key in examples:
             continue
         frames, orders = replay_episode(episode, model.variant)
         forced = sum(len(at_step) == 1 for at_step in orders)
         contacts = sum(bool(frame.cells[:, TILE["contact_count"]].any()) for frame in frames)
-        if model.variant != PolicyVariant.CURRENT_VISIBILITY and not (forced and contacts):
+        if model.variant != PolicyVariant.CURRENT_VISIBILITY and not (forced and (contacts or (require_self_play and opponent == "policy"))):
             continue
-        examples[side] = (episode, labels, frames, orders, forced, contacts)
-        if len(examples) == 2:
+        examples[key] = (episode, labels, frames, orders, forced, contacts)
+        if len(examples) == (4 if require_self_play else 2):
             break
-    if set(examples) != {0, 1}:
-        raise ValueError("Teacher-label check requires both learner sides")
+    if len(examples) != (4 if require_self_play else 2):
+        raise ValueError("Teacher-label check lacks required sides or self-play examples")
     evidence = {}
     for side, (episode, labels, frames, orders, forced, contacts) in examples.items():
         packed = batch_inputs(frames, device, compact_units=model.attention_backend == "compact_fp32")
@@ -189,7 +201,9 @@ def check_labels(model, episodes, rows, device):
             expected = expected[permutation]
             np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=2e-5)
             max_error = max(max_error, float(np.max(np.abs(actual - expected))))
-        evidence[str(side)] = {"episode": episode["spec"]["episode_id"], "decisions": len(frames),
+        key = f"{side[0]}/{'self-play' if side[1] else 'bot'}" if require_self_play else str(side)
+        evidence[key] = {"episode": episode["spec"]["episode_id"], "decisions": len(frames),
+                               "opponent": episode["spec"]["opponent"],
                                "forced": forced, "scouting_history_frames": contacts,
                                "max_logp_error": max_error}
     return evidence
@@ -208,15 +222,19 @@ def attach_targets(session, episodes, rollout):
     encoder = settings.get("encoder", "current_visibility")
     if encoder != "current_visibility":
         key.update(version=2, variant=str(TEACHER_VARIANTS[encoder]), encoder=encoder)
+    if experiment.get("r464_arm"):
+        key.update(public_check="both_sides_with_self_play", order="teacher_then_student_kind_unit_target")
     first_b_rollout = (experiment.get("fresh_c2_arm") == "B" or encoder == "stock") and session.state["rollouts"] == 1
     reused = saved.get("key") == key
     check = saved.get("public_replay_check") if reused else None
     if not reused or (first_b_rollout and check is None):
         with isolated_rng(session.shuffle):
             teacher = load_teacher(settings, session.device)
-            rows = saved["rows"] if reused else label_rollout(teacher, episodes, session.device)
+            order = {"native_order": True} if experiment.get("r464_arm") else {}
+            rows = saved["rows"] if reused else label_rollout(teacher, episodes, session.device, **order)
             if first_b_rollout:
-                check = check_labels(teacher, episodes, rows, session.device)
+                check = check_labels(teacher, episodes, rows, session.device,
+                                     require_self_play=bool(experiment.get("r464_arm")))
         with atomic_output(path) as tmp:
             torch.save(dict(key=key, rows=rows, **({"public_replay_check": check} if check else {})), tmp)
     else:

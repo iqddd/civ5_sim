@@ -48,6 +48,7 @@ def main(argv=None, *, root=ROOT):
     parser.add_argument("--tuning-dir")
     parser.add_argument("--tune-workers", action="store_true")
     parser.add_argument("--runtime-config")
+    parser.add_argument("--arm", choices=("teacher-on", "teacher-off"))
     parser.add_argument("--transfer-dir")
     parser.add_argument("--transfer-token")
     parser.add_argument("--transfer-destination")
@@ -245,6 +246,8 @@ def main(argv=None, *, root=ROOT):
             command.append("--continue-after-dual-target")
         if args.diagnostic_cpv2:
             command += ["--diagnostic-cpv2", "--max-updates", "3"]
+        if args.arm:
+            command += ["--arm", args.arm]
 
     code = subprocess.run(command, cwd=root, check=False).returncode
     if (code == 0 and args.diagnostic_cpv2 and args.mode in ("run", "resume")

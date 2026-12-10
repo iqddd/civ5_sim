@@ -86,6 +86,8 @@ def check_continuation_kl(config):
 
 def require_stage2_budget(config):
     experiment = config["experiment"]
+    if experiment.get("r464_teacher_pair"):
+        return
     if experiment.get("fresh_c2_arm"):
         return  # The fresh-school runner pauses at its own R3 budget review.
     if experiment.get("embedded_r3_gate"):
@@ -280,6 +282,11 @@ def _validate_development_plan(config):
 
 def validate_profile(config):
     episode_equal, positive_draw, profile = _validate_policy_updates(config)
+    if config["experiment"].get("r464_teacher_pair"):
+        from civ5rl.protocols.ppo.r464_pair import validate
+
+        validate(config)
+        return
     if config["experiment"]["initial_value"] == "random":
         from civ5rl.experiments.ppo.public_frame import validate
 

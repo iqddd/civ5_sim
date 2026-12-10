@@ -206,6 +206,7 @@ def train(
     *,
     on_boundary=None,
     controlling_out: Path | None = None,
+    stop_before_ppo: bool = False,
 ) -> None:
     state = read_json(out / "state.json")
     heal_interrupted_update(out, state)
@@ -239,6 +240,15 @@ def train(
             check_counters(optimizer, restored)
             # A value-only capsule, if present, is restored by adapt_critic below.
             state["critic_progress"] = restored.get("critic_progress", {})
+        if config["experiment"].get("r464_teacher_pair"):
+            from civ5rl.protocols.ppo.r464_pair import check_kl, GROUP_LRS
+
+            check_kl(config)
+            if {group["name"]: group["lr"] for group in optimizer.param_groups} != GROUP_LRS:
+                raise ValueError("Restored R464 Adam group learning rates differ")
+            fields = ("next_episode",) if boundary.phase is Phase.COLLECT else ("next_episode", "pending_rollout")
+            if any(state.get(key) != restored.get(key) for key in fields):
+                raise ValueError("Restored R464 episode or rollout cursor differs")
         for key in (
             "phase",
             "latest",
@@ -281,7 +291,8 @@ def train(
             write_json(out / "status.json", {"status": "paused", "reason": "max_updates"})
             return True
 
-        deferred_evaluation = cold or bool(config["experiment"].get("embedded_r3_gate") or config["experiment"].get("fresh_c2_arm"))
+        deferred_evaluation = cold or bool(config["experiment"].get("embedded_r3_gate") or config["experiment"].get("fresh_c2_arm")
+                                           or config["experiment"].get("r464_teacher_pair"))
         if not diagnostic and not deferred_evaluation:
             _recover_due_evaluation(session)
         elif diagnostic and not cold:
@@ -347,7 +358,18 @@ def train(
                 metrics = skipped_metrics(state["stop_reason"] or "active_time_limit", phased=True)
                 monitor.record_cuda_memory(policy, "before_optimization", rollout=state["rollouts"])
                 if not state["stop_reason"] and session.phase is Phase.CRITIC:
-                    _step_critic_phase(session, episodes, monitor, deadline, critic_started)
+                    if stop_before_ppo:
+                        from civ5rl.experiments.ppo.r464_pair import verify_original_r1
+
+                        verify_original_r1(session, episodes, monitor)
+                    if not _step_critic_phase(session, episodes, monitor, deadline, critic_started):
+                        return RolloutOutcome.PAUSED
+                if stop_before_ppo:
+                    from civ5rl.experiments.ppo.r464_pair import verify_shared_ppo
+
+                    verify_shared_ppo(session, episodes, monitor)
+                    write_json(out / "status.json", {"status": "critic-ready", "phase": "ppo"})
+                    return RolloutOutcome.PAUSED
                 from civ5rl.experiments.ppo.after_target_bc.phases import FirstRolloutMismatch
 
                 try:
@@ -394,5 +416,13 @@ def train(
                 development(config, plan, out, state, shuffle, clock)
                 monitor.record_cuda_memory(policy, "after_evaluation")
             clock.progress()
+    except BaseException:
+        if config["experiment"].get("r464_teacher_pair"):
+            # A failed publication must not make its in-memory frontier durable.
+            clock.sync()
+            committed = read_json(out / "state.json")
+            committed["active_seconds"] = max(committed["active_seconds"], state["active_seconds"])
+            clock.state = committed
+        raise
     finally:
         clock.progress()

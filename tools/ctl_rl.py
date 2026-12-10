@@ -127,6 +127,7 @@ def main(argv=None):
             cmd.add_argument("--reason", required=True)
         if name == "extend-budget":
             cmd.add_argument("--additional-seconds", type=int, required=True)
+            cmd.add_argument("--phase", choices=("training", "critic"), default="training")
             cmd.add_argument("--request-id")
         if name == "wait-and-finalize":
             cmd.add_argument("--timeout", type=float, required=True)
@@ -291,7 +292,7 @@ def main(argv=None):
         result = close_run(args.run, args.reason)
     elif args.command == "extend-budget":
         result = extend_budget(
-            args.run, args.additional_seconds, args.reason, request_id=args.request_id
+            args.run, args.additional_seconds, args.reason, request_id=args.request_id, phase=args.phase
         )
     else:
         with wait_for_terminal_boundary(args.run, timeout=args.timeout) as status:

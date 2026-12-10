@@ -26,6 +26,7 @@ from civ5rl.engine.ppo.critic import (
 from civ5rl.engine.ppo.metrics import critic_statistics
 from civ5rl.engine.ppo.targets import episode_equal_weights, episode_returns, raw_gae_advantages
 from civ5rl.engine.runtime.transactions import atomic_legacy_torch_save as atomic_save, cpu_snapshot
+from civ5rl.engine.runtime.budget import ActiveBudget
 from civ5rl.protocols.ppo.after_target_bc import expected_counters
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.identity import policy_hash as actor_hash
@@ -148,7 +149,21 @@ def adapt_critic(session, episodes, deadline, *, features_for=batched_recurrent_
     try:
         gamma = float(ppo.get("gamma", 1.0))
         returns = np.concatenate(episode_returns(episodes, gamma=gamma))
+        strict = bool(experiment.get("r464_teacher_pair"))
+        batches = (len(returns) + settings["batch_size"] - 1) // settings["batch_size"]
+        required_steps = batches * settings["epochs"]
+        budget = ActiveBudget(boundary.out, phase="critic") if strict else None
+        already_fitted = strict and boundary.progress.cursor == required_steps
+        if strict and boundary.progress.cursor < required_steps:
+            if boundary.elapsed_before >= budget.limit():
+                fit_finished = True
+                if not boundary.capsule_path.exists():
+                    boundary.publish()
+                return {"fit_pending": True, **asdict(boundary.progress)}
         before = critic_statistics(np.concatenate([ep["old_value"] for ep in episodes]), returns)
+        if already_fitted:
+            fit_finished = True
+        refresh_started = perf_counter()
         features = boundary.load_features(len(returns), features_for)
         labels = torch.from_numpy(returns).to(device)
         weights = None
@@ -167,13 +182,21 @@ def adapt_critic(session, episodes, deadline, *, features_for=batched_recurrent_
             ValueFitter(policy, session.optimizer, boundary.parameters, settings["max_gradient_norm"], device),
             batch_settings, boundary.value_groups, boundary.progress, features, labels, weights,
         )
-        with value_only_grad_mode(policy, boundary.parameters):
-            fit.run(deadline, update_clock=boundary.tick, publish=boundary.publish)
-            if not boundary.capsule_path.exists():
-                boundary.publish()
-        boundary.tick()
+        if not already_fitted:
+            with value_only_grad_mode(policy, boundary.parameters):
+                fit.run(deadline, update_clock=boundary.tick, publish=boundary.publish,
+                        active_limit=budget.limit if budget else None)
+                if not boundary.capsule_path.exists():
+                    boundary.publish()
+            boundary.tick()
+            refresh_started = perf_counter()
         fit_finished = True
-        refresh_started = perf_counter()
+        if strict and boundary.progress.cursor < required_steps:
+            boundary.publish()
+            return {"fit_pending": True, **asdict(boundary.progress)}
+        if strict and ((boundary.progress.cursor, boundary.progress.steps, boundary.progress.positions_processed)
+                       != (required_steps, required_steps, len(returns) * settings["epochs"])):
+            raise ValueError("Incomplete or inconsistent R464 critic fit")
         refreshed = refresh_episode_old_values(
             policy, episodes, features, device, batch_size=settings["batch_size"],
             bulk_transfer=True, progress=session.clock.progress,

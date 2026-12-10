@@ -39,25 +39,34 @@ def publish_final_run(run, mirror, token):
             # Keep the live run intact. A later resume on the same host may need it.
             evaluations = run / "evaluation"
             archive_evaluations = evaluations.is_dir()
+            eval_roots = [run] if archive_evaluations else []
+            for child in ("teacher-on", "teacher-off"):
+                if (run / child / "teacher-pair-evaluations.json").is_file() and (run / child / "evaluation").is_dir():
+                    eval_roots.append(run / child)
             excluded = {"run.lock"}
-            if archive_evaluations:
-                excluded.update(("evaluation", "evaluation.storage"))
+            def ignore(directory, names):
+                directory = Path(directory)
+                return (excluded if directory == run else set()) | (
+                    {"evaluation", "evaluation.storage", "run.lock"}.intersection(names)
+                    if directory in eval_roots else set()
+                )
             shutil.copytree(
                 run, staged / "run", symlinks=True,
-                ignore=lambda directory, names: excluded.intersection(names) if Path(directory) == run else (),
+                ignore=ignore,
             )
             storage = staged / "run/evaluation.storage"
-            if archive_evaluations:
+            archived_files = len(read_manifest(storage)["archived"]) if storage.is_dir() else 0
+            for root in eval_roots:
                 print("Packing the final evaluation archive on the server...", flush=True)
-                archive = pack(evaluations, storage, token=EVALUATION_TOKEN,
+                dest = staged / "run" / root.relative_to(run) / "evaluation.storage"
+                archive = pack(root / "evaluation", dest, token=EVALUATION_TOKEN,
                                direction="download", force=True, source_locked=True)
-            else:
-                archive = read_manifest(storage) if storage.is_dir() else {"archived": []}
+                archived_files += len(archive["archived"])
             _write(staged / "receipt.json", {
                 "format": FORMAT,
                 "token": token,
                 "scientific_audit": audit["status"],
-                "archived_files": len(archive["archived"]),
+                "archived_files": archived_files,
             })
             staged.replace(bundle)
 

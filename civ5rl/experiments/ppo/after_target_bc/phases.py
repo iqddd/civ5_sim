@@ -67,7 +67,7 @@ def _step_collect_phase(
         collector, monitor, deadline, number=state["rollouts"] + 1, phase_metrics=True,
         # A matched milestone uses the first complete, normal-sized rollout
         # crossing it, just as the reference did inside its longer run.
-        max_decisions=(None if config["experiment"].get("matched_control") or config["experiment"].get("embedded_r3_gate") or config["experiment"].get("fresh_c2_arm") or config["experiment"]["initial_value"] == "random"
+        max_decisions=(None if config["experiment"].get("matched_control") or config["experiment"].get("embedded_r3_gate") or config["experiment"].get("fresh_c2_arm") or config["experiment"].get("r464_teacher_pair") or config["experiment"]["initial_value"] == "random"
                        else config["experiment"]["decisions"] - state["decisions"]),
         episode_length_hint=(
             state["rollout_summary"]["decisions"] / max(1, state["rollout_summary"]["episodes"])
@@ -134,7 +134,7 @@ def _step_critic_phase(
     monitor: ResourceMonitor,
     deadline: DeadlineBudget,
     critic_started: float | None,
-) -> None:
+) -> bool:
     """Refresh critic values and checkpoint the resulting PPO input boundary."""
     config, out, state, device = (
         session.config,
@@ -162,22 +162,29 @@ def _step_critic_phase(
                 preparation_started=critic_started,
             )
         )
+    if state["critic"].get("fit_pending"):
+        write_json(out / "critic-preparation.json", state["critic"])
+        clock.progress()
+        write_json(out / "status.json", {"status": "paused", "reason": "critic_budget", "phase": "critic"})
+        return False
     if (config["experiment"].get("initial_value") == "warmup_parent_first_rollout"
             and state["critic"]["epochs_completed"] != config["critic"]["epochs"]
             and not config["experiment"].get("diagnostic_training_only")):
         raise RuntimeError("Critic warmup did not finish both epochs")
     state["critic"]["runtime_compilation_seconds"] = sum(b - a for a, b in compiler.intervals)
-    state["critic_complete"] = True
     artifact = save_rollout(episodes, out / "critic-rollout", 1)
     boundary = RolloutBoundary.from_state(state).stage_critic_ready("critic-rollout/" + artifact["path"])
-    boundary.apply_to_state(state)
+    clock.sync()
+    ready = boundary.apply_to_state({**state, "critic_complete": True})
     if not adapts_value(config):
         session.optimizer = optimizer_for(policy, config, device)
         assert not session.optimizer.state
     write_json(out / "critic-preparation.json", state["critic"])
-    save_boundary(out, policy, session.optimizer, state, shuffle, config, identity, clock)
+    save_boundary(out, policy, session.optimizer, ready, shuffle, config, identity)
+    state.update(ready)
     boundary.validate_sufficiency(out)
     print("Critic preparation: " + json.dumps(state["critic"]), flush=True)
+    return True
 
 
 def _step_ppo_phase(
@@ -207,6 +214,10 @@ def _step_ppo_phase(
             before = check_counters(session.optimizer, state)
         labeling = None
         after_replay = None
+        if config["experiment"].get("r464_arm") and state["rollouts"] == 1:
+            from civ5rl.experiments.ppo.r464_pair import verify_first_inputs
+
+            verify_first_inputs(session, episodes)
         if config["experiment"].get("teacher"):
             from civ5rl.experiments.fresh_c2.teacher import attach_targets
 
@@ -275,6 +286,8 @@ def _step_ppo_phase(
         )
         if labeling is not None:
             metrics["teacher_labeling"] = labeling
+        if config["experiment"].get("r464_teacher_pair"):
+            metrics["group_lrs"] = {g["name"]: g["lr"] for g in session.optimizer.param_groups}
         if trace_rates:
             metrics["group_lrs"] = {g["name"]: g["lr"] for g in session.optimizer.param_groups}
             metrics["adam_before"] = before
@@ -326,7 +339,8 @@ def _commit_ppo_rollout(
     boundary = RolloutBoundary.from_state(state).commit_update(row)
     boundary.apply_to_state(state)
     cold = config["experiment"]["initial_value"] == "random"
-    fixed_endpoint = cold or bool(config["experiment"].get("embedded_r3_gate") or config["experiment"].get("fresh_c2_arm"))
+    fixed_endpoint = cold or bool(config["experiment"].get("embedded_r3_gate") or config["experiment"].get("fresh_c2_arm")
+                                 or config["experiment"].get("r464_teacher_pair"))
     if fixed_endpoint:
         if config["experiment"].get("embedded_r3_gate") and state["rollouts"] == 3:
             state["gate_checkpoint"] = state["latest"]

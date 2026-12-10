@@ -1,0 +1,78 @@
+{
+  "base_config": "configs/rl-ppo-m5-cpv206-clean-v1.json",
+  "output": "artifacts/rl/fresh-b-r464-teacher-pair",
+  "seed": 20261207,
+  "model": {
+    "variant": "C2PA-current-visibility"
+  },
+  "critic": {
+    "active_seconds": 300
+  },
+  "ppo": {
+    "adaptive_kl_spike_threshold": 0.005
+  },
+  "performance": {
+    "collection_scheduler": "streaming",
+    "worker_reply_size": 1
+  },
+  "optimizer": {
+    "group_lrs": {
+      "attack_preview": 8e-06
+    }
+  },
+  "self_play": {
+    "namespace": "r464_pair_opponent_v1"
+  },
+  "experiment": {
+    "r464_teacher_pair": true,
+    "parent": "artifacts/rl/fresh-b-r133-stock-teacher-8mi/c2pa/checkpoints/update-0247.pt",
+    "parent_label": "B R464",
+    "parent_variant": "C2PA-current-visibility",
+    "parent_sha256": "9c8c6689e9dd44c4549088bb2ad3be9020090b79451aa33e43f33b449c139b48",
+    "parent_run": "artifacts/rl/fresh-b-r133-stock-teacher-8mi/c2pa",
+    "parent_policy_hash": "372a885071513143a4c475cb9d7f6916a307807c2f852de27f5e93bcfceafccc",
+    "parent_final_state": "artifacts/rl/fresh-b-r133-stock-teacher-8mi/c2pa/state.json",
+    "parent_final_state_sha256": "bf951d6a8c3adaa3833ae480f30ab45c036fe0721df068af625ae775daf2384d",
+    "parent_run_sha256": "094da1bc1049f5b5bd311c0b621d1b8a11a77b0ad6426ff1a7b3d85a9b06393a",
+    "parent_manifest": "artifacts/rl/fresh-b-r133-stock-teacher-8mi/c2pa/manifest.json",
+    "parent_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+    "parent_optimizer_steps": 0,
+    "parent_optimizer_group_lrs": {
+      "shared_actor": 1e-05,
+      "value": 1e-05,
+      "attack_preview": 1e-05,
+      "action_context": 1e-05,
+      "value_actions": 1e-05
+    },
+    "parent_optimizer_counters": {
+      "shared_actor": 46060,
+      "value": 46060,
+      "attack_preview": 25080,
+      "action_context": 25080,
+      "value_actions": 25080
+    },
+    "start_episode": 65442,
+    "decisions": 4194304,
+    "active_seconds": null,
+    "milestones": [
+      2097152,
+      4194304
+    ],
+    "three_opponent_evaluation": false,
+    "early_gain_enabled": false,
+    "max_winless_rollouts": null,
+    "expected_development_baseline_wins": null,
+    "initial_value": "adapt_parent_first_rollout",
+    "value_optimizer": "reset_then_preserve",
+    "historical_active_time_estimate": null,
+    "training_namespace": "r464_pair_training_v1",
+    "training_seed": 20261207,
+    "torch_namespace": "r464_pair_torch_v1",
+    "shuffle_namespace": "r464_pair_shuffle_v1",
+    "critic_namespace": "r464_pair_critic_v1",
+    "r464_baseline": {
+      "artifacts/rl/fresh-b-r133-stock-teacher-8mi/c2pa/stock-teacher-evaluations.json": "b279b40c06ce8d3e49a67b0548d0aa463f156ea6aa3c68fa2dccb71e01aadca8",
+      "artifacts/rl/fresh-b-r133-stock-teacher-8mi/c2pa/execution.json": "5cd1bd15ad892c4975de469d1671cc033378bc89a4d56053e7c0ad3446e07d23"
+    }
+  }
+}

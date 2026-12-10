@@ -33,9 +33,11 @@ def main(argv=None):
             cmd.add_argument("--transport", choices=("https", "ssh-stdio", "rclone-drive"))
         if name == "extend-budget":
             cmd.add_argument("--additional-seconds", type=int, required=True)
+            cmd.add_argument("--phase", choices=("training", "critic"), default="training")
             cmd.add_argument("--reason", required=True)
             cmd.add_argument("--request-id")
         if name == "launch":
+            cmd.add_argument("--arm", choices=("teacher-on", "teacher-off"))
             cmd.add_argument("--host-resume-reason")
             cmd.add_argument("--spatial-graph-benchmark", type=Path,
                              help="Resume a paused deployment in place at its verified PPO benchmark revision")
@@ -65,13 +67,14 @@ def main(argv=None):
                         host_resume_reason=args.host_resume_reason,
                         continue_dual_target=args.continue_after_dual_target,
                         diagnostic_cpv2=args.diagnostic_cpv2,
-                        tune_workers=args.tune_workers,
+                        tune_workers=args.tune_workers, arm=args.arm,
                         evaluation_runtime={k: getattr(args, "evaluation_" + k) for k in ("device", "workers", "max_batch", "wait_seconds")
                                             if getattr(args, "evaluation_" + k) is not None})
     elif args.command == "status":
         result = status(args.deployment)
     elif args.command == "extend-budget":
-        result = extend_remote_budget(args.deployment, args.additional_seconds, args.reason, request_id=args.request_id)
+        result = extend_remote_budget(args.deployment, args.additional_seconds, args.reason,
+                                      request_id=args.request_id, phase=args.phase)
     else:
         result = pull(args.deployment, delete_instance=args.delete_instance, transport=Transport(args.transport))
     print(json.dumps(result, indent=2, allow_nan=False))

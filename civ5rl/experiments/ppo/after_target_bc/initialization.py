@@ -280,7 +280,7 @@ def _initial_run_record(
         "seed": config.get("seed", 17),
         "shuffle_seed": shuffle_seed,
         "torch_seed": torch_seed,
-        "GPU": torch.cuda.get_device_name(0),
+        "GPU": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
         "torch": torch.__version__,
         "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
     }
@@ -319,7 +319,8 @@ def _initial_run_record(
         }
         if experiment.get("episode_id_source"):
             record["lineage"]["episode_id_source"] = experiment["episode_id_source"]
-        runtime_for(out, config)
+        if not experiment.get("r464_teacher_pair"):
+            runtime_for(out, config)
     return record, identity
 
 

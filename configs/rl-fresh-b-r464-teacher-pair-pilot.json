@@ -1,0 +1,13 @@
+{
+  "base_config": "configs/rl-fresh-b-r464-teacher-pair.json",
+  "output": "artifacts/rl/fresh-b-r464-teacher-pair-pilot",
+  "experiment": {
+    "r464_pair_pilot": true
+  },
+  "performance": {
+    "spatial_batch_size": 16
+  },
+  "ppo": {
+    "sequences_per_microbatch": 4
+  }
+}

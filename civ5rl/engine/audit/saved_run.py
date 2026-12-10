@@ -1137,6 +1137,11 @@ def _audit_training(sections, directory, run, config):
 
 
 def _audit_stable(directory):
+    pair_config = read_json(directory / "run.json", default={}).get("config", {})
+    if pair_config.get("experiment", {}).get("r464_teacher_pair") and not pair_config["experiment"].get("r464_arm"):
+        from civ5rl.engine.audit.r464_pair import verify_pair
+
+        return verify_pair(directory, verify_ppo_ledger, _equal)
     comparison_plan = read_json(directory / "plan.json", default={})
     comparison_kind = comparison_plan.get("config", {}).get("kind")
     if comparison_kind == "rl01.fresh_c2_bc":

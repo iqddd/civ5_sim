@@ -513,7 +513,8 @@ def _attach(directory, deployment, transport):
 
 
 def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime=None, host_resume_reason=None,
-           continue_dual_target=False, diagnostic_cpv2=False, spatial_graph_benchmark=None, tune_workers=False):
+           continue_dual_target=False, diagnostic_cpv2=False, spatial_graph_benchmark=None, tune_workers=False,
+           arm=None):
     """Attach to active jobs or prepare a durable launch with explicit recovery.
 
     Retry preparation only when the same job is confirmed cancelled_before_launch
@@ -533,6 +534,8 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
         auto_runtime = deployment.get("automatic_collection_runtime", False)
         if tune_workers and not (auto_runtime and mode == "tune"):
             raise ValueError("--tune-workers requires mixed PPO tune mode")
+        if arm and (mode != "resume" or not experiment.get("r464_teacher_pair")):
+            raise ValueError("--arm requires resume of the R464 teacher pair")
         if continue_dual_target or diagnostic_cpv2:
             three = experiment.get("three_opponent_evaluation")
             if (not three or (continue_dual_target and mode != "resume")
@@ -701,6 +704,8 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
                 worker_args.append("--continue-after-dual-target")
             if diagnostic_cpv2:
                 worker_args.append("--diagnostic-cpv2")
+            if arm:
+                worker_args.extend(("--arm", arm))
             for key, value in (evaluation_runtime or {}).items():
                 if key not in {"device", "workers", "max_batch", "wait_seconds"}:
                     raise ValueError(f"Unknown evaluation runtime key {key!r}")
@@ -822,7 +827,7 @@ def status(directory):
     }
 
 
-def extend_remote_budget(directory, additional_seconds, reason, *, request_id=None):
+def extend_remote_budget(directory, additional_seconds, reason, *, request_id=None, phase="training"):
     from uuid import uuid4
     from civ5rl.deploy.remote import _connection, _remote_path, _ssh_json
 
@@ -842,12 +847,13 @@ if find_spec("civ5rl.reporting.operations") is None:
     from civ5rl.engine.runtime.budget import extend_budget
 else:
     from civ5rl.reporting.operations import extend_budget
-result=extend_budget(Path(p['root'])/p['output'],p['seconds'],p['reason'],request_id=p['request_id'])
+scope={} if p['phase']=='training' else {'phase':p['phase']}
+result=extend_budget(Path(p['root'])/p['output'],p['seconds'],p['reason'],request_id=p['request_id'],**scope)
 print(json.dumps(result,allow_nan=False))
 """
     return _ssh_json(_connection(deployment["instance"]), code, dict(
         root=_remote_path(deployment["remote_project"]), output=deployment["output"],
-        seconds=additional_seconds, reason=reason, request_id=request_id))
+        seconds=additional_seconds, reason=reason, request_id=request_id, phase=phase))
 
 
 def pull(directory, *, delete_instance=False, transport=None):

@@ -68,6 +68,10 @@ def run_optimization(
             metrics["cell_scan_checkpointing"] = effective["performance"].get(
                 "ppo_cell_scan_checkpointing", True
             )
+    if effective["experiment"].get("r464_teacher_pair"):
+        from civ5rl.protocols.ppo.r464_pair import check_kl
+
+        metrics.update(check_kl(effective))
     if phased:
         metrics["operation_seconds"] = ended - started
         metrics["operation_without_compilation_seconds"] = metrics["operation_seconds"] - compiler.seconds(

@@ -29,8 +29,16 @@ def run(
     runtime_path: Path | str | None = None,
     max_updates: int | None = None,
     continue_dual_target: bool = False,
+    arm: str | None = None,
 ) -> None:
     out = Path(out)
+    if config["experiment"].get("r464_teacher_pair"):
+        from civ5rl.experiments.ppo.r464_pair import run as run_pair
+
+        validate_profile(config)
+        return run_pair(config, out, phase, device, runtime_path, max_updates, arm=arm)
+    if arm is not None:
+        raise ValueError("Arm selection only applies to the R464 teacher pair")
     if config["experiment"].get("stock_teacher_8mi"):
         from civ5rl.experiments.fresh_c2.stock_teacher import run
 

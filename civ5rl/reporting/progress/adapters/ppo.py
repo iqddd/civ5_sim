@@ -2,6 +2,8 @@
 
 from civ5rl.reporting.progress.model import Adapter, Observation, Sample, Stage
 from civ5rl.reporting.progress.evaluation import evaluate_stage_seconds, evaluation_timing
+from civ5rl.reporting.progress.source import ArtifactSource
+from civ5rl.protocols.ppo.r464_pair import ARMS, SCHEDULE
 from .common import _phase, _status, _warnings
 
 
@@ -103,6 +105,8 @@ class TargetBCPPOAdapter(PPOAdapter):
         return []  # This protocol derives stage counts from Development and Additional results.
 
     def observe(self, source):
+        if source.config.get("experiment", {}).get("r464_teacher_pair"):
+            return self._teacher_pair(source)
         observation = super().observe(source)
         cfg, state = source.config, source.read("state.json", {})
         experiment = cfg["experiment"]
@@ -167,4 +171,35 @@ class TargetBCPPOAdapter(PPOAdapter):
                 else "; no continuation gate in this experiment."
             )
         )
+        return observation
+
+    def _teacher_pair(self, source):
+        experiment = source.config["experiment"]
+        active = experiment.get("r464_arm") or source.read("status.json", {}).get("stage")
+        child = ArtifactSource(source.directory / active) if active in ARMS and not experiment.get("r464_arm") else source
+        if not child.config:
+            child = source
+        observation = super().observe(child)
+        observation.status = _status(source)
+        observation.details["pair_stage"] = active or "shared"
+        arms = {}
+        for arm in ARMS:
+            arm_source = child if experiment.get("r464_arm") == arm else ArtifactSource(source.directory / arm)
+            saved = arm_source.read("state.json", {})
+            measured = arm_source.read("warm-eta.json", {})
+            arms[arm] = {"decisions": saved.get("decisions", 0), "warm_eta": measured}
+        observation.details["teacher_pair_arms"] = arms
+        if active == "shared":
+            state = source.read("state.json", {})
+            extension = source.read("critic-budget.json", {})
+            observation.budgets["critic"] = {
+                "limit_seconds": source.config["critic"]["active_seconds"] + extension.get("additional_active_seconds", 0),
+                "spent_seconds": state.get("critic_fit_seconds", 0),
+            }
+        elif active in ARMS and not experiment.get("r464_pair_pilot"):
+            done = child.read("teacher-pair-evaluations.json", {})
+            timing = evaluation_timing(child, "development_512", opponent="cpv2.06")
+            observation.stages.append(Stage("development_512", sum(
+                len(mode) for point, mode in SCHEDULE.items() if point not in done
+            ), timing.seconds))
         return observation

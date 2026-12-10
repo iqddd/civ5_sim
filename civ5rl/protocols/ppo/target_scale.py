@@ -163,6 +163,7 @@ class TargetFactory:
         split="train",
         crop=None,
         n=None,
+        master_seed=17,
     ):
         if (
             split not in ("train", "validation")
@@ -188,7 +189,7 @@ class TargetFactory:
         m = self.maps[entry["path"]]
         group = sorted(components(m)[0])
         streams = {
-            key: seed_for(17, index, key, namespace=namespace)
+            key: seed_for(master_seed, index, key, namespace=namespace)
             for key in ("roster", "placement", "battle", "opponent")
         }
         roster = ScenarioFactory._sample_roster(
@@ -252,7 +253,7 @@ class TargetFactory:
                 "opponent": "cp",
                 "opponent_search": deepcopy(self.config["teacher_search"]),
                 "reward_profile": "win_probability",
-                "agent_seeds": [seed_for(17, index, "learner_sampling", s, namespace) for s in (0, 1)],
+                "agent_seeds": [seed_for(master_seed, index, "learner_sampling", s, namespace) for s in (0, 1)],
                 "streams": streams,
                 "parent_world": world,
                 "placement": "contact" if contact else "separated",
@@ -295,8 +296,9 @@ class TargetFactory:
         relative = index - exp.get("training_sequence_start", exp["start_episode"])
         strata = list(TRAINING_STRATA)
         namespace = self.config["experiment"]["training_namespace"]
+        master_seed = exp.get("training_seed", 17)
         block, offset = divmod(relative, len(strata))
-        random.Random(seed_for(17, block, "balance", namespace=namespace)).shuffle(strata)
+        random.Random(seed_for(master_seed, block, "balance", namespace=namespace)).shuffle(strata)
         size, category, contact, side = strata[offset]
         worlds = self.base["worlds"]["training"]
         spec = self.case(
@@ -308,6 +310,7 @@ class TargetFactory:
             side,
             namespace,
             crop=relative // len(worlds),
+            master_seed=master_seed,
         )
         if self.config.get("ppo", {}).get("round_exchange_reward"):
             spec["round_exchange_reward"] = True

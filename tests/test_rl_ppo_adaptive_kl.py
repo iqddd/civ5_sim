@@ -20,7 +20,7 @@ from civ5rl.provenance.jsonl import append_jsonl
 from civ5rl.provenance.rng import capture_rng, restore_rng
 
 
-def _run(path, *, mode=ADAPTIVE_KL, spikes=(), deadline_at=None):
+def _run(path, *, mode=ADAPTIVE_KL, spikes=(), deadline_at=None, spike_value=0.0081, spike_threshold=None):
     initial_rng = capture_rng()
     try:
         random.seed(17)
@@ -46,7 +46,7 @@ def _run(path, *, mode=ADAPTIVE_KL, spikes=(), deadline_at=None):
 
             def backward(self, minibatch, count, entropy):
                 inputs.append(tuple(minibatch))
-                self.last_minibatch_approx_kl = 0.0081 if adam_steps() + 1 in spikes else 0.0
+                self.last_minibatch_approx_kl = spike_value if adam_steps() + 1 in spikes else 0.0
                 coefficient = random.random() + np.random.random() + torch.rand(()).item()
                 (model.weight.sum() * coefficient).backward()
                 return count
@@ -76,6 +76,8 @@ def _run(path, *, mode=ADAPTIVE_KL, spikes=(), deadline_at=None):
             "stop_kl": 0.008, "max_gradient_norm": 0.5, "sequence_length": 1,
             "sequences_per_minibatch": 1, "entropy_coefficient": 0.0, "epochs": 1,
         }}
+        if spike_threshold is not None:
+            config["ppo"]["adaptive_kl_spike_threshold"] = spike_threshold
         result = update(model, optimizer, episodes, config, 0, "cpu", random.Random(17),
                         deadline=Budget(), _backend=Backend,
                         on_step=lambda row: published.append((row, adam_steps())))
@@ -83,6 +85,15 @@ def _run(path, *, mode=ADAPTIVE_KL, spikes=(), deadline_at=None):
         return result, checked, inputs, published, deepcopy(model.state_dict()), deepcopy(optimizer.state_dict()), rng
     finally:
         restore_rng(initial_rng)
+
+
+def test_adaptive_custom_spike_triggers_check_without_tightening_rollback():
+    path = [0.0, 0.004, 0.006, 0.007]
+    metrics, checked, *_ = _run(path, spikes=(1,), spike_value=0.006, spike_threshold=0.005)
+    assert checked == [1, 3]
+    assert metrics["optimizer_steps"] == 3
+    _, default, *_ = _run(path, spikes=(1,), spike_value=0.006)
+    assert default == [3]
 
 
 def test_rejection_recovers_only_the_prefix_before_the_first_crossing():

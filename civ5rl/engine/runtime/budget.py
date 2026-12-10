@@ -36,7 +36,7 @@ class DeadlineBudget:
         return deadline_reached(self.deadline)
 
 
-def budget_base(record) -> float:
+def budget_base(record, *, phase="training") -> float:
     """Read the base limit, allowing equivalent fields in a saved configuration."""
     config = record.get("config") if isinstance(record, Mapping) else None
     if not isinstance(config, Mapping):
@@ -45,6 +45,12 @@ def budget_base(record) -> float:
     if not isinstance(experiment, Mapping):
         raise ValueError("Invalid experiment configuration for operational budget")
 
+    if phase == "critic":
+        if not experiment.get("r464_teacher_pair"):
+            raise ValueError("This run has no separately extendable critic phase")
+        return float(config["critic"]["active_seconds"])
+    if phase != "training":
+        raise ValueError("Unknown budget phase")
     candidates = {
         name: section[key]
         for name, section, key in (
@@ -70,20 +76,26 @@ def budget_base(record) -> float:
     return float(limits.pop())
 
 
-def read_extension(directory, record):
-    path = Path(directory) / "active-budget.json"
+def _budget_paths(phase):
+    return ("active-budget.json", "budget-applied.json", "budget.lock") if phase == "training" else (
+        "critic-budget.json", "critic-budget-applied.json", "critic-budget.lock"
+    )
+
+
+def read_extension(directory, record, *, phase="training"):
+    path = Path(directory) / _budget_paths(phase)[0]
     value = read_json(path, default={})
     if value and (
         value.get("schema") != 1
         or value.get("run_id") != record["run_id"]
-        or value.get("base_active_seconds") != budget_base(record)
+        or value.get("base_active_seconds") != budget_base(record, phase=phase)
         or not is_int_at_least(value.get("additional_active_seconds"), 0)
     ):
         raise ValueError("Invalid recorded active-budget extension")
     return value
 
 
-def extend_budget(directory, additional_seconds, reason, *, request_id=None):
+def extend_budget(directory, additional_seconds, reason, *, request_id=None, phase="training"):
     """Record an authorized operational extension without rewriting saved config."""
     if type(additional_seconds) is not int or additional_seconds <= 0 or not reason.strip():
         raise ValueError("A positive integer extension and reason are required")
@@ -91,12 +103,13 @@ def extend_budget(directory, additional_seconds, reason, *, request_id=None):
     request_id = request_id or uuid4().hex
     if not isinstance(request_id, str) or not request_id.strip():
         raise ValueError("Request ID must be a nonempty string")
-    with RunLock(directory, "budget.lock"):
+    extension_name, applied_name, lock_name = _budget_paths(phase)
+    with RunLock(directory, lock_name):
         record = read_json(directory / "run.json", default=None)
         state = read_json(directory / "state.json", default=None)
         status = read_json(directory / "status.json", default={})
-        base = budget_base(record)
-        previous = read_extension(directory, record)
+        base = budget_base(record, phase=phase)
+        previous = read_extension(directory, record, phase=phase)
         existing = next((r for r in previous.get("requests", []) if r.get("request_id") == request_id), None)
         if existing:
             if existing["additional_seconds"] != additional_seconds or existing["reason"] != reason:
@@ -106,6 +119,7 @@ def extend_budget(directory, additional_seconds, reason, *, request_id=None):
             if (
                 status.get("status") not in ("training", "running", "evaluating", "paused", "technical_error")
                 or state.get("stop_reason")
+                or (phase == "critic" and (state.get("phase") != "critic" or state.get("critic_complete")))
                 or (directory / "closure.json").exists()
                 or read_json(directory / "training.json", default={}).get("status") == "complete"
             ):
@@ -125,12 +139,15 @@ def extend_budget(directory, additional_seconds, reason, *, request_id=None):
                         "reason": reason,
                         "update": state.get("updates"),
                         "epoch": state.get("epoch"),
-                        "active_seconds": state.get("active_seconds", 0),
+                        "active_seconds": state.get("critic_fit_seconds" if phase == "critic" else "active_seconds", 0),
+                        **({"previous_limit_seconds": base + previous.get("additional_active_seconds", 0),
+                            "new_limit_seconds": base + previous.get("additional_active_seconds", 0) + additional_seconds}
+                           if phase == "critic" else {}),
                     },
                 ],
             }
-            write_json(directory / "active-budget.json", value)
-        receipt = read_json(directory / "budget-applied.json", default={})
+            write_json(directory / extension_name, value)
+        receipt = read_json(directory / applied_name, default={})
         revision = next(
             i for i, request in enumerate(value["requests"], 1) if request.get("request_id") == request_id
         )
@@ -144,10 +161,11 @@ def extend_budget(directory, additional_seconds, reason, *, request_id=None):
 
 
 class ActiveBudget:
-    def __init__(self, directory, state=None, *, record=None, elapsed=None):
+    def __init__(self, directory, state=None, *, record=None, elapsed=None, phase="training"):
         self.directory = Path(directory)
         self.record = record or read_json(self.directory / "run.json")
-        self.base = budget_base(self.record)
+        self.phase = phase
+        self.base = budget_base(self.record, phase=phase)
         self.state = state
         started = perf_counter()
         self.elapsed = elapsed if elapsed is not None else lambda: perf_counter() - started
@@ -158,7 +176,7 @@ class ActiveBudget:
     def limit(self):
         now = monotonic()
         if now >= self.next_check:
-            extension = read_extension(self.directory, self.record)
+            extension = read_extension(self.directory, self.record, phase=self.phase)
             revision = len(extension.get("requests", []))
             effective = self.base + extension.get("additional_active_seconds", 0)
             if revision < self.revision or effective < self.effective:
@@ -166,7 +184,7 @@ class ActiveBudget:
             if revision != self.revision:
                 self.revision, self.effective = revision, effective
                 write_json(
-                    self.directory / "budget-applied.json",
+                    self.directory / _budget_paths(self.phase)[1],
                     {
                         "schema": 1,
                         "run_id": self.record["run_id"],
