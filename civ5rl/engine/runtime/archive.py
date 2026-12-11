@@ -280,7 +280,8 @@ def extract(packet, staging, manifest, *, selection=None):
         raise ValueError("Extracted file SHA-256/inventory mismatch")
 
 
-def unpack(packet, destination, *, token, direction):
+def unpack(packet, destination, *, token, direction, reuse_verified=False):
+    """Apply an exact packet, optionally reusing verified inputs and their derived files."""
     packet, destination = _root(packet), _root(destination)
     _separate(destination, packet)
     manifest = read_manifest(packet)
@@ -290,6 +291,19 @@ def unpack(packet, destination, *, token, direction):
         or manifest.get("direction") != direction
     ):
         raise ValueError("Transport packet belongs to another operation/direction")
+    verification = {
+        "status": "verified",
+        "verified_files": len(manifest["files"]),
+        "bytes": sum(item["size"] for item in manifest["files"].values()),
+        "archived_files": len(manifest["archived"]),
+        "compression": manifest["compression"],
+    }
+    if reuse_verified and destination.is_dir():
+        existing, directories = inventory(destination)
+        if set(manifest["directories"]).issubset(directories) and all(
+            existing.get(name) == facts for name, facts in manifest["files"].items()
+        ):
+            return verification
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".unpack-", dir=destination.parent) as temporary:
         staging = Path(temporary)
@@ -318,10 +332,4 @@ def unpack(packet, destination, *, token, direction):
             os.replace(staging / name, target)
         if inventory(destination) != (manifest["files"], manifest["directories"]):
             raise ValueError("Final destination SHA-256/inventory mismatch; instance must be retained")
-    return {
-        "status": "verified",
-        "verified_files": len(manifest["files"]),
-        "bytes": sum(item["size"] for item in manifest["files"].values()),
-        "archived_files": len(manifest["archived"]),
-        "compression": manifest["compression"],
-    }
+    return verification

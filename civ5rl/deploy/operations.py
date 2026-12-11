@@ -58,6 +58,7 @@ EXECUTION_PROGRESS_KINDS = CONTACT_FIT_KINDS | {"rl01.r50_value_of_scouting", "r
 
 SYNC_MAX_ENTRIES = 100000
 SYNC_MAX_MIB = 16384
+LARGE_INPUT_GROUP_BYTES = 400_000_000
 
 
 def _relative(name):
@@ -192,20 +193,33 @@ def package(
 
     input_packets = []
     input_sync = []
+    packet_root = output / "input-packets"
+    small_groups = {
+        group for group in staged["groups"]
+        if sum(path.stat().st_size for path in (inputs_dir / group).rglob("*") if path.is_file())
+        < LARGE_INPUT_GROUP_BYTES
+    }
+    combine_small = len(small_groups) > 1
+    if combine_small:
+        input_sync.append({"local": str(packet_root / "small"), "remote": "transport/inputs/small"})
     archive_input_groups = needs_archive(inputs_dir)
     for index, group in enumerate(staged["groups"]):
         source = inputs_dir / group
-        if archive_input_groups or needs_archive(source):
-            packet = output / "input-packets" / str(index)
+        combined = combine_small and group in small_groups
+        if combined or archive_input_groups or needs_archive(source):
+            key = f"small/{index}" if combined else str(index)
+            packet = packet_root / key
             pack_transfer(source, packet, token=fingerprint, direction="upload", force=archive_input_groups)
-            remote = f"transport/inputs/{index}"
-            input_sync.append({"local": str(packet), "remote": remote})
-            input_packets.append(dict(packet=remote, destination=group, token=fingerprint))
+            remote = f"transport/inputs/{key}"
+            if not combined:
+                input_sync.append({"local": str(packet), "remote": remote})
+            input_packets.append(dict(packet=remote, destination=group, token=fingerprint,
+                                      reuse_verified=combined))
         else:
             input_sync.append({"local": str(source.resolve()), "remote": f"{repo_name}/{group}"})
     input_packet_files = {
         path.relative_to(output).as_posix(): _sha(path)
-        for path in (output / "input-packets").rglob("*") if path.is_file()
+        for path in packet_root.rglob("*") if path.is_file()
     }
     prepare_spec = {
         "execution_subdir": repo_name,
@@ -318,6 +332,13 @@ class Transport:
         env = os.environ.copy()
         if instance.get("https_port"):
             env["ASSISTANT_HTTPS_PORT"] = str(instance["https_port"])
+        if self.method == "rclone-drive" and "--prepare" in args:
+            env["ASSISTANT_RCLONE_PREPARE_UPLOAD_RETRY"] = json.dumps({
+                "min_batch_mib": 128,
+                "window_seconds": 30,
+                "min_mib_per_second": 1,
+                "max_fraction": 0.5,
+            })
         return subprocess.run(
             command, stdin=subprocess.DEVNULL, check=False, env=env
         ).returncode
@@ -759,7 +780,8 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
             for item in ([] if spatial_graph_benchmark else deployment.get("input_packets", [])):
                 worker_args += ["--input-transfer", json.dumps(dict(
                     packet=deployment["remote_root"] + "/" + item["packet"],
-                    destination=deployment["remote_project"] + "/" + item["destination"], token=item["token"]))]
+                    destination=deployment["remote_project"] + "/" + item["destination"],
+                    token=item["token"], reuse_verified=item.get("reuse_verified", False)))]
         budget_seconds = int(
             resolved_cfg.get("experiment", {}).get("active_seconds", 0)
             or (

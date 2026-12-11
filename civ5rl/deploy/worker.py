@@ -73,7 +73,8 @@ def main(argv=None, *, root=ROOT):
         seven_zip()
         for raw_transfer in args.input_transfer:
             item = json.loads(raw_transfer)
-            unpack(item["packet"], item["destination"], token=item["token"], direction="upload")
+            unpack(item["packet"], item["destination"], token=item["token"], direction="upload",
+                   reuse_verified=item.get("reuse_verified", False))
         if not args.spatial_graph_benchmark:
             unpack(args.transfer_dir, args.transfer_destination,
                    token=args.transfer_token, direction="upload")

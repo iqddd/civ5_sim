@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 from test_rl import context, scenario
 
+from civ5rl.deploy.archive import unpack
 from civ5rl.deploy.operations import package, verify_package
 from civ5rl.deploy.remote import _sha, input_group, stage_inputs
 from civ5rl.engine.imitation.storage import PreparedDemonstrations, prepare_inputs
@@ -19,7 +21,7 @@ from civ5sim import Battle
 
 
 class RemoteTests(unittest.TestCase):
-    def test_package_builds_prepare_json_with_disjoint_gitignored_sync_groups(self):
+    def test_package_combines_small_sync_groups_and_keeps_large_input_separate(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "repo"
             root.mkdir()
@@ -74,6 +76,7 @@ class RemoteTests(unittest.TestCase):
                     }
                 ),
             )
+            put("artifacts/rl/parent-run/parent.pt", "weights" * 100)
 
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             subprocess.run(["git", "add", "."], cwd=root, check=True)
@@ -93,13 +96,16 @@ class RemoteTests(unittest.TestCase):
             )
 
             deploy_dir = Path(tmp) / "deployment"
-            dep = package(
-                "configs/run.json",
-                deploy_dir,
-                root=root,
-                repo="iqddd/civ5_sim",
-                verify_origin=False,
-            )
+            parent = root / "artifacts/rl/parent-run"
+            cutoff = sum(path.stat().st_size for path in parent.iterdir())
+            with patch("civ5rl.deploy.operations.LARGE_INPUT_GROUP_BYTES", cutoff):
+                dep = package(
+                    "configs/run.json",
+                    deploy_dir,
+                    root=root,
+                    repo="iqddd/civ5_sim",
+                    verify_origin=False,
+                )
             verify_package(deploy_dir, dep)
 
             prep = json.loads((deploy_dir / "prepare.json").read_text(encoding="utf-8"))
@@ -111,11 +117,24 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(
                 remotes,
                 [
-                    "civ5_sim/artifacts/rl/corpus",
+                    "transport/inputs/small",
                     "civ5_sim/artifacts/rl/parent-run",
-                    "civ5_sim/build",
                 ],
             )
+            remote_root = Path(tmp) / "worker"
+            for mirror in prep["sync"]:
+                shutil.copytree(mirror["local"], remote_root / mirror["remote"])
+
+            def install_small_inputs():
+                for item in dep["input_packets"]:
+                    unpack(remote_root / item["packet"], remote_root / "civ5_sim" / item["destination"],
+                           token=item["token"], direction="upload", reuse_verified=item["reuse_verified"])
+
+            install_small_inputs()
+            library = remote_root / "civ5_sim/build/libcombat.so"
+            library.write_bytes(b"compiled on the worker")
+            install_small_inputs()
+            self.assertEqual(library.read_bytes(), b"compiled on the worker")
             # Closed test split and git-tracked configs must never enter staged sync inputs.
             manifest = json.loads(
                 (deploy_dir / "inputs-manifest.json").read_text(encoding="utf-8")
@@ -130,6 +149,8 @@ class RemoteTests(unittest.TestCase):
                 _sha(deploy_dir / "inputs/artifacts/rl/corpus/open.json"),
                 manifest["staged_files"]["artifacts/rl/corpus/open.json"],
             )
+            for name, digest in manifest["staged_files"].items():
+                self.assertEqual(_sha(remote_root / "civ5_sim" / name), digest)
 
             # Reject deployment directories inside the experiment output mirror.
             with self.assertRaises(ValueError):
