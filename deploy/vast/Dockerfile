@@ -4,11 +4,11 @@ FROM vastai/base-image:cuda-13.0.3-auto@sha256:1ab653f760fa9ed4e54f4867e37634084
 
 COPY --from=uv /uv /usr/local/bin/uv
 
-RUN set -eux; \
+RUN set -eu; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends 7zip ca-certificates curl unzip; \
     rm -rf /var/lib/apt/lists/*; \
-    7zz i | grep -Eq 'ED[[:space:]]+[[:xdigit:]]+[[:space:]]+PPMD$'; \
+    7z i | grep -Eq 'ED[[:space:]]+[[:xdigit:]]+[[:space:]]+PPMD$'; \
     archive="$(mktemp)"; \
     curl --fail --silent --show-error --location --retry 3 \
         https://downloads.rclone.org/v1.76.1/rclone-v1.76.1-linux-amd64.zip -o "$archive"; \
