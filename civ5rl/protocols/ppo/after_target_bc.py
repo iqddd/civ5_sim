@@ -87,7 +87,7 @@ def check_continuation_kl(config):
 
 def require_stage2_budget(config):
     experiment = config["experiment"]
-    if experiment.get("r464_teacher_pair"):
+    if experiment.get("r464_teacher_pair") or experiment.get("r50_a1_pair"):
         return
     if experiment.get("fresh_c2_arm"):
         return  # The fresh-school runner pauses at its own R3 budget review.

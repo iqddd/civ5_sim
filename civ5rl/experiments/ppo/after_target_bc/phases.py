@@ -63,12 +63,16 @@ def _step_collect_phase(
     trace_rates = config["optimizer"].get("first_update_group_lrs")
     if trace_rates:
         behavior_policy_hash = policy_hash(policy.state_dict())
+    experiment = config["experiment"]
+    autonomous_pair = experiment.get("r50_a1_pair")
     episodes, following, timing = session.collect(
         collector, monitor, deadline, number=state["rollouts"] + 1, phase_metrics=True,
         # A matched milestone uses the first complete, normal-sized rollout
         # crossing it, just as the reference did inside its longer run.
-        max_decisions=(None if config["experiment"].get("matched_control") or config["experiment"].get("embedded_r3_gate") or config["experiment"].get("fresh_c2_arm") or config["experiment"].get("r464_teacher_pair") or config["experiment"]["initial_value"] == "random"
-                       else config["experiment"]["decisions"] - state["decisions"]),
+        max_decisions=(None if (autonomous_pair or experiment.get("matched_control") or experiment.get("embedded_r3_gate")
+                               or experiment.get("fresh_c2_arm") or experiment.get("r464_teacher_pair")
+                               or experiment["initial_value"] == "random")
+                       else experiment["decisions"] - state["decisions"]),
         episode_length_hint=(
             state["rollout_summary"]["decisions"] / max(1, state["rollout_summary"]["episodes"])
             if state.get("rollout_summary")
@@ -84,6 +88,11 @@ def _step_collect_phase(
         episodes,
         record_sampling_metrics=config["experiment"].get("record_sampling_metrics", False),
     )
+    if autonomous_pair and summary["decisions"] < config["collection"]["min_learner_decisions_per_update"]:
+        if not deadline_reached(deadline):
+            raise ValueError("Autonomous R50 collection ended before its full decision quota")
+        state["stop_reason"] = "active_time_limit"
+        return None, critic_started
     record_collection(state, summary, config)
     school = config["experiment"].get("fresh_c2_arm") and not fresh_c2_continuation(config)
     if school and state["rollouts"] <= 3:
@@ -293,7 +302,8 @@ def _step_ppo_phase(
             metrics["adam_before"] = before
             metrics["adam_after"] = check_counters(session.optimizer, state, metrics["optimizer_steps"])
             metrics["updated_policy_hash"] = policy_hash(policy.state_dict())
-        record_optimization(state, metrics, config)
+        if not config["experiment"].get("r50_a1_pair") or metrics["update_complete"]:
+            record_optimization(state, metrics, config)
     elif not state["stop_reason"]:
         state["stop_reason"] = "active_time_limit"
     return metrics
@@ -312,7 +322,7 @@ def _commit_ppo_rollout(
     shuffle, identity, clock = session.shuffle, session.identity, session.clock
     monitor.record_cuda_memory(policy, "after_update_release")
     clock.sync()
-    if state["active_seconds"] >= clock.limit(config):
+    if not config["experiment"].get("r50_a1_pair") and state["active_seconds"] >= clock.limit(config):
         state["stop_reason"] = state["stop_reason"] or "active_time_limit"
     elif state["decisions"] >= config["experiment"]["decisions"]:
         state["stop_reason"] = state["stop_reason"] or "decision_limit"

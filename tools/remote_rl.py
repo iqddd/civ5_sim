@@ -36,6 +36,7 @@ def main(argv=None):
         if name == "extend-budget":
             cmd.add_argument("--additional-seconds", type=int, required=True)
             cmd.add_argument("--phase", choices=("training", "critic"), default="training")
+            cmd.add_argument("--arm", choices=("base", "a1"))
             cmd.add_argument("--reason", required=True)
             cmd.add_argument("--request-id")
         if name == "launch":
@@ -81,7 +82,7 @@ def main(argv=None):
         result = status(args.deployment)
     elif args.command == "extend-budget":
         result = extend_remote_budget(args.deployment, args.additional_seconds, args.reason,
-                                      request_id=args.request_id, phase=args.phase)
+                                      request_id=args.request_id, phase=args.phase, arm=args.arm)
     else:
         result = pull(args.deployment, delete_instance=args.delete_instance, transport=Transport(args.transport))
     print(json.dumps(result, indent=2, allow_nan=False))

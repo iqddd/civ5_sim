@@ -939,13 +939,18 @@ def status(directory):
     }
 
 
-def extend_remote_budget(directory, additional_seconds, reason, *, request_id=None, phase="training"):
+def extend_remote_budget(directory, additional_seconds, reason, *, request_id=None, phase="training", arm=None):
     from uuid import uuid4
     from civ5rl.deploy.remote import _connection, _remote_path, _ssh_json
 
     deployment = _read(Path(directory) / "deployment.json")
     if deployment.get("instance_deleted") or not deployment.get("instance"):
         raise ValueError("Deployment has no live instance")
+    pair = deployment.get("resolved_config", {}).get("experiment", {}).get("r50_a1_pair")
+    if arm and (not pair or arm not in ("base", "a1") or phase != "training"):
+        raise ValueError("A training budget arm must belong to the autonomous R50 pair")
+    if pair and phase == "training" and arm is None:
+        raise ValueError("Select the arm whose training budget should be extended")
     request_id = request_id or uuid4().hex
     # Print the ID before SSH so an interrupted caller can retry exactly once.
     print(f"Budget request ID: {request_id}", file=sys.stderr, flush=True)
@@ -964,7 +969,8 @@ result=extend_budget(Path(p['root'])/p['output'],p['seconds'],p['reason'],reques
 print(json.dumps(result,allow_nan=False))
 """
     return _ssh_json(_connection(deployment["instance"]), code, dict(
-        root=_remote_path(deployment["remote_project"]), output=deployment["output"],
+        root=_remote_path(deployment["remote_project"]),
+        output=f"{deployment['output']}/{arm}" if arm else deployment["output"],
         seconds=additional_seconds, reason=reason, request_id=request_id, phase=phase))
 
 

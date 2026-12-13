@@ -275,7 +275,8 @@ def run(config, out, phase, device, runtime_path, max_updates, *, arm=None):
             write_json(out / "status.json", {"status": "training", "stage": "shared"})
             train(config, plan, out, device, runtime_path, stop_before_ppo=True)
             if not (out / EVIDENCE).is_file():
-                write_json(out / "status.json", {"status": "paused", "stage": "shared"})
+                status = read_json(out / "status.json", default={})
+                write_json(out / "status.json", {**status, "status": "paused", "stage": "shared"})
                 return
         if pause_due(out, "update", 0):
             write_json(out / "status.json", {"status": "paused", "stage": "shared"})
@@ -298,7 +299,9 @@ def run(config, out, phase, device, runtime_path, max_updates, *, arm=None):
             state = read_json(directory / "state.json")
             complete = state["rollouts"] == 3 if pilot else state["stop_reason"] == "decision_limit"
             if not complete:
-                write_json(out / "status.json", {"status": "paused", "stage": name, "reason": state["stop_reason"]})
+                status = read_json(directory / "status.json", default={})
+                write_json(out / "status.json", {"status": "paused", "stage": name,
+                                                 "reason": state["stop_reason"] or status.get("reason")})
                 return
         if pilot:
             if any(read_json(path / "state.json")["rollouts"] != 3 for _, path in arms.values()):

@@ -149,7 +149,7 @@ def adapt_critic(session, episodes, deadline, *, features_for=batched_recurrent_
     try:
         gamma = float(ppo.get("gamma", 1.0))
         returns = np.concatenate(episode_returns(episodes, gamma=gamma))
-        strict = bool(experiment.get("r464_teacher_pair"))
+        strict = bool(experiment.get("r464_teacher_pair") or experiment.get("r50_a1_pair"))
         batches = (len(returns) + settings["batch_size"] - 1) // settings["batch_size"]
         required_steps = batches * settings["epochs"]
         budget = ActiveBudget(boundary.out, phase="critic") if strict else None
@@ -196,7 +196,7 @@ def adapt_critic(session, episodes, deadline, *, features_for=batched_recurrent_
             return {"fit_pending": True, **asdict(boundary.progress)}
         if strict and ((boundary.progress.cursor, boundary.progress.steps, boundary.progress.positions_processed)
                        != (required_steps, required_steps, len(returns) * settings["epochs"])):
-            raise ValueError("Incomplete or inconsistent R464 critic fit")
+            raise ValueError("Incomplete or inconsistent shared critic fit")
         refreshed = refresh_episode_old_values(
             policy, episodes, features, device, batch_size=settings["batch_size"],
             bulk_transfer=True, progress=session.clock.progress,

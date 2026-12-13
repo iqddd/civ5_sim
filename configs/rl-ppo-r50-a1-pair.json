@@ -23,6 +23,7 @@
   },
   "experiment": {
     "r50_a1_pair": true,
+    "corpus": null,
     "pair_inputs": "artifacts/preparations/fresh-c2-scouting/ppo-r50-a1-pair-inputs.json",
     "parent": "artifacts/rl/fresh-b-r464-teacher-pair/teacher-on/checkpoints/update-0050.pt",
     "parent_label": "R50",

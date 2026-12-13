@@ -74,6 +74,8 @@ python tools/remote_rl.py launch --deployment DEPLOYMENT --instance INSTANCE_JSO
 
 Для полного запуска с согласованным бюджетом используйте `configs/rl-ppo-r50-a1-pair.json`. Возобновление без `--arm` сначала доводит Base до финиша, затем A1. `launch --mode resume --arm base` и `--arm a1` продолжают указанное плечо после готовности общей границы. `selected.json` фиксирует два выбора по Development. `paired.json` содержит раздельные контрасты Dev и Open. При наличии допущенной вехи отдельная заявка сохраняется в `confirmation/`. Для завершённого пилота и полного прогона используйте штатный аудит и выгрузку.
 
+При исчерпании бюджета критика укажите `remote_rl.py extend-budget --phase critic`. Для учебного лимита укажите `--arm base` или `--arm a1`. После продления вызовите `launch --mode resume`. Если PPO был прерван лимитом, он повторяется на сохранённом полном роллауте с его исходными весами, Adam и RNG.
+
 ### Готовое окружение в образе Vast
 
 Образ собирается из [Dockerfile](../deploy/vast/Dockerfile) задачей `Vast RL image` в GitHub Actions. В нём установлены Python 3.13 с зависимостями RL, 7-Zip с PPMd и rclone. Шаблон Vast фиксирует digest образа и использует прямой SSH.

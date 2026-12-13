@@ -46,7 +46,7 @@ def budget_base(record, *, phase="training") -> float:
         raise ValueError("Invalid experiment configuration for operational budget")
 
     if phase == "critic":
-        if not experiment.get("r464_teacher_pair"):
+        if not (experiment.get("r464_teacher_pair") or experiment.get("r50_a1_pair")):
             raise ValueError("This run has no separately extendable critic phase")
         return float(config["critic"]["active_seconds"])
     if phase != "training":

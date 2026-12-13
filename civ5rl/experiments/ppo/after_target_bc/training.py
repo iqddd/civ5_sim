@@ -346,6 +346,9 @@ def train(
             ResourceMonitor(out / "telemetry") as monitor,
             monitor.capture_cuda_oom(policy),
         ):
+            autonomous_pair = config["experiment"].get("r50_a1_pair")
+            if autonomous_pair:
+                write_json(out / "status.json", {"status": "training"})
             first_rollout = state["rollouts"] + 1
             checked_final_evaluation = False
 
@@ -387,6 +390,10 @@ def train(
                 except FirstRolloutMismatch:
                     write_json(out / "status.json", {"status": "paused", "reason": "paused_before_adam"})
                     return RolloutOutcome.PAUSED
+                if autonomous_pair and not metrics.get("update_complete"):
+                    # The pending checkpoint still holds pre-PPO weights, Adam, RNG and counters.
+                    state["stop_reason"] = "active_time_limit"
+                    return RolloutOutcome.STOPPED
                 _record_replay_runtime(out, metrics)
                 del episodes
                 gc.collect()
@@ -420,6 +427,10 @@ def train(
                 return pause_for_max_updates() if bounded_work_done() and not state["stop_reason"] else False
 
             completed = run_rollouts(session, advance, after_rollout=after_rollout)
+            if autonomous_pair and state["stop_reason"] == "active_time_limit":
+                state["stop_reason"] = None
+                write_json(out / "status.json", {"status": "paused", "reason": "active_time_limit"})
+                return
             if not completed:
                 return
             if not deferred_evaluation and not diagnostic and not checked_final_evaluation and policy_hash(policy.state_dict()) not in state["evaluated"]:
