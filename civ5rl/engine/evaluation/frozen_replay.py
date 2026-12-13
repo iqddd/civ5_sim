@@ -24,6 +24,7 @@ class FrozenDecision:
     logits: list
     sha256: str
     action_features: list | None = None
+    pre_attention: tuple[torch.Tensor, ...] | None = None
 
 
 def _check_start(case, replay):
@@ -64,7 +65,7 @@ def _recorded_legal(replay, index):
 
 @torch.inference_mode()
 def freeze_decision(case, replay, recorded, qualifies, model, device, *,
-                    with_action_features=False, decision_override=None):
+                    with_action_features=False, with_pre_attention=False, decision_override=None):
     """Replay the actual prefix and read the selected public frame exactly once."""
     _check_start(case, replay)
     index = recorded["step_index"]
@@ -91,12 +92,17 @@ def freeze_decision(case, replay, recorded, qualifies, model, device, *,
                 if action not in actions or qualifies(actions) != (i == index):
                     raise ValueError(f"Recorded first eligible decision differs at archive step {i}")
                 features = None
-                if i == index and with_action_features:
+                pre_attention = None
+                if i == index and (with_action_features or with_pre_attention):
                     public_obs, public_actions = (obs, actions) if decision_override is None else decision_override
                     frame = agent.encoder.encode(public_obs, public_actions)
                     batch = batch_inputs([frame], device, compact_units=model.attention_backend == "compact_fp32")
-                    logits, agent.hidden, _, representations = model.action_representations(batch, agent.hidden)
-                    features = representations[0, :len(actions)].cpu().tolist()
+                    if with_pre_attention:
+                        logits, agent.hidden, views = model.pre_attention_views(batch, agent.hidden)
+                        pre_attention = tuple(view[0, batch["action_mask"][0]].cpu() for view in views)
+                    else:
+                        logits, agent.hidden, _, representations = model.action_representations(batch, agent.hidden)
+                        features = representations[0, :len(actions)].cpu().tolist()
                 else:
                     logits = agent._infer(obs, actions)
                 if i == index:
@@ -108,7 +114,7 @@ def freeze_decision(case, replay, recorded, qualifies, model, device, *,
                     before = env.capture_boundary()
                     return FrozenDecision(
                         before, agent.encoder, agent.hidden, obs, actions, logits[0, :len(actions)].tolist(),
-                        boundary_fingerprint(before, agent.encoder, agent.hidden), features,
+                        boundary_fingerprint(before, agent.encoder, agent.hidden), features, pre_attention,
                     )
                 agent.encoder.remember_action(action, obs)
                 result = env.step(action)

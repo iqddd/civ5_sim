@@ -136,6 +136,7 @@ def main():
     started = perf_counter()
     config = json.loads(args.config.read_text(encoding="utf-8"))
     kind = config.get("kind")
+    from civ5rl.protocols.comparison.clash_preference import KIND as PREFERENCE
     from civ5rl.protocols.evaluation.frozen_r50 import KINDS as FROZEN_R50_KINDS
 
     if kind in FROZEN_R50_KINDS:
@@ -143,9 +144,18 @@ def main():
 
         if args.phase not in ("prepare", "precheck", "evaluate", "resume", "report"):
             parser.error("Frozen R50 supports prepare, precheck, evaluate, resume and report")
-        if (args.game or args.runtime_config or any(getattr(args, name) is not None for name in RUNTIME_FLAGS)
+        preference_prepare = kind == PREFERENCE and args.phase == "prepare"
+        flags = tuple(name for name in RUNTIME_FLAGS if not (preference_prepare and name == "workers"))
+        if ((args.game and not preference_prepare) or args.runtime_config
+                or any(getattr(args, name) is not None for name in flags)
                 or args.history_microbatch is not None or args.compile is not None):
             parser.error("Frozen R50 uses its fixed experiment inputs and CUDA evaluation runtime")
+        if preference_prepare:
+            from civ5rl.experiments.architecture_probes.clash_preference_worlds import prepare_panel
+
+            if args.game is None or args.out is not None:
+                parser.error("R50 preference prepare requires --game and the canonical output directory")
+            prepare_panel(config, args.game, workers=4 if args.workers is None else args.workers)
         if args.phase == "precheck":
             _check_output(parser, args, config)
         return run(args.phase, config, (args.out or ROOT / config["output"]).resolve())

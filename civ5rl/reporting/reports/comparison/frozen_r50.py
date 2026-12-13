@@ -1,6 +1,7 @@
 """Render the frozen R50 reports from their saved measurements."""
 
 from civ5rl.protocols.evaluation.frozen_r50 import CONFIRMATION
+from civ5rl.protocols.comparison.clash_preference import KIND as PREFERENCE
 from civ5rl.protocols.comparison.clash_transfer import KIND as TRANSFER
 from civ5rl.provenance.common import atomic_output, read_json
 
@@ -87,6 +88,11 @@ def report(directory, *, config, finalizing=False):
 
         result = read_json(directory / "summary.json", default=None)
         lines = transfer_lines(directory, result) if result is not None else None
+    elif kind == PREFERENCE:
+        from civ5rl.reporting.reports.comparison.r50_clash_preference import lines as preference_lines
+
+        result = read_json(directory / "summary.json", default=None)
+        lines = preference_lines(directory, result) if result is not None else None
     else:
         result = read_json(directory / "summary.json", default=None)
         lines = _public(result) if result is not None else None

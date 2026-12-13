@@ -1,5 +1,6 @@
 """Prepare, execute, and resume frozen R50 evaluations."""
 
+from civ5rl.protocols.comparison import clash_preference
 from civ5rl.protocols.comparison.clash_transfer import KIND as TRANSFER, VERSION as TRANSFER_VERSION
 from civ5rl.protocols.evaluation.frozen_r50 import CONFIRMATION, inputs
 from civ5rl.provenance.common import ROOT, configure, read_json, write_json
@@ -41,6 +42,7 @@ def run(phase, config, out):
     from civ5rl.reporting.reports.comparison.frozen_r50 import report
 
     smoke = phase == "precheck"
+    preference = config["kind"] == clash_preference.KIND
     if not smoke:
         execution_session(out, "resume")
     with RunLock(out), evaluation_precision():
@@ -55,9 +57,12 @@ def run(phase, config, out):
             if result["status"] != "passed":
                 raise ValueError(f"Completed R50 evaluation failed audit: {result}")
             return result
-        workers = 2 if smoke and config["kind"] == TRANSFER else 1 if smoke else None
+        workers = 2 if smoke and (config["kind"] == TRANSFER or preference) else 1 if smoke else None
         wait_seconds = None
-        if not smoke and config["kind"] == TRANSFER:
+        if not smoke and preference:
+            workers = min(config["workers"], 2 * automatic_evaluation_workers())
+            wait_seconds = 0
+        elif not smoke and config["kind"] == TRANSFER:
             # Branch processes spend time blocked on the inference service.
             # Keep more requests in flight without holding ready batches for a deadline.
             workers = config.get("workers", min(32, 2 * automatic_evaluation_workers()))
@@ -72,9 +77,14 @@ def run(phase, config, out):
             passport = dict(plan_sha256=digest(plan), execution=execution,
                             evaluator=evaluator_fingerprint(), runtime=runtime.identity(),
                             policies={role: list(identity) for role, identity in policies.items()},
-                            public_reply=REPLY_VERSION if config["kind"] not in (CONFIRMATION, TRANSFER) else None)
+                            public_reply=REPLY_VERSION if config["kind"] not in
+                            (CONFIRMATION, TRANSFER, clash_preference.KIND) else None)
             if config["kind"] == TRANSFER:
                 passport["algorithm"] = TRANSFER_VERSION
+            if preference:
+                passport["algorithm"] = clash_preference.VERSION
+                if policies["R50"][0] != config["parent_policy_hash"]:
+                    raise ValueError("Frozen preference actor hash differs from R50")
             _seal(out / "passport.json", passport)
             try:
                 write_json(out / "status.json", {"status": "running", "phase": "evaluation"})
@@ -86,6 +96,10 @@ def run(phase, config, out):
                         result = evaluate(plan, out, runtime=passport["runtime"], smoke=smoke)
                     elif config["kind"] == TRANSFER:
                         from civ5rl.experiments.evaluation.r50_clash_transfer import evaluate
+
+                        result = evaluate(plan, out, runtime=runtime, monitor=monitor, smoke=smoke)
+                    elif preference:
+                        from civ5rl.experiments.evaluation.r50_clash_preference import evaluate
 
                         result = evaluate(plan, out, runtime=runtime, monitor=monitor, smoke=smoke)
                     else:

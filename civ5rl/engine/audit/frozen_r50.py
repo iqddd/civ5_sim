@@ -1,9 +1,9 @@
 """Audit Additional and first-clash results without opening any new battles."""
 
-from civ5rl.protocols.comparison import clash_transfer, public_clash
+from civ5rl.protocols.comparison import clash_preference, clash_transfer, public_clash
 from civ5rl.protocols.evaluation.frozen_r50 import CONFIRMATION
 from civ5rl.protocols.evaluation.r50_confirmation import SERIES, summarize
-from civ5rl.provenance.common import file_sha256, read_json
+from civ5rl.provenance.common import ROOT, file_sha256, read_json
 from civ5sim.engine import digest
 
 
@@ -48,6 +48,19 @@ def audit(directory, plan):
             if rows != read_json(directory / "outcomes.json") or summary != read_json(directory / "summary.json"):
                 raise ValueError("Transfer summary differs from the frozen choices and branch ledger")
             evidence = dict(cases=len(rows), eligible=summary["eligible"]["all"], simulations=summary["simulations"])
+        elif section == "r50_clash_preference":
+            from civ5rl.engine.audit.r50_clash_preference import collect
+
+            key = plan["cases_path"]
+            if (passport["algorithm"] != clash_preference.VERSION
+                    or passport["policies"]["R50"][0] != plan["config"]["parent_policy_hash"]
+                    or file_sha256(ROOT / key) != plan["files"][key]):
+                raise ValueError("Preference panel or parent actor differs from its passport")
+            rows, summary = collect(directory, plan, passport, read_json(ROOT / key))
+            if rows != read_json(directory / "outcomes.json") or summary != read_json(directory / "summary.json"):
+                raise ValueError("Preference summary differs from the sealed decisions and outcomes")
+            evidence = dict(cases=len(rows), eligible=summary["groups"]["all"]["eligible"],
+                            simulations=summary["simulations"])
         else:
             from civ5rl.engine.audit.r50_public_clash import collect
 

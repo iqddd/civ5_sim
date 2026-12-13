@@ -16,6 +16,18 @@ def task(site, directory, position, key, damage_seed, action, *, history=False):
     )
 
 
+def read_branches(directory, phase_name, position, keys):
+    saved = read_json(directory / f"{phase_name}.json")
+    if (saved["key"] != position["key"] or set(saved["branches"]) != set(keys)
+            or saved.get("sha256") != branch_cache_hash(phase_name, saved)):
+        raise ValueError(f"Missing or unexpected {phase_name} branches: {directory.name}")
+    for branch in saved["branches"].values():
+        if (branch["outcome"] not in {"W", "D", "L"} or branch["commands"] < 1
+                or len(branch["terminal_sha256"]) != 64):
+            raise ValueError(f"Invalid {phase_name} branch: {directory.name}")
+    return saved["branches"]
+
+
 def phase(executor, groups, phase_name, *, update):
     """Run pending branch tasks across positions, sealing each completed result."""
     jobs = {}

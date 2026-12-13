@@ -5,6 +5,7 @@ import math
 import numpy as np
 
 from civ5rl.engine.analysis import paired_ridge
+from civ5rl.engine.evaluation.frozen_phase import read_branches
 from civ5rl.protocols.comparison import clash_transfer as protocol, public_clash
 from civ5rl.provenance.common import file_sha256, read_json
 from civ5sim.engine import Action, digest
@@ -63,21 +64,9 @@ def archive_key(position):
     return digest([position["key"], "archive"])
 
 
-def _branches(target, phase, position, keys):
-    saved = read_json(target / f"{phase}.json")
-    if (saved["key"] != position["key"] or set(saved["branches"]) != set(keys)
-            or saved.get("sha256") != public_clash.branch_cache_hash(phase, saved)):
-        raise ValueError(f"Missing or unexpected {phase} branches: {target.name}")
-    for branch in saved["branches"].values():
-        if (branch["outcome"] not in {"W", "D", "L"} or branch["commands"] < 1
-                or len(branch["terminal_sha256"]) != 64):
-            raise ValueError(f"Invalid {phase} branch: {target.name}")
-    return saved["branches"]
-
-
 def verify_archive(target, position):
     key = archive_key(position)
-    branch = _branches(target, "archive", position, [key])[key]
+    branch = read_branches(target, "archive", position, [key])[key]
     if (digest(branch["history"]) != position["archive_history_hash"]
             or branch["terminal_sha256"] != position["archive_terminal_sha256"]):
         raise ValueError(f"Unchanged branch differs from the original replay: {target.name}")
@@ -85,7 +74,7 @@ def verify_archive(target, position):
 
 def paired_results(target, position, phase):
     keys = protocol.candidate_keys(position, phase)
-    saved = _branches(target, phase, position, [key for group in keys for key in group])
+    saved = read_branches(target, phase, position, [key for group in keys for key in group])
     return [[saved[key]["outcome"] for key in group] for group in keys]
 
 

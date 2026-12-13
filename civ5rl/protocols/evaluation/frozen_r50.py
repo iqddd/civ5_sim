@@ -3,14 +3,14 @@
 from collections import Counter
 from pathlib import Path
 
-from civ5rl.protocols.comparison import clash_transfer
+from civ5rl.protocols.comparison import clash_preference, clash_transfer
 from civ5rl.protocols.corpus.turn_reset import validate_case
 from civ5rl.provenance.common import file_sha256, read_json
 from civ5sim.engine import digest
 
 CONFIRMATION = "rl01.r50_champion_confirmation"
 PUBLIC_CLASH = "rl01.r50_public_clash"
-KINDS = {CONFIRMATION, PUBLIC_CLASH, clash_transfer.KIND}
+KINDS = {CONFIRMATION, PUBLIC_CLASH, clash_transfer.KIND, clash_preference.KIND}
 
 ARCHIVED_M6 = {
     "cp": {"W": 214, "D": 11, "L": 31},
@@ -111,6 +111,8 @@ def _public_clash(root, config, hashes):
 
 def inputs(root, config):
     """Read the fixed panel and enumerate exactly the hash-verified input files."""
+    if config["kind"] == clash_preference.KIND:
+        return clash_preference.inputs(root, config)
     if config["kind"] == clash_transfer.KIND:
         return clash_transfer.inputs(root, config)
     root = Path(root)

@@ -1152,8 +1152,7 @@ class Policy(nn.Module):
             context_embedding = self.context(torch.cat(parts, -1).float())
         return context_embedding
 
-    def heads(self, batch, x, h, *, compute_value=True, return_value_features=False, return_actions=False,
-              ablate_command_units=False, ablate_action_context=False):
+    def _command_inputs(self, batch, x, h):
         b, n, _ = x.shape
         offsets = torch.arange(b, device=x.device)[:, None] * n
         flat = x.reshape(b * n, self.hex_dim)
@@ -1184,6 +1183,14 @@ class Policy(nn.Module):
                 first = self.action[0](action_input.float())
             if self.variant_spec.attack_preview:
                 first = first + self.attack_preview(batch["attack_preview"].float())
+        return first, embeddings
+
+    def heads(self, batch, x, h, *, compute_value=True, return_value_features=False, return_actions=False,
+              ablate_command_units=False, ablate_action_context=False):
+        first, embeddings = self._command_inputs(batch, x, h)
+        with torch.autocast(h.device.type, enabled=False):
+            mask = batch["action_mask"]
+            if self.variant_spec.attack_preview:
                 if self.variant_spec.action_units or (compute_value and self.variant_spec.value_units):
                     keys, valid = _public_keys(batch, x)
                 if self.variant_spec.action_units and not ablate_command_units:
@@ -1247,6 +1254,24 @@ class Policy(nn.Module):
         """Expose actor features from the same pass and recurrence as regular decisions."""
         logits, _, hidden, x, actions = self._forward(batch, hidden, compute_value=False, return_actions=True)
         return logits, hidden, x, actions
+
+    def pre_attention_views(self, batch, hidden):
+        """Read a frame with and without army history for a pre-GELU actor probe."""
+        spec = self.variant_spec
+        if (not spec.action_context_pre_gelu or not self.is_recurrent or spec.cell_memory
+                or spec.action_units or spec.move_reveal or spec.reset_army_each_half_turn
+                or spec.reset_army_each_decision or hasattr(self, "action_readout")):
+            raise ValueError("Expected a pre-GELU actor with an unmodified army GRU")
+        self._check_hidden(hidden, len(batch["cells"]))
+        cells, context = self.encode_spatial(batch)
+        with torch.autocast(context.device.type, enabled=False):
+            inputs = context[None].float()
+            carry, next_hidden = self.memory(inputs, None if hidden is None else hidden.float())
+            frame, _ = self.memory(inputs)
+            carry_input, _ = self._command_inputs(batch, cells, carry[0])
+            frame_input, _ = self._command_inputs(batch, cells, frame[0])
+        logits, _ = self.score_heads(batch, cells, carry[0], compute_value=False)
+        return logits, next_hidden, (carry_input, frame_input)
 
     def _forward(self, batch, hidden=None, *, sequence=False, compute_value=True, return_actions=False):
         if self.variant_spec.reset_army_each_decision:

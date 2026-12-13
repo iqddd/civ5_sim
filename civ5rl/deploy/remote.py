@@ -9,6 +9,7 @@ import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
 
+from civ5rl.protocols.comparison.clash_preference import KIND as CLASH_PREFERENCE
 from civ5rl.protocols.evaluation.frozen_r50 import KINDS as FROZEN_R50_KINDS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -258,6 +259,8 @@ def stage_inputs(
         extra_inputs = [*extra_inputs, str(PurePosixPath(cfg["source"]) / "positions.sqlite")]
         if not cfg.get("pilot"):
             extra_inputs.extend(str(PurePosixPath(cfg["reference"]) / f) for f in cfg["reference_hashes"])
+    if cfg.get("kind") == CLASH_PREFERENCE:
+        manifest = str(PurePosixPath(cfg["preparation"]) / "manifest.json")
     manifest = (
         manifest or cfg.get("target_manifest") or experiment.get("parent_manifest")
     )
