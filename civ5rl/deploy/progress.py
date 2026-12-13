@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from civ5rl.deploy.remote import _connection, _read, _remote_path, _ssh_json
+from civ5rl.deploy.remote import _connection, _read, _remote_job_python, _remote_path, _ssh_json
 from civ5rl.reporting.progress.model import Observation, estimate
 
 
@@ -42,7 +42,7 @@ print(json.dumps(collect_progress(source, alpha=p['alpha'], exclude_compilation=
             "alpha": alpha,
             "exclude_compilation": exclude_compilation,
         },
-        python_bin=_remote_path(deployment["remote_root"]) + "/.venv/bin/python",
+        python_bin=_remote_job_python(deployment),
     )
     if result.get("status") == "unknown" and not result.get("kind"):
         return estimate(Observation("waiting", "initializing", "work", 0, None),

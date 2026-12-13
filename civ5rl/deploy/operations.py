@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import ExitStack
 from uuid import uuid4
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -59,6 +60,13 @@ EXECUTION_PROGRESS_KINDS = CONTACT_FIT_KINDS | {"rl01.r50_value_of_scouting", "r
 SYNC_MAX_ENTRIES = 100000
 SYNC_MAX_MIB = 16384
 LARGE_INPUT_GROUP_BYTES = 400_000_000
+DRIVE_STAGE_FILE = "drive-stage.json"
+DRIVE_RETRY_POLICY = json.dumps({
+    "min_batch_mib": 128,
+    "window_seconds": 30,
+    "min_mib_per_second": 1,
+    "max_fraction": 0.5,
+})
 
 
 def _relative(name):
@@ -318,7 +326,7 @@ class Transport:
             / ".codex/skills/remote-python-ssh/scripts/assistant_remote_python.py"
         )
 
-    def invoke(self, instance, args):
+    def invoke(self, instance, args, *, drive_stage=None):
         command = [
             sys.executable,
             str(self.script),
@@ -333,15 +341,24 @@ class Transport:
         if instance.get("https_port"):
             env["ASSISTANT_HTTPS_PORT"] = str(instance["https_port"])
         if self.method == "rclone-drive" and "--prepare" in args:
-            env["ASSISTANT_RCLONE_PREPARE_UPLOAD_RETRY"] = json.dumps({
-                "min_batch_mib": 128,
-                "window_seconds": 30,
-                "min_mib_per_second": 1,
-                "max_fraction": 0.5,
-            })
+            env["ASSISTANT_RCLONE_PREPARE_UPLOAD_RETRY"] = DRIVE_RETRY_POLICY
+            if drive_stage is not None:
+                env["ASSISTANT_RCLONE_PREPARE_STAGE_FILE"] = str(drive_stage)
         return subprocess.run(
             command, stdin=subprocess.DEVNULL, check=False, env=env
         ).returncode
+
+    def stage_drive(self, state, *, prepare=None):
+        command = [sys.executable, str(self.script.with_name("rclone_drive_stage.py")), "--state", str(state)]
+        if prepare is None:
+            command.append("discard")
+        else:
+            command.extend(("stage", "--prepare", str(prepare), "--max-entries", str(SYNC_MAX_ENTRIES),
+                            "--max-bytes", str(SYNC_MAX_MIB * 1024 * 1024)))
+        env = {**os.environ, "ASSISTANT_RCLONE_PREPARE_UPLOAD_RETRY": DRIVE_RETRY_POLICY}
+        completed = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   check=True, env=env, encoding="utf-8")
+        return json.loads(completed.stdout)
 
     def validate_attach(self, deployment):
         job = deployment["job"]
@@ -404,7 +421,7 @@ print(json.dumps(runtime, allow_nan=False))
 
     def download_packet(self, deployment, transfer):
         from civ5rl.deploy.archive import unpack
-        from civ5rl.deploy.remote import _connection, _remote_path, _ssh_json
+        from civ5rl.deploy.remote import _connection, _remote_job_python, _remote_path, _ssh_json
 
         connection = _connection(deployment["instance"])
         code = """
@@ -438,7 +455,7 @@ print(json.dumps(dict(files=len(m['files']), archived_files=len(archived), paylo
         packed = _ssh_json(connection, code, dict(root=_remote_path(deployment["remote_project"]),
                   source=_remote_path(transfer["destination"]), packet=_remote_path(transfer["remote_download"]),
                   upload=_remote_path(transfer["remote_upload"]), token=transfer["token"]), timeout=7200,
-                  python_bin=deployment["remote_root"] + "/.venv/bin/python")
+                  python_bin=_remote_job_python(deployment))
         host, port, user, key = connection
         scripts = str(self.script.parent)
         if scripts not in sys.path:
@@ -538,19 +555,30 @@ def _attach(directory, deployment, transport):
     return result
 
 
+def stage(directory, *, discard=False, transport=None):
+    directory = Path(directory).resolve()
+    transport = transport or Transport("rclone-drive")
+    with RunLock(directory), RunLock(directory, "drive-stage.lock"):
+        state = directory / DRIVE_STAGE_FILE
+        if discard:
+            return transport.stage_drive(state)
+        verify_package(directory, _read(directory / "deployment.json"))
+        return transport.stage_drive(state, prepare=directory / "prepare.json")
+
+
 def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime=None, host_resume_reason=None,
            continue_dual_target=False, diagnostic_cpv2=False, spatial_graph_benchmark=None, tune_workers=False,
-           arm=None):
+           arm=None, staged_inputs=None, image_venv=False):
     """Attach to active jobs or prepare a durable launch with explicit recovery.
 
-    Retry preparation only when the same job is confirmed cancelled_before_launch
-    with execution and pre_sync both not_started. Ambiguous remote state must not
-    trigger another process. Input/output transport packets are separate; reverse
-    post-sync of an input packet alone does not establish result delivery.
+    Retry a confirmed prelaunch cancellation or transfer failure. Ambiguous
+    remote state must not trigger another process. Input/output transport
+    packets are separate; reverse post-sync of an input packet alone does not
+    establish result delivery.
     """
     directory = Path(directory).resolve()
     transport = transport or Transport()
-    with RunLock(directory):
+    with RunLock(directory), ExitStack() as stage_lock:
         deployment = _read(directory / "deployment.json")
         if deployment.get("instance_deleted"):
             raise ValueError("The bound instance has been deleted")
@@ -587,6 +615,20 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
         prepare_path = directory / "prepare.json"
         if mode == "resume" and spatial_graph_benchmark is None:
             spatial_graph_benchmark = deployment.get("spatial_graph_benchmark")
+        if staged_inputs is not None and (getattr(transport, "method", None) != "rclone-drive"
+                                         or spatial_graph_benchmark):
+            raise ValueError("--staged-inputs requires rclone-drive with prepare input mirrors")
+        drive_stage = None
+        if getattr(transport, "method", None) == "rclone-drive" and not spatial_graph_benchmark:
+            state = Path(staged_inputs or directory / DRIVE_STAGE_FILE).resolve()
+            if staged_inputs is not None or state.is_file():
+                stage_lock.enter_context(RunLock(state.parent, "drive-stage.lock"))
+                if state.is_file():
+                    if _read(state).get("revision") != deployment["fingerprint"]:
+                        raise ValueError(f"Drive staging receipt belongs to a different prepare revision: {state}")
+                    drive_stage = state
+                elif staged_inputs is not None:
+                    raise ValueError(f"Drive staging receipt not found: {state}")
         if spatial_graph_benchmark:
             if (mode != "resume" or deployment["kind"] != "rl01.ppo_after_target_bc"
                     or deployment.get("final_run_bundle") != 1):
@@ -607,16 +649,21 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
                     return _attach(directory, deployment, transport)
                 raise ValueError("Wait for a paused update boundary before changing the running checkout")
         tuning_transfer = None
+        retry_transfer = None
         if deployment.get("job"):
             previous = _job_result(directory, deployment)
             phase = previous.get("lifecycle", {}).get("phase")
+            pre_sync = previous.get("pre_sync", {}).get("status")
+            failed_pre_sync = pre_sync == "failed_transfer" and previous.get("status") == "pre_sync_failed_transfer"
             cancelled_before_launch = (
                 phase == "cancelled_before_launch"
                 and previous.get("job_id") == deployment["job"].get("id")
                 and previous.get("execution", {}).get("status") == "not_started"
-                and previous.get("pre_sync", {}).get("status") == "not_started"
+                and (pre_sync == "not_started" or failed_pre_sync)
             )
             if phase == "prelaunch_interrupted" or cancelled_before_launch:
+                if cancelled_before_launch and failed_pre_sync and deployment["job"]["mode"] == mode:
+                    retry_transfer = deployment["job"].get("transfer")
                 _receipt(deployment, "prelaunch_retry", job_id=deployment["job"].get("id"),
                          previous_status=previous.get("status"))
                 deployment["job"] = None
@@ -744,10 +791,16 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
 
             scientific_destination = local_sync_dir
             remote_destination = remote_sync_dir
-            token = uuid4().hex
             transfer_dir = directory / "transfers" / f"job-{sequence}"
             local_sync_dir = transfer_dir / "upload"
-            remote_sync_dir = deployment["remote_root"] + f"/transport/job-{sequence}/upload"
+            if retry_transfer:
+                # The worker never started. Mirror into the same destination so
+                # a verified file from the interrupted upload can be reused.
+                remote_sync_dir = retry_transfer["remote_upload"]
+                token = retry_transfer["token"]
+            else:
+                remote_sync_dir = deployment["remote_root"] + f"/transport/job-{sequence}/upload"
+                token = uuid4().hex
             from civ5rl.provenance.lock import is_active
 
             if mode != "tune" and is_active(scientific_destination):
@@ -782,6 +835,19 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
                     packet=deployment["remote_root"] + "/" + item["packet"],
                     destination=deployment["remote_project"] + "/" + item["destination"],
                     token=item["token"], reuse_verified=item.get("reuse_verified", False)))]
+        venv = "auto"
+        if image_venv:
+            from civ5rl.deploy.image import IMAGE_VENV, matching_image_venv
+
+            prepare = _read(prepare_path)
+            if matching_image_venv(target, prepare):
+                prepare.pop("requirements")
+                prepare.pop("uv_shared_cache", None)
+                prepare_path = directory / f"prepare-image-{sequence}.json"
+                _write(prepare_path, prepare)
+                venv = IMAGE_VENV
+                job["venv"] = venv
+            print(f"[prepare] venv={venv}", file=sys.stderr, flush=True)
         budget_seconds = int(
             resolved_cfg.get("experiment", {}).get("active_seconds", 0)
             or (
@@ -794,7 +860,7 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
             "--prepare",
             str(prepare_path),
             "--venv",
-            "auto",
+            venv,
             "--local-sync-dir",
             str(local_sync_dir),
             "--remote-sync-dir",
@@ -826,7 +892,10 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
             args.extend(["--env", "PYTORCH_ALLOC_CONF=expandable_segments:True"])
         _receipt(deployment, "launch_intent", mode=mode)
         _write(directory / "deployment.json", deployment)
-        code = transport.invoke(target, args)
+        if drive_stage is None:
+            code = transport.invoke(target, args)
+        else:
+            code = transport.invoke(target, args, drive_stage=drive_stage)
         result = _job_result(directory, deployment)
         job["id"] = result.get("job_id")
         _receipt(deployment, "launch", mode=mode, returncode=code, job_id=job["id"])
@@ -835,7 +904,14 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
             raise RuntimeError(
                 "Durable launch not confirmed; inspect/attach the saved operation, do not restart"
             )
-        return {"job_id": job["id"], "mode": mode, "status": "launched"}
+        launched = {"job_id": job["id"], "mode": mode, "status": "launched"}
+        if drive_stage is not None:
+            try:
+                transport.stage_drive(drive_stage)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                print(f"Staged Drive object cleanup pending: {drive_stage}: {exc}", file=sys.stderr, flush=True)
+                launched["stage_cleanup_pending"] = str(drive_stage)
+        return launched
 
 
 def status(directory):

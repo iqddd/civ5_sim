@@ -1,4 +1,4 @@
-"""Package, launch, inspect and retrieve experiments on an existing instance."""
+"""Package, stage, launch, inspect and retrieve remote experiments."""
 
 import argparse
 import json
@@ -15,7 +15,7 @@ def main(argv=None):
         if code:
             raise SystemExit(code)
         return code
-    from civ5rl.deploy.operations import Transport, launch, package, pull, status, extend_remote_budget
+    from civ5rl.deploy.operations import Transport, launch, package, pull, stage, status, extend_remote_budget
 
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -26,9 +26,11 @@ def main(argv=None):
     cmd.add_argument("--instance")
     cmd.add_argument("--extra-input", action="append", default=[])
     cmd.add_argument("--tuning-source", help="Saved comparison collection used for worker-count measurement")
-    for name in ("launch", "status", "pull", "extend-budget"):
+    for name in ("stage", "launch", "status", "pull", "extend-budget"):
         cmd = commands.add_parser(name)
         cmd.add_argument("--deployment", required=True)
+        if name == "stage":
+            cmd.add_argument("--discard", action="store_true", help="Remove this deployment's staged Drive objects")
         if name in ("launch", "pull"):
             cmd.add_argument("--transport", choices=("https", "ssh-stdio", "rclone-drive"))
         if name == "extend-budget":
@@ -37,6 +39,8 @@ def main(argv=None):
             cmd.add_argument("--reason", required=True)
             cmd.add_argument("--request-id")
         if name == "launch":
+            cmd.add_argument("--staged-inputs", type=Path, help="Use a Drive staging receipt from another deployment")
+            cmd.add_argument("--image-venv", action="store_true", help="Use the Vast image venv when its requirements match")
             cmd.add_argument("--arm", choices=("teacher-on", "teacher-off"))
             cmd.add_argument("--host-resume-reason")
             cmd.add_argument("--spatial-graph-benchmark", type=Path,
@@ -61,13 +65,16 @@ def main(argv=None):
             args.config, args.out, instance=args.instance, extra_inputs=args.extra_input,
             tuning_source=args.tuning_source,
         )
+    elif args.command == "stage":
+        result = stage(args.deployment, discard=args.discard)
     elif args.command == "launch":
         result = launch(args.deployment, args.mode, instance=args.instance, transport=Transport(args.transport),
                         spatial_graph_benchmark=args.spatial_graph_benchmark,
                         host_resume_reason=args.host_resume_reason,
                         continue_dual_target=args.continue_after_dual_target,
                         diagnostic_cpv2=args.diagnostic_cpv2,
-                        tune_workers=args.tune_workers, arm=args.arm,
+                        tune_workers=args.tune_workers, arm=args.arm, staged_inputs=args.staged_inputs,
+                        image_venv=args.image_venv,
                         evaluation_runtime={k: getattr(args, "evaluation_" + k) for k in ("device", "workers", "max_batch", "wait_seconds")
                                             if getattr(args, "evaluation_" + k) is not None})
     elif args.command == "status":

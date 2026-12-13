@@ -1,0 +1,48 @@
+name: Vast RL image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['vast-image/**']
+    paths:
+      - .github/workflows/vast-rl-image.yml
+      - deploy/vast/**
+      - requirements.txt
+      - requirements-rl.txt
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and verify image
+        env:
+          BUILD_REVISION: ${{ github.sha }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+        run: |
+          docker build --platform linux/amd64 --file deploy/vast/Dockerfile \
+            --label "org.opencontainers.image.source=https://github.com/$SOURCE_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$BUILD_REVISION" \
+            --tag civ5-rl-runtime .
+          docker run --rm --entrypoint /opt/civ5-rl/bin/python civ5-rl-runtime \
+            -c 'import lupa, torch; assert torch.version.cuda == "13.2"'
+      - name: Publish to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_REVISION: ${{ github.sha }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          image="ghcr.io/${REPOSITORY_OWNER,,}/civ5-rl-runtime"
+          ref="$image:$BUILD_REVISION"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag civ5-rl-runtime "$ref"
+          docker push "$ref" | tee "$RUNNER_TEMP/civ5-image-push.log"
+          digest=$(awk '/digest: sha256:/ {print $3}' "$RUNNER_TEMP/civ5-image-push.log")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf '`%s@%s`\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"

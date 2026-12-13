@@ -579,6 +579,11 @@ def _remote_path(path):
     return path
 
 
+def _remote_job_python(deployment):
+    venv = deployment["job"].get("venv") or f"{deployment['remote_root']}/.venv"
+    return _remote_path(f"{venv}/bin/python")
+
+
 def _ssh_json(connection, code, payload, *, timeout=120, python_bin="python3"):
     host, port, user, key = connection
     command = [

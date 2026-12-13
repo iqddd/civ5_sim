@@ -28,6 +28,7 @@ class FakeTransport:
         self.attaches = 0
         self.deletes = 0
         self.last_args = None
+        self.drive_stage = None
         self.runtime = {"num_envs": 16}
         self.attach_result = None
 
@@ -35,8 +36,9 @@ class FakeTransport:
         if deployment["job"]["id"] != "fixture-job":
             raise ValueError("unrelated job")
 
-    def invoke(self, instance, args):
+    def invoke(self, instance, args, *, drive_stage=None):
         self.last_args = args
+        self.drive_stage = drive_stage
         if "--attach" in args:
             self.attaches += 1
             if self.attach_result is not None:
@@ -66,6 +68,39 @@ class FakeTransport:
 
 
 class ManagementTests(unittest.TestCase):
+    def test_drive_stage_survives_failed_launch_and_is_consumed_by_new_deployment(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            first, transport = self.deployment(root / "first", kind="rl01.ppo_target_scale")
+            state = first / remote.DRIVE_STAGE_FILE
+            transport.method = "rclone-drive"
+
+            def stage_drive(receipt, *, prepare=None):
+                self.assertEqual(receipt, state)
+                if prepare is not None:
+                    self.assertEqual(prepare, first / "prepare.json")
+                    write(receipt, {"schema": 1, "revision": "fixture", "batches": {}})
+                else:
+                    receipt.unlink()
+                return {"status": "staged" if prepare is not None else "discarded"}
+
+            transport.stage_drive = Mock(side_effect=stage_drive)
+            self.assertEqual(remote.stage(first, transport=transport)["status"], "staged")
+            with patch.object(transport, "invoke", return_value=5) as failed:
+                with self.assertRaisesRegex(RuntimeError, "Durable launch not confirmed"):
+                    remote.launch(first, "run", transport=transport)
+                self.assertEqual(failed.call_args.kwargs["drive_stage"], state)
+            self.assertTrue(state.is_file())
+            transport.stage_drive.assert_called_once()
+
+            new, replacement = self.deployment(root / "new", kind="rl01.ppo_target_scale")
+            replacement.method = "rclone-drive"
+            replacement.stage_drive = Mock(side_effect=stage_drive)
+            self.assertEqual(remote.launch(new, "run", transport=replacement, staged_inputs=state)["status"], "launched")
+            self.assertEqual(replacement.drive_stage, state)
+            replacement.stage_drive.assert_called_once_with(state)
+            self.assertFalse(state.exists())
+
     def test_remote_ppmd_provisions_missing_codec_and_is_idempotent(self):
         import os
         import shutil
@@ -194,6 +229,57 @@ class ManagementTests(unittest.TestCase):
             remote.launch(deploy, "resume", transport=transport)
             self.assertIn("--script-arg=resume", transport.last_args)
             self.assertEqual(transport.starts, 2)
+
+    def test_confirmed_pre_sync_failure_reuses_remote_packet_on_retry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            deploy, transport = self.deployment(Path(temp), "rl01.ppo_target_scale")
+            state_path = deploy / "deployment.json"
+            saved = json.loads(state_path.read_text())
+            saved["archive_transport"] = 1
+            write(state_path, saved)
+
+            def fail_pre_sync(instance, args):
+                write(Path(args[args.index("--result-json") + 1]), {
+                    "job_id": "fixture-job",
+                    "status": "pre_sync_failed_transfer",
+                    "pre_sync": {"status": "failed_transfer"},
+                    "execution": {"status": "not_started"},
+                    "lifecycle": {"phase": "cancelled_before_launch"},
+                })
+                return 3
+
+            with patch.object(transport, "invoke", side_effect=fail_pre_sync):
+                with self.assertRaisesRegex(RuntimeError, "Durable launch not confirmed"):
+                    remote.launch(deploy, "run", transport=transport)
+            failed = json.loads(state_path.read_text())["job"]
+
+            remote.launch(deploy, "run", transport=transport)
+            retried = json.loads(state_path.read_text())["job"]
+            self.assertNotEqual(retried["result"], failed["result"])
+            self.assertEqual(retried["transfer"]["remote_upload"], failed["transfer"]["remote_upload"])
+            self.assertEqual(retried["transfer"]["token"], failed["transfer"]["token"])
+            self.assertEqual((transport.starts, transport.attaches), (1, 0))
+
+    def test_image_launch_progress_uses_recorded_python(self):
+        from civ5rl.deploy import image, progress
+
+        with tempfile.TemporaryDirectory() as temp:
+            deploy, transport = self.deployment(Path(temp), "rl01.ppo_target_scale")
+            prepare_path = deploy / "prepare.json"
+            write(prepare_path, {"requirements": ["civ5_sim/requirements-rl.txt"]})
+            saved = json.loads((deploy / "deployment.json").read_text())
+            saved["prepare_sha256"] = remote._sha(prepare_path)
+            write(deploy / "deployment.json", saved)
+
+            with patch.object(image, "matching_image_venv", return_value=True):
+                remote.launch(deploy, "run", transport=transport, image_venv=True)
+
+            with (
+                patch.object(progress, "_connection"),
+                patch.object(progress, "_ssh_json", return_value={"status": "running"}) as ssh,
+            ):
+                self.assertEqual(progress.remote_progress(deploy)["status"], "running")
+            self.assertEqual(ssh.call_args.kwargs["python_bin"], "/opt/civ5-rl/bin/python")
 
     def test_unsupported_and_failed_tuning_never_start_training(self):
         with tempfile.TemporaryDirectory() as temp:

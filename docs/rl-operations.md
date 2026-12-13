@@ -39,15 +39,56 @@ python tools/run_ppo.py resume --config CONFIG
 
 ## Удалённое исполнение
 
-Файлы передаются напрямую по HTTPS, без системных прокси. Для шаблона Vast нужен проброс `-p 8443:8443`. Внешний порт берётся из `https_port` результата аренды или из `VAST_TCP_PORT_8443` на инстансе. SSH запускает временный сервер и передаёт клиенту сертификат и токен сессии. При обрыве скачивания пакета остановленного запуска CLI повторяет передачу из уже подготовленного пакета. Для передачи через прямое SSH-подключение задайте `--transport ssh-stdio` в командах `launch` и `pull`. При выгрузке каждого файла проверяется SHA-256. При медленном прямом соединении повторите `pull` с `--transport rclone-drive`. Этот транспорт передаёт недостающие файлы через временный объект в Google Drive AppFolder настроенного профиля `gdrive` и проверяет SHA-256 у получателя.
+Штатный запуск на Vast использует шаблон `Civ5 RL CUDA 13.2`, готовое окружение из образа и транспорт `rclone-drive`. Для `package` нужны чистое рабочее дерево, коммит в origin и пустой DEPLOYMENT.
 
-При `launch --transport rclone-drive` подготовительная отправка от 128 МиБ повторяется один раз, если за последние 30 с прогресс rclone шёл медленнее 1 МиБ/с и отправлено не больше половины. Журнал подготовки показывает момент переотправки, скорость и объём. Если повтор тоже попадает под это условие, подготовка завершается с ошибкой.
+```powershell
+python tools/remote_rl.py package --config CONFIG --out DEPLOYMENT
+```
 
-Нужны CONFIG, JSON подключения с `instance_id`, `host`, `port` и пустой DEPLOYMENT.
+Перед новой арендой отправьте входы в Drive через `stage`, затем арендуйте инстанс.
+
+```powershell
+python tools/remote_rl.py stage --deployment DEPLOYMENT
+python tools/remote_rl.py rent --profile PROFILE --parallel 2 --template-name "Civ5 RL CUDA 13.2"
+```
+
+Выберите PROFILE по [правилам аренды](#аренда-и-cpu-допуск). Для CPU-зависимого сбора добавьте к `rent` параметр `--cpu-score-min 1250`. Сохраните из `SUCCESS` JSON подключения с `instance_id`, `host` и `port` в INSTANCE_JSON. Если инстанс уже работает, после `package` переходите сразу к `launch` с имеющимся подключением.
+
+```powershell
+python tools/remote_rl.py launch --deployment DEPLOYMENT --instance INSTANCE_JSON --mode run --image-venv --transport rclone-drive
+```
+
+Те же `--image-venv --transport rclone-drive` применяются в режимах `tune`, `profile` и `resume`. Повторные запуски на привязанном инстансе используют сохранённое подключение. Краткие указания для отдельных протоколов ниже добавляют параметры к этой последовательности.
+
+### Новый опыт на остановленном инстансе
+
+Подготовьте новый DEPLOYMENT без `--instance`. При крупных входах выполните `stage` до команды Start в Vast, чтобы передача с локальной машины в Drive завершилась до выделения GPU. Если важнее раньше занять освободившийся GPU, Start можно запросить параллельно со `stage`. В этом случае `launch` выполняется после готовности SSH и завершения `stage`.
+
+Остановка сохраняет диск, а старт зависит от доступности ранее назначенной GPU. Если инстанс встал в очередь на GPU (`Scheduling`), отмените ожидающий старт и арендуйте новую машину. Ожидание согласуется отдельно как исключение. Для новой аренды используйте тот же непривязанный DEPLOYMENT и квитанцию Drive, а после готовности SSH передайте новое подключение в `launch --mode run`. [Повторный старт в Vast](https://docs.vast.ai/guides/instances/manage-instances#restart-behavior)
+
+У нового опыта свой каталог на хосте. Сохранённые файлы учитываются по SHA-256 в целевых зеркалах нового DEPLOYMENT. Входы из каталога предыдущего эксперимента автоматически не подхватываются.
+
+### Готовое окружение в образе Vast
+
+Образ собирается из [Dockerfile](../deploy/vast/Dockerfile) задачей `Vast RL image` в GitHub Actions. В нём установлены Python 3.13 с зависимостями RL, 7-Zip с PPMd и rclone. Шаблон Vast фиксирует digest образа и использует прямой SSH.
+
+С `launch --image-venv` при совпадении версии Python и SHA-256 обоих файлов зависимостей с коммитом запуска используется `/opt/civ5-rl`. При отсутствии окружения или несовпадении `launch` создаёт окружение в каталоге запуска. Исходники загружаются из закреплённого коммита.
+
+### Передача входов и результатов
+
+`launch` сверяет файлы в целевом зеркале по относительному пути и SHA-256. Сверка ограничена каталогами данного deployment. `rclone-drive` отправляет через AppFolder профиля `gdrive` только отсутствующие или изменившиеся файлы и проверяет их при получении. Файл внутри `json.7z` передаётся вместе с архивом. После обрыва повтор начинается со сверки уже доставленных файлов. Если пакет оборвался до распаковки, повторно отправляется весь недоставленный набор.
+
+При запуске с предварительной отправкой `stage` сохраняет квитанцию `drive-stage.json`. Повторный `stage` использует уже загруженные объекты. `launch` переиспользует объект из Drive, если его манифест точно совпал со списком недостающих файлов. При частичном совпадении он собирает пакет только из недостающих файлов. После подтверждённого запуска объект удаляется. Сохранённую после ошибки квитанцию можно передать через `launch --staged-inputs PATH` другому deployment с той же ревизией пакета входов. Для отменённого запуска выполните `stage --deployment DEPLOYMENT --discard`.
+
+В `stage` и при подготовительных отправках `launch --transport rclone-drive` пакет от 128 МиБ отправляется повторно один раз, если за последние 30 с прогресс rclone шёл медленнее 1 МиБ/с и отправлено не больше половины. Журнал показывает момент переотправки, скорость и объём. Если повтор тоже попадает под это условие, операция завершается с ошибкой.
+
+Для прямой передачи доступны `--transport ssh-stdio` и `--transport https` в `launch` и `pull`. HTTPS требует проброса `-p 8443:8443` в шаблоне Vast. Внешний порт берётся из `https_port` результата аренды или из `VAST_TCP_PORT_8443` на инстансе.
 
 ### Аренда и CPU-допуск
 
 RTX 5090 арендуют только для полномасштабного обучения. Отдельные пилоты, замеры производительности и проверки воспроизводимости выполняют локально или на отладочном профиле Vast.
+
+Оба профиля Vast по умолчанию отбирают хосты с `cuda_max_good >= 13.2`. Порог относится к версии CUDA, которую поддерживает драйвер хоста.
 
 Для PPO после трёх школ C2 пакетируйте конфиги `rl-fresh-c2-ppo-a.json`, `-b.json` и `-c.json` по очереди на одной машине. `launch --mode run` проверяет исходы родителей на четырёх случаях против каждого бота и останавливается после трёх роллаутов. Файл `r3-budget.json` фиксирует восстановление и скорость R2–R3. Для тройки исторических пилотов команда `python tools/ctl_rl.py register-fresh-c2-r4 --root artifacts/rl` фиксирует переход на адаптивный KL с пределом 0,015 в `source-revisions/r4-kl.json` и привязывает исполнение к чистому коммиту продолжения. Команда принимает только проверенные границы R3. Прерванную ветку с другой схемой проверок храните отдельно, продолжение тройки начинает все плечи с их R3. Пакет продолжения собирают из этого коммита с сохранёнными бинарными файлами каждого плеча. После согласования бюджета используйте `launch --mode resume`. Все три сбора входят в 3 Mi.
 
@@ -58,10 +99,10 @@ RTX 5090 арендуют только для полномасштабного �
 После выгрузки тройки используйте `python tools/run_comparison.py report --config configs/rl-fresh-c2-ppo-comparison.json`. На R3 команда сводит стоимость, сбор и обновления по плечам. После 3 Mi она также связывает серии по идентификаторам боёв. Для отчёта нужны исходные чекпойнты R3 и закреплённый Development-манифест. Если штатная очистка чекпойнтов удалила R3, восстановите его из копии с SHA-256 из `r3-budget.json`. Фаза `evaluate` на конечной тройке дополнительно воспроизводит 88 фланговых развилок. В итоговом `paired.json` раздел `map_transfer` содержит парную разницу переноса и сброса на 3 Mi, а также изменение этой разницы с эпохи 20 BC. Для второго расчёта четыре исхода связываются по `case_hash`.
 
 ```powershell
-python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250
+python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250 --template-name "Civ5 RL CUDA 13.2"
 ```
 
-География поиска по умолчанию — вся Северная Америка и Европа, включая страны Центральной Америки, Карибского бассейна и европейские страны за пределами ЕС. Для отдельного поиска список можно задать через `--countries`. Для `rent --profile 5090` проект задаёт максимум $0,70/ч, диск 80 GB и до двух параллельных кандидатов. У оффера должна быть заявлена скорость загрузки от 400 Мбит/с. При проверке хоста обычная загрузка должна достигать большего из 200 Мбит/с и 20% заявленной скорости, загрузка с Hugging Face — 200 Мбит/с. Явные параметры CLI переопределяют соответствующие значения на одну аренду. Из `SUCCESS` сохраните JSON подключения для `package --instance`. Для CPU-зависимого сбора применяется `--cpu-score-min`; для BC без сбора он не нужен. Модели CPU и Single Thread — в [справочнике](../configs/vast-cpu-ratings.json). Неизвестная модель останавливает отбор до заполнения справочника. CPU-балл равен `cpu_cores_effective × 100 × (PassMark Single Thread / 2067)`. Для отбора используется число логических CPU, заявленное в оффере. После аренды сборщик определяет доступный CPU-бюджет внутри контейнера.
+География поиска по умолчанию — вся Северная Америка и Европа, включая страны Центральной Америки, Карибского бассейна и европейские страны за пределами ЕС. Для отдельного поиска список можно задать через `--countries`. Для `rent --profile 5090` проект задаёт максимум $0,70/ч, диск 80 GB и до двух параллельных кандидатов. У оффера должна быть заявлена скорость загрузки от 400 Мбит/с. При проверке хоста обычная загрузка должна достигать большего из 200 Мбит/с и 20% заявленной скорости, загрузка с Hugging Face — 200 Мбит/с. Явные параметры CLI переопределяют соответствующие значения на одну аренду. Для CPU-зависимого сбора применяется `--cpu-score-min`; для BC без сбора он не нужен. Модели CPU и Single Thread — в [справочнике](../configs/vast-cpu-ratings.json). Неизвестная модель останавливает отбор до заполнения справочника. CPU-балл равен `cpu_cores_effective × 100 × (PassMark Single Thread / 2067)`. Для отбора используется число логических CPU, заявленное в оффере. После аренды сборщик определяет доступный CPU-бюджет внутри контейнера.
 
 Кандидаты по умолчанию идут по убыванию PassMark Single Thread, при равенстве — по возрастанию цены. При этой сортировке хост `154209` (RTX 5090, Ryzen 9 9900X3D) проверяется первым, если проходит фильтры. Если запасной кандидат проходит проверки раньше, менеджер ждёт результата `154209`. При успехе выбирается `154209`, при отказе — запасной. Когда предпочтительный хост недоступен, сохраняется первый успешный кандидат. Флаг `--sort-by` позволяет явно выбрать `single-thread`, `cpu-score` или `price`. Для отладочного профиля F4 задайте `--sort-by single-thread`: этот порядок доступен и без минимального балла выделенных CPU. Для пилота PPO добавьте `--cpu-score-min 1250`. `--min-vram-gib` задаёт минимальную VRAM по данным оффера. Для поиска по нескольким моделям GPU повторите `--gpu-name` для каждой модели, например `--gpu-name "RTX 4090" --gpu-name "RTX 5090"`. Указанные модели заменяют модель профиля. Остальные фильтры действуют для каждой модели.
 
@@ -79,21 +120,23 @@ python tools/remote_rl.py rent --profile 5090 --parallel 2 --cpu-score-min 1250
 
 ### Подготовка, tuning и запуск
 
-Для запуска смешанного PPO нужны чистое рабочее дерево и HEAD в origin.
+Для смешанного PPO следуйте [штатному запуску на Vast](#удалённое-исполнение) и добавьте `--evaluation-device cuda` к `launch --mode run`. Для наблюдения используйте команду прогресса.
 
 ```powershell
-git push origin HEAD
-python tools/remote_rl.py package --config CONFIG --out DEPLOYMENT --instance INSTANCE_JSON
-python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --evaluation-device cuda
 python tools/ctl_rl.py progress --deployment DEPLOYMENT --watch --interval 900
 ```
 
-`package` собирает входы и описание запуска в DEPLOYMENT. `launch` готовит окружение и запускает процесс; при поддержке протокола `tune` подбирает runtime. Перед новой удалённой задачей с архивным транспортом CLI проверяет наличие кодека PPMd. На Debian и Ubuntu он устанавливает 7-Zip через apt, если исполняемый файл отсутствует и SSH-пользователь имеет нужные права. Если нужен замер числа процессов, используйте следующую последовательность для нового DEPLOYMENT. CARRIER — один сохранённый rollout `.pt` как минимум с 80 открытыми тренировочными эпизодами.
+Для замера числа процессов до аренды подготовьте новый DEPLOYMENT с `--extra-input CARRIER`. CARRIER — один сохранённый rollout `.pt` как минимум с 80 открытыми тренировочными эпизодами.
 
 ```powershell
-python tools/remote_rl.py package --config CONFIG --out DEPLOYMENT --instance INSTANCE_JSON --extra-input CARRIER
-python tools/remote_rl.py launch --deployment DEPLOYMENT --mode tune
-python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --evaluation-device cuda
+python tools/remote_rl.py package --config CONFIG --out DEPLOYMENT --extra-input CARRIER
+```
+
+Для новой аренды выполните `stage` перед `rent`. Если инстанс с `Civ5 RL CUDA 13.2` уже работает, передайте его подключение в первую команду и сразу запустите настройку и обучение.
+
+```powershell
+python tools/remote_rl.py launch --deployment DEPLOYMENT --instance INSTANCE_JSON --mode tune --image-venv --transport rclone-drive
+python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --image-venv --transport rclone-drive --evaluation-device cuda
 ```
 
 После успешного подбора `run` и последующий `resume` в этом deployment используют серверный `recommended-runtime.json`. Подбор выполняется до начала обучения. Перебор числа воркеров включается отдельно через `launch --mode tune --tune-workers`. Удалённый after-target-BC PPO без self-play требует подтверждённого подбора.
@@ -110,7 +153,7 @@ python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --evaluation
 
 Полный профиль запускается отдельно на RTX 5090 после решения о бюджете. `paused_before_adam` оставляет живой R1 и исходный Adam на диске. Обычный `resume` не обходит сверку. Для нового сбора после исправления нужен новый каталог запуска от исходного R133. После +2 Mi этап C2PA сохраняется в подкаталоге `c2pa/` с собственным паспортом. Этап снова открывается только из того же проверенного чекпойнта C2. Для локального прогресса второго этапа указывайте его каталог. `run_ppo.py report` объединяет обе стадии и сравнивает R217 только при подтверждённых условиях оценки. Аудит каждой стадии проверяет её серии из `stock-teacher-evaluations.json` по запланированным вехам, чекпойнтам, соперникам и всем случаям Dev-512. Additional-256 не входит в этот протокол.
 
-Пара R464 использует `configs/rl-fresh-b-r464-teacher-pair.json` и отдельный `-pilot.json` для одной прогретой итерации каждого плеча без Dev. На Vast используйте `package`, `launch --mode run --transport rclone-drive --evaluation-device cuda` и `pull --transport rclone-drive`. В полном запуске после общей границы `critic-ready` можно возобновить только выбранное плечо через `resume --arm teacher-on` или `resume --arm teacher-off`. Для продолжения после исчерпания общего бюджета критика используйте `extend-budget --phase critic` с причиной и добавляемыми секундами, затем обычный `resume`. Учебные обновления и ETA находятся по каталогам плеч, общий итог — в `paired.json`. Чтобы получить смету измеренных фаз, перед упаковкой задайте фактический тариф в `experiment.r464_tariff_usd_hour`. Additional не запускается. Оценочные архивы полного запуска готовятся на сервере после аудита.
+Пара R464 использует `configs/rl-fresh-b-r464-teacher-pair.json` и отдельный `-pilot.json` для одной прогретой итерации каждого плеча без Dev. На Vast используйте `package`, `launch --mode run --transport rclone-drive --evaluation-device cuda` и `pull --transport rclone-drive --keep-instance`. В полном запуске после общей границы `critic-ready` можно возобновить только выбранное плечо через `resume --arm teacher-on` или `resume --arm teacher-off`. Для продолжения после исчерпания общего бюджета критика используйте `extend-budget --phase critic` с причиной и добавляемыми секундами, затем обычный `resume`. Учебные обновления и ETA находятся по каталогам плеч, общий итог — в `paired.json`. Чтобы получить смету измеренных фаз, перед упаковкой задайте фактический тариф в `experiment.r464_tariff_usd_hour`. Additional не запускается. Оценочные архивы полного запуска готовятся на сервере после аудита. При раздельной приёмке перед удалением инстанса проверьте локальное подтверждение доставки и четыре раздела аудита пары — `shared_critic_ready`, `teacher-on`, `teacher-off` и `baseline`.
 
 Для двух проб замороженной R50 используйте `configs/rl-r50-value-of-scouting.json`. Команда
 `run_comparison.py prepare` фиксирует хеши входов, а `precheck --out OUT` проверяет одну
@@ -132,12 +175,14 @@ python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --evaluation
 
 #### Пилот CPv2
 
-Для пилота используйте отдельные CONFIG, DEPLOYMENT и выходной каталог. Здесь PILOT_CONFIG — `configs/rl-ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts-pilot.json`, а PILOT_RUN — локальный каталог результатов, заданный конфигом.
+Для пилота используйте отдельные CONFIG, DEPLOYMENT и выходной каталог. Здесь PILOT_CONFIG — `configs/rl-ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts-pilot.json`, а PILOT_RUN — локальный каталог результатов, заданный конфигом. Пример рассчитан на новую аренду. На работающем инстансе переходите от `package` сразу к `launch`.
 
 ```powershell
-python tools/remote_rl.py package --config PILOT_CONFIG --out DEPLOYMENT --instance INSTANCE_JSON
-python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --diagnostic-cpv2
-python tools/remote_rl.py pull --deployment DEPLOYMENT --keep-instance
+python tools/remote_rl.py package --config PILOT_CONFIG --out DEPLOYMENT
+python tools/remote_rl.py stage --deployment DEPLOYMENT
+python tools/remote_rl.py rent --profile 4090 --parallel 2 --template-name "Civ5 RL CUDA 13.2"
+python tools/remote_rl.py launch --deployment DEPLOYMENT --instance INSTANCE_JSON --mode run --image-venv --transport rclone-drive --diagnostic-cpv2
+python tools/remote_rl.py pull --deployment DEPLOYMENT --transport rclone-drive --keep-instance
 python tools/run_ppo.py pilot-report --config PILOT_CONFIG --out PILOT_RUN
 ```
 
@@ -191,18 +236,18 @@ python tools/run_ppo.py pilot-report --config PILOT_CONFIG --out PILOT_RUN
 
 ```powershell
 python tools/remote_rl.py status --deployment DEPLOYMENT
-python tools/remote_rl.py pull --deployment DEPLOYMENT --keep-instance
-python tools/remote_rl.py launch --deployment DEPLOYMENT --mode resume
+python tools/remote_rl.py pull --deployment DEPLOYMENT --transport rclone-drive --keep-instance
+python tools/remote_rl.py launch --deployment DEPLOYMENT --mode resume --image-venv --transport rclone-drive
 ```
 
-После завершения или ошибки сначала выгрузите состояние, затем выполняйте resume. Повтор `launch` активного job присоединяется к нему. Для переноса незавершённого запуска на другой хост сохраняйте RUN/execution.json, checkpoints и входные данные; checkout должен соответствовать записанному commit.
+После обрыва связи используйте тот же DEPLOYMENT. При подтверждённом сбое передачи до старта процесса повторите исходную команду `launch` после восстановления SSH. Она использует те же целевые зеркала и сверяет уже доставленные файлы. Если старт мог состояться, повторный `launch` присоединяется к сохранённой задаче. При завершившемся процессе или сбое выгрузки повторите `pull`. `resume` продолжает прерванное обучение после выгрузки и проверки состояния. Для переноса на другой хост сохраните RUN/execution.json, checkpoints и входные данные и подготовьте checkout того же коммита.
 
 Для трёхстороннего PPO `launch --mode resume --continue-after-dual-target` восстанавливает сохранённую границу победной остановки, если первый Additional дал 188–191 победу по более слабой из двух серий против ботов и H2H неотрицателен. После переноса на другой инстанс используйте тот же commit и сохранённые нативные библиотеки. Отбор новой модели использует вехи после исходной границы.
 
 После финальных оценок выгрузить, проверить и удалить привязанный инстанс:
 
 ```powershell
-python tools/remote_rl.py pull --deployment DEPLOYMENT --delete-instance
+python tools/remote_rl.py pull --deployment DEPLOYMENT --transport rclone-drive --delete-instance
 ```
 
 Команде нужны credentials/keyring менеджера Vast. При ошибке доставки или аудита инстанс сохраняется. Для раздельного выполнения используйте `--keep-instance`, проверьте delivery receipt и audit, затем команды менеджера:
@@ -232,7 +277,7 @@ python tools/ctl_rl.py restore-evaluations --run RUN --match RELATIVE_MATCH_DIR 
 
 `archive-evaluations` проверяет архив и заменяет `evaluation/` на `evaluation.storage/`. `restore-evaluations` возвращает распакованные файлы для просмотра или resume. Формат — PPMd, словарь 256 МиБ, order 32, solid 4 ГиБ. С `--match` команда выгружает один каталог боя вместе с `replay.json` в `OUT`. Укажите путь относительно `evaluation/`. Полный архив остаётся на месте. Для paused запуска архивирование выполняется отдельной командой после остановки.
 
-`package` и `launch` упаковывают большие входные наборы JSON. На обеих машинах нужен `7zz`, `7z` или `7za`. В новых deployment после завершения прогона сервер выполняет аудит и собирает `evaluation.storage/`. `pull` получает готовый архив, чекпойнты, отчёты и телеметрию через проверяемое зеркалирование `remote-python-ssh`. При сбое передачи повторите `pull`, чтобы забрать тот же пакет. Подтверждение доставки и аудит находятся в DEPLOYMENT. Для отдельного повторного аудита используйте `ctl_rl.py audit`.
+`package` и `launch` упаковывают большие входные наборы JSON. На обеих машинах нужен `7zz`, `7z` или `7za` с PPMd. Штатный образ уже содержит 7-Zip. На Debian и Ubuntu CLI может установить его через apt при наличии прав у SSH-пользователя. В новых deployment после завершения прогона сервер выполняет аудит и собирает `evaluation.storage/`. `pull` получает готовый архив, чекпойнты, отчёты и телеметрию через проверяемое зеркалирование `remote-python-ssh`. При сбое передачи повторите `pull`, чтобы забрать тот же пакет. Подтверждение доставки и аудит находятся в DEPLOYMENT. Для отдельного повторного аудита используйте `ctl_rl.py audit`.
 
 ### Жизненный цикл deployment
 
@@ -281,7 +326,7 @@ python tools/ctl_rl.py snapshot --run RUN --out OUT --block-size 5 --last 20
 
 Для разбора вклада учебных соперников до обновления PPO используйте полный сохранённый роллаут, его контрольную сумму из манифеста и соответствующую запись `updates.jsonl`. Возвраты и нормировку преимуществ восстанавливают по всему сбору и сверяют с журналом до разбиения по соперникам. Это сохраняет общий масштаб при сравнении выигранных, ничейных и проигранных эпизодов.
 
-В PPO после target BC `selected.json` содержит путь к выбранному чекпойнту и `model_name`. В отчёте против CPv2, CP и опорной модели отображаются имена из [справочника моделей](../configs/model-registry.json). Новые кандидаты обозначаются именем опыта и вехой, например `c2pa-clean@2Mi`. Сквозной номер `M` присваивается при внесении модели в справочник после подтверждения на Additional-256 и принятия её как новой опорной точки.
+В PPO после target BC `selected.json` содержит путь к выбранному чекпойнту и `model_name`. В отчёте против CPv2, CP и опорной модели отображаются имена из [справочника моделей](../configs/model-registry.json). Новые кандидаты обозначаются именем опыта и вехой, например `c2pa-clean@2Mi`. Сквозной номер `M` присваивается при внесении модели в справочник после подтверждения на Additional-256 и принятия её как новой опорной точки. Для отдельной заявки замороженного кандидата опорный чекпойнт задаётся по реестру чемпионов. В режиме с основным CPv2.06 штатное подтверждение на Additional сравнивает обоих игроков с тремя ботами и учитывает очную серию. [Правило продвижения](../civ5rl/protocols/evaluation/three_opponents.py)
 
 | Команда | Вход | Выход |
 |---|---|---|
