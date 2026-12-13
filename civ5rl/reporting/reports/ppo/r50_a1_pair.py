@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from itertools import pairwise
+from statistics import median
 
 from civ5rl.engine.runtime.telemetry_analysis import summarize_performance
 from civ5rl.protocols.evaluation.three_opponents import bot_run
@@ -49,6 +50,7 @@ def _plot(directory):
             if axis.lines:
                 axis.legend(loc="upper right")
         axes[-1].set_xlabel("Seconds since first resource sample")
+    return samples
 
 
 def _pilot(out, doc):
@@ -59,7 +61,7 @@ def _pilot(out, doc):
     budget = read_json(out / "run.json")["config"]["experiment"]["active_seconds"]
     for arm in ARMS:
         root = out / arm
-        _plot(root)
+        samples = _plot(root)
         item = result["arms"][arm]
         rows = item["updates"]
         warm = [r for r in rows if r["rollout"] >= 3 and r["ppo"]["runtime_compilation_seconds"] == 0]
@@ -81,6 +83,21 @@ def _pilot(out, doc):
         else:
             doc.paragraph("В R3 шла компиляция PPO. Оценка по прогретому полному циклу пока отсутствует.")
         profile = item["profile"]
+        phases = ("collection", "ppo")
+        resources = {phase: [r for r in samples if r.get("rollout") == 3 and r.get("phase") == phase]
+                     for phase in phases}
+        doc.paragraph("Медианы снимков R3. Мощность по NVML, CPU по дереву процессов, VRAM для всей GPU.")
+        fields = ("gpu_power_percent_tdp", "cpu_tree_capacity_percent", "vram_used_bytes")
+        doc.table(("Фаза", "Снимки", "Мощность, % TDP", "CPU, %", "Пиковая VRAM, ГиБ"), ("left", *("right",)*4),
+                  ((phase, len(group), *(
+                       fmt_num((max(values)/2**30 if field == "vram_used_bytes" else median(values))
+                               if (values := [r[field] for r in group if r.get(field) is not None]) else None)
+                       for field in fields
+                   )) for phase, group in resources.items()))
+        if warm:
+            doc.paragraph("Самые длинные непрерывные интервалы NVML в R3 · "
+                          + " · ".join(f"{phase} {item['longest_contiguous_nvml_seconds']:.1f} с"
+                                     for phase in phases if (item := performance["phases"].get(phase))))
         doc.paragraph(f"В трассе один минибатч из {profile['tokens']} решений. "
                       f"Время окна {profile['wall_ms']:.1f} мс, ядра активны "
                       f"{profile['gpu_kernel_busy_pct_of_wall']:.1f}% окна.")
@@ -120,8 +137,6 @@ def _full(out, doc):
     doc.h2("Отбор на Development-512")
     doc.paragraph(f"Исследовательская веха — {research['arm'].upper()} {research['milestone']//MI} Mi, "
                   f"{fmt_wdl(research)}, U {research['U']:.2%}.")
-    if research["U"] < (287+0.4*58)/512:
-        doc.paragraph("Исследовательская веха уступила архивной R50 по U на Development-512.")
     doc.paragraph(
         f"Заявка на чемпионство — {champion['arm'].upper()} {champion['milestone']//MI} Mi."
         if champion else "Ни одна веха не прошла отбор для чемпионской заявки."
@@ -145,6 +160,8 @@ def _full(out, doc):
     evaluated_m6 = bot_run(baseline["cpv2"])["summary"]
     doc.paragraph(f"Переигранная R50 против CPv2.06 на Dev — {fmt_wdl(dev)} (архив 287/58/167). "
                   f"Переигранная M6 — {fmt_wdl(evaluated_m6)} (архив 280 побед).")
+    if research["U"] < (dev["W"]+0.4*dev["D"])/512:
+        doc.paragraph("Исследовательская веха уступила переигранной R50 по U на Development-512.")
     _panel(doc, "Development-512 · CPv2.06", panels["development"])
     _panel(doc, "Open-512 · CPv2.06", panels["open"])
     doc.paragraph("Интервалы выбранных вех описательные. Пара использует один seed обучения.")

@@ -155,7 +155,7 @@ def _public_prefixes(episodes):
 
 
 @torch.inference_mode()
-def _fp32_parity(episodes, base, a1, device):
+def _fp32_parity(episodes, base, a1, device, failure_path):
     first = Policy(base["variant"]).eval().to(device)
     second = Policy(a1["variant"]).eval().to(device)
     first.load_state_dict(base["model"])
@@ -185,8 +185,17 @@ def _fp32_parity(episodes, base, a1, device):
                                     ("argmax", base_logits.argmax(-1), a1_logits.argmax(-1)),
                                     ("value", base_value, a1_value), ("GRU", base_hidden, a1_hidden)):
                     if not torch.equal(x, y):
+                        index = (x != y).nonzero()[0].tolist()
+                        coordinates = mask.nonzero()[index[0]].tolist() if label == "logits" else index
+                        error = float((x-y).abs().max())
+                        write_json(failure_path, dict(
+                            episode=episode["spec"]["episode_id"], compact=compact, tensor=label,
+                            coordinates=coordinates, base=str(x[tuple(index)].item()), a1=str(y[tuple(index)].item()),
+                            max_absolute_error=str(error), input_sha256=policy_hash(left),
+                            base_sha256=policy_hash({"comparison": x}), a1_sha256=policy_hash({"comparison": y}),
+                        ))
                         raise ValueError(f"Zero A1 FP32 {label} differs for episode "
-                                         f"{episode['spec']['episode_id']} by {float((x-y).abs().max()):.8g}")
+                                         f"{episode['spec']['episode_id']} by {error:.8g}")
             count += int(mask.sum())
     return count
 
@@ -206,7 +215,7 @@ def _verify_pre_actor(out, arms, common, original, device):
         raise ValueError("Shared critic did not finish its two decision-weighted epochs")
     forks = [_saved(arms[name][1] / first) for name in protocol.ARMS]
     with isolated_rng(random.Random(0)):
-        count = _fp32_parity(episodes, *forks, device)
+        count = _fp32_parity(episodes, *forks, device, out / "first-pair-parity-failure.json")
         replay = {}
         for name, saved in zip(protocol.ARMS, forks, strict=True):
             config = arms[name][0]
