@@ -1,0 +1,49 @@
+"""Audit Additional and first-clash results without opening any new battles."""
+
+from civ5rl.protocols.comparison import public_clash
+from civ5rl.protocols.evaluation.frozen_r50 import CONFIRMATION
+from civ5rl.protocols.evaluation.r50_confirmation import SERIES, summarize
+from civ5rl.provenance.common import file_sha256, read_json
+from civ5sim.engine import digest
+
+
+def audit(directory, plan):
+    status = "incomplete"
+    section = "r50_confirmation" if plan["config"]["kind"] == CONFIRMATION else "r50_public_clash"
+    try:
+        passport = read_json(directory / "passport.json")
+        identity = read_json(directory / "execution.json")
+        if passport["plan_sha256"] != digest(plan) or passport["execution"] != identity:
+            raise ValueError("Frozen experiment plan or execution differs from its passport")
+        for path, checksum in identity["binaries"].items():
+            if file_sha256(directory / "execution-binaries" / path.split("/")[-1]) != checksum:
+                raise ValueError(f"Saved native binary differs: {path}")
+        if read_json(directory / "status.json").get("status") != "complete" or not (
+                directory / "report.md").is_file():
+            raise ValueError("Experiment is incomplete")
+        if section == "r50_confirmation":
+            from civ5rl.engine.audit.r50_confirmation import audit_series
+
+            outcomes = read_json(directory / "outcomes.json")
+            result = read_json(directory / "confirmation.json")
+            if (set(result["series"]) != SERIES or len(set(result["series"].values())) != 7
+                    or any(result[key] != value for key, value in summarize(plan["confirmation"], outcomes).items())):
+                raise ValueError("Additional report differs from the seven matched series")
+            if result["policies"]["R50"][0] == result["policies"]["M6"][0]:
+                raise ValueError("Additional did not use two distinct policies")
+            if audit_series(directory, plan["confirmation"], result, passport) != outcomes:
+                raise ValueError("Additional outcomes differ from the saved match files")
+            evidence = dict(matches=1792)
+        else:
+            from civ5rl.engine.audit.r50_public_clash import collect
+
+            rows, totals = collect(directory, plan, passport)
+            result = read_json(directory / "summary.json")
+            if (rows != read_json(directory / "outcomes.json") or result["measured"] != totals
+                    or any(result[key] != value for key, value in public_clash.summarize(rows, plan["worlds"]).items())):
+                raise ValueError("Public clash summary differs from the saved evidence")
+            evidence = dict(cases=len(rows), eligible=124, simulations=totals["simulations"])
+        status = "passed"
+    except (OSError, KeyError, TypeError, ValueError, IndexError) as error:
+        evidence = {"error": str(error)}
+    return dict(status=status, sections={section: dict(status=status, **evidence)})

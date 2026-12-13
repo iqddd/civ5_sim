@@ -437,6 +437,10 @@ def stage_inputs(
 
         hashes, _, _, _ = sources(root, cfg)
         names.extend(hashes)
+    elif cfg.get("kind") in {"rl01.r50_champion_confirmation", "rl01.r50_public_clash"}:
+        from civ5rl.protocols.evaluation.frozen_r50 import inputs
+
+        names.extend(inputs(root, cfg)["files"])
     elif cfg.get("kind") == "rl01.r50_value_of_scouting":
         from civ5rl.experiments.architecture_probes.scouting_value_inputs import inputs
 

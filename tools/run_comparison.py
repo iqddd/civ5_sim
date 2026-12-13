@@ -136,6 +136,19 @@ def main():
     started = perf_counter()
     config = json.loads(args.config.read_text(encoding="utf-8"))
     kind = config.get("kind")
+    from civ5rl.protocols.evaluation.frozen_r50 import KINDS as FROZEN_R50_KINDS
+
+    if kind in FROZEN_R50_KINDS:
+        from civ5rl.experiments.evaluation.frozen_r50 import run
+
+        if args.phase not in ("prepare", "precheck", "evaluate", "resume", "report"):
+            parser.error("Frozen R50 supports prepare, precheck, evaluate, resume and report")
+        if (args.game or args.runtime_config or any(getattr(args, name) is not None for name in RUNTIME_FLAGS)
+                or args.history_microbatch is not None or args.compile is not None):
+            parser.error("Frozen R50 uses its fixed experiment inputs and CUDA evaluation runtime")
+        if args.phase == "precheck":
+            _check_output(parser, args, config)
+        return run(args.phase, config, (args.out or ROOT / config["output"]).resolve())
     if kind == "rl01.r50_action_readout":
         from civ5rl.provenance.execution import execution_session
 

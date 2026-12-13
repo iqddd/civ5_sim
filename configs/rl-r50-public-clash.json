@@ -1,0 +1,14 @@
+{
+  "kind": "rl01.r50_public_clash",
+  "output": "artifacts/rl/r50-public-clash",
+  "seed": 20261103,
+  "parent": "artifacts/rl/fresh-b-r464-teacher-pair/teacher-on/checkpoints/update-0050.pt",
+  "parent_sha256": "6c652a7011894eca8513d0e7a7a797f7abb48a2853660be633fd6d6b86f6ddb3",
+  "target_manifest": "artifacts/preparations/m6-turn-record/cases.json",
+  "manifest_sha256": "ede494671eafe32d54ff1359fb181ce9623eb65b48247751d365ca35a4a0968f",
+  "sites": "artifacts/preparations/fresh-c2-scouting/r50-public-clash-sites.json",
+  "sites_sha256": "43c84388a17f96129eb57da6f241110e063f9d460c65ef8f92f5b39e832c4a16",
+  "self_play": {
+    "enabled": true
+  }
+}

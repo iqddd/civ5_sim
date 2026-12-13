@@ -115,6 +115,16 @@ def main(argv=None, *, root=ROOT):
         revision = record_host_resume(output, args.host_resume_id, args.host_resume_reason)
         print(json.dumps({"host_resume": revision}), flush=True)
 
+    if kind in {"rl01.r50_champion_confirmation", "rl01.r50_public_clash"}:
+        if not (output / "machine.json").exists():
+            _write(output / "machine.json", {"hardware": hardware()})
+        code = subprocess.run([sys.executable, "-u", "tools/run_comparison.py", "resume",
+                               "--config", args.config], cwd=root, check=False).returncode
+        if not code and args.final_run_bundle:
+            from civ5rl.deploy.final_run import publish_final_run
+
+            publish_final_run(output, args.transfer_dir, args.transfer_token)
+        return code
     if kind == "rl01.r50_action_readout":
         if not (output / "machine.json").exists():
             _write(output / "machine.json", {"hardware": hardware()})

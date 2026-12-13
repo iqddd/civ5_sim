@@ -1185,6 +1185,10 @@ def _audit_stable(directory):
         from civ5rl.engine.audit.action_readout import audit
 
         return audit(directory, comparison_plan)
+    if comparison_kind in {"rl01.r50_champion_confirmation", "rl01.r50_public_clash"}:
+        from civ5rl.engine.audit.frozen_r50 import audit
+
+        return audit(directory, comparison_plan)
     if comparison_kind == "rl01.frozen_critic_probe":
         from civ5rl.provenance.critic_probe import audit
 

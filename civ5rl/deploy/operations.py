@@ -36,6 +36,8 @@ CAPABILITIES = {
     "rl01.frozen_critic_probe": {"run", "resume"},
     "rl01.r50_value_of_scouting": {"run", "resume"},
     "rl01.r50_action_readout": {"run", "resume"},
+    "rl01.r50_champion_confirmation": {"run", "resume"},
+    "rl01.r50_public_clash": {"run", "resume"},
     "rl01.rollout_comparison_collection": {"run", "tune", "resume"},
     "rl01.rollout_comparison": {"run", "resume"},
     "rl01.turn_comparison_fit": {"run", "resume"},
@@ -52,10 +54,14 @@ CAPABILITIES = {
 COMPARISON_AUDIT_KINDS = {"rl01.contact_ranker", "rl01.temperature_turn_diagnostic", "rl01.frozen_critic_probe",
                          "rl01.r50_value_of_scouting",
                          "rl01.r50_action_readout",
+                         "rl01.r50_champion_confirmation", "rl01.r50_public_clash",
                          "rl01.position_value", "rl01.memory_capacity", "rl01.learned_contacts", "rl01.contact_presence"}
 
 CONTACT_FIT_KINDS = {"rl01.learned_contacts", "rl01.contact_presence"}
-EXECUTION_PROGRESS_KINDS = CONTACT_FIT_KINDS | {"rl01.r50_value_of_scouting", "rl01.r50_action_readout"}
+FROZEN_R50_KINDS = {"rl01.r50_champion_confirmation", "rl01.r50_public_clash"}
+EXECUTION_PROGRESS_KINDS = CONTACT_FIT_KINDS | FROZEN_R50_KINDS | {
+    "rl01.r50_value_of_scouting", "rl01.r50_action_readout",
+}
 
 SYNC_MAX_ENTRIES = 100000
 SYNC_MAX_MIB = 16384
@@ -255,7 +261,8 @@ def package(
         "schema": 2,
         "archive_transport": 1,
         "final_run_bundle": int(resolved_config.get("kind") not in COMPARISON_AUDIT_KINDS
-                                or resolved_config.get("kind") in CONTACT_FIT_KINDS | {"rl01.r50_action_readout"}),
+                                or resolved_config.get("kind") in CONTACT_FIT_KINDS | FROZEN_R50_KINDS
+                                | {"rl01.r50_action_readout"}),
         "input_packets": input_packets,
         "input_packet_files": input_packet_files,
         "kind": resolved_config["kind"],

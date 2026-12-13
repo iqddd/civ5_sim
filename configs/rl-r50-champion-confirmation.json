@@ -1,0 +1,32 @@
+{
+  "kind": "rl01.r50_champion_confirmation",
+  "output": "artifacts/rl/r50-champion-confirmation",
+  "seed": 20261103,
+  "parent": "artifacts/rl/fresh-b-r464-teacher-pair/teacher-on/checkpoints/update-0050.pt",
+  "parent_sha256": "6c652a7011894eca8513d0e7a7a797f7abb48a2853660be633fd6d6b86f6ddb3",
+  "target_manifest": "artifacts/rl/fresh-b-r464-teacher-pair/teacher-on/manifest.json",
+  "manifest_sha256": "6de307c4329da4cc8be13bce99e4fb4cf8ea338a86d7eaaf99a9bc26b37e5ba0",
+  "reference": "artifacts/rl/ppo-m5-cpv206-clean-v1/checkpoints/update-0204.pt",
+  "reference_sha256": "4725488744851f764fd27eee3da21e631c72c2a72493e715e8cf0ba1996dcf0a",
+  "reference_manifest": "artifacts/rl/ppo-m5-cpv206-clean-v1/manifest.json",
+  "reference_manifest_sha256": "c8cc3192c7070524049faad1b0440357210a949fb42e0c19cd3e8529235ef6c0",
+  "admission": "artifacts/rl/fresh-b-r464-teacher-pair/derived/r50-promotion/dev-review.json",
+  "admission_sha256": "8f3f5424297c4615b2560231634be6c6bfd2134b493cba7071a19bc2a14444db",
+  "protocol": "artifacts/rl/fresh-b-r464-teacher-pair/derived/r50-promotion/protocol.json",
+  "protocol_sha256": "974c28c4d9ace8499e6b9e233aaa0836ca5fdf9cf1e1286dcdcabc633c955271",
+  "environment": {
+    "max_rounds": 60,
+    "max_calls_per_turn": 2000,
+    "turn_reset_mode": "end_turn",
+    "contact_placement": "two_visible_compact_v1"
+  },
+  "experiment": {
+    "primary_cpv2": "cpv2.06"
+  },
+  "self_play": {
+    "enabled": true
+  },
+  "ppo": {
+    "reward_profile": "win_probability"
+  }
+}
