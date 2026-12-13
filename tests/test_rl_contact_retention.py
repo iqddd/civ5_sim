@@ -3,9 +3,10 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 
-from civ5rl.experiments.learned_scouting.contact_events import FACTORS, contact_events, readout
+from civ5rl.experiments.learned_scouting.contact_events import contact_events, readout
 from civ5rl.experiments.learned_scouting.contact_fit import _summands, batch_step
 from civ5rl.experiments.learned_scouting.presence_calibration import strict_cutoff
+from civ5rl.protocols.analysis.learned_scouting import FACTORS
 
 
 def test_clearance_excludes_unrecognized_marks_and_never_rearms():

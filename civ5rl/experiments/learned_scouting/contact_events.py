@@ -6,10 +6,6 @@ import numpy as np
 import torch
 
 
-EXPECTED_TRAIN = {"late": 14393, "empty": 345487, "removed": 505}
-FACTORS = {"base": (1, 1), "retention": (2, 1), "clearance": (1, 4), "both": (2, 4)}
-
-
 @dataclass(frozen=True)
 class ContactEvents:
     late: np.ndarray

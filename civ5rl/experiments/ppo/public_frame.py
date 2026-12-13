@@ -1,7 +1,6 @@
 """Cold-start comparison of recurrent policies on the same public battle stream."""
 
 import hashlib
-import math
 from copy import deepcopy
 from pathlib import Path
 
@@ -12,36 +11,12 @@ from civ5rl.core.context import context_from_spec
 from civ5rl.core.env import DecisionEnv
 from civ5rl.core.model import Policy, batch_inputs
 from civ5rl.core.observation import ContactRecord, ObservationEncoder
-from civ5rl.core.variants import PolicyVariant
+from civ5rl.engine.audit.public_frame import pilot_metrics
 from civ5rl.engine.evaluation.executor import evaluation_session
 from civ5rl.experiments._shared.lifecycle import experiment_run_guard
 from civ5rl.experiments.flank.layouts import spec
-from civ5rl.protocols.ppo.opponents import self_play_config
+from civ5rl.protocols.ppo.public_frame import CANDIDATE, CONTROL
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
-from civ5rl.provenance.jsonl import read_jsonl
-
-
-CONTROL = PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU
-CANDIDATE = PolicyVariant.PUBLIC_FRAME_GRU
-
-
-def validate(config):
-    exp, adam, ppo = config["experiment"], config["optimizer"], config["ppo"]
-    mix = self_play_config(config)
-    if (config["model"]["variant"] not in (CONTROL, CANDIDATE)
-        or config["self_play"]["frozen_opponent_variant"] != CONTROL
-        or [mix[k + "_share"] for k in ("cpv206", "cpv2", "cp", "parent", "archive", "current")]
-        != [.65, .05, .1, .2, 0, 0]):
-        raise ValueError("Cold-start variants or fixed opponent distribution differ")
-    if (exp["parent_optimizer"] != "fresh" or exp["parent_optimizer_steps"] != 0
-        or exp["parent_optimizer_counters"] or exp["early_gain_enabled"]
-        or exp["max_winless_rollouts"] is not None
-        or adam["lr"] != 1e-4 or any(v != 1e-4 for v in adam["group_lrs"].values())
-        or (adam["betas"], adam["eps"], adam["weight_decay"]) != ([.9, .999], 1e-5, 0)
-        or (ppo["max_gradient_norm"], ppo["target_kl"], ppo["stop_kl"]) != (.5, .005, .008)
-        or exp["milestones"] != [2**20, 2**21] or exp["decisions"] != 2**21
-        or exp["cold_pilot_rollouts"] not in (0, 3)):
-        raise ValueError("Cold-start optimizer, budget or milestones differ")
 
 
 def freeze(config, plan):
@@ -108,55 +83,6 @@ def initial_checks(config, item, initial_checkpoint=None):
             if agent.hidden is not None:
                 raise ValueError("GRU crossed an episode boundary")
     return {"seed": seed, "initial_state_sha256": initial.hexdigest(), "packed_frame_check": True}
-
-
-def pilot_metrics(out, config):
-    rows = read_jsonl(out / "updates.jsonl")
-    summaries = []
-    for row in rows:
-        ppo = row["ppo"]
-        if (ppo["behavior_check"] != "full_distribution" or ppo["lr"] != 1e-4
-            or not all(math.isfinite(ppo[k]) for k in (
-                "final_accepted_kl", "pre_update_max_logp_error", "gradient_norm_max", "critic_mse"
-            ))):
-            raise ValueError("Pilot PPO behavior, gradients or learning rate failed")
-        summaries.append({k: ppo[k] for k in ("final_accepted_kl", "accepted_optimizer_steps",
-                          "rejected_optimizer_steps", "epochs_completed", "pre_update_max_logp_error",
-                          "pre_update_max_total_variation", "critic_mse", "behavior_check", "lr")})
-    state = read_json(out / "state.json")
-    if len(rows) != 3 or state["phase"] != "collect" or not state["optimizer_steps"]:
-        raise ValueError("Pilot requires three committed rollouts and accepted Adam steps")
-    return {**read_json(out / "initial-checks.json"), "variant": config["model"]["variant"],
-            "rollouts": summaries, "decisions": state["decisions"], "active_seconds": state["active_seconds"],
-            "estimated_seconds_2Mi": 2**21 * state["active_seconds"] / state["decisions"]}
-
-
-def verify_pilot_pair(config):
-    results = [read_json(ROOT / f"artifacts/rl/ppo-gru-public-frame-pilot-{arm}/pilot-result.json")
-               for arm in ("control", "candidate")]
-    if ([row["variant"] for row in results] != [CONTROL, CANDIDATE]
-        or results[0]["initial_state_sha256"] != results[1]["initial_state_sha256"]
-        or any(len(row["rollouts"]) != 3 or row["seed"] != 31001 for row in results)):
-        raise ValueError("Both matched R3 pilot results are required")
-    if config["seed"] == 31003:
-        first = read_json(ROOT / "artifacts/rl/ppo-gru-public-frame-seed1-comparison/dev.json")
-        if not first["repeat_gate"]:
-            raise ValueError("First pair did not meet the predeclared replication criterion")
-
-
-def verify_saved_pilot(out, config):
-    observed = pilot_metrics(out, config)
-    if observed != read_json(out / "pilot-result.json"):
-        raise ValueError("Pilot summary differs from committed rollout metrics")
-    saved = torch.load(out / "checkpoints/initial.pt", weights_only=False, map_location="cpu")
-    initial = hashlib.sha256()
-    for name, weight in saved["model"].items():
-        initial.update(name.encode())
-        initial.update(weight.numpy().tobytes())
-    if saved["optimizer"]["state"] or initial.hexdigest() != observed["initial_state_sha256"]:
-        raise ValueError("Initial checkpoint or empty Adam differs from the pilot contract")
-    return {"rollouts": len(observed["rollouts"]), "initial_state_sha256": initial.hexdigest(),
-            "accepted": sum(r["accepted_optimizer_steps"] for r in observed["rollouts"])}
 
 
 def run_arm(config, out, phase, device, runtime_path, max_updates):

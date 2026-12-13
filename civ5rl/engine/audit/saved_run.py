@@ -1145,27 +1145,27 @@ def _audit_stable(directory):
     comparison_plan = read_json(directory / "plan.json", default={})
     comparison_kind = comparison_plan.get("config", {}).get("kind")
     if comparison_kind == "rl01.fresh_c2_bc":
-        from civ5rl.experiments.fresh_c2.school import verify_full
+        from civ5rl.engine.audit.fresh_c2 import verify_full
 
         verify_full(directory, comparison_plan["config"])
         return {"status": "passed", "sections": {"bc_schools": {"status": "passed"}}}
     if comparison_kind == "rl01.fresh_c2_scouting":
-        from civ5rl.experiments.fresh_c2.run import verify_precheck
+        from civ5rl.engine.audit.fresh_c2 import verify_precheck
 
         verify_precheck(directory, comparison_plan)
         return {"status": "passed", "sections": {"bc_precheck": {"status": "passed"}}}
     if comparison_kind == "rl01.learned_scouting":
-        from civ5rl.experiments.learned_scouting.audit import verify
+        from civ5rl.engine.audit.learned_scouting import verify
 
         verify(directory, comparison_plan)
         return {"status": "passed", "sections": {"scouting_series": {"status": "passed"}}}
     if comparison_kind == "rl01.learned_contacts":
-        from civ5rl.experiments.learned_scouting.contact_audit import verify
+        from civ5rl.engine.audit.learned_contacts import verify
 
         scope = verify(directory, comparison_plan)
         return {"status": "passed", "sections": {"contact_memory": {"status": "passed", "scope": scope}}}
     if comparison_kind == "rl01.contact_presence":
-        from civ5rl.experiments.learned_scouting.presence_run import verify
+        from civ5rl.engine.audit.contact_presence import verify
 
         scope = verify(directory, comparison_plan)
         return {"status": "passed", "sections": {"contact_presence": {"status": "passed", "scope": scope}}}
@@ -1218,7 +1218,7 @@ def _audit_stable(directory):
     kind, supported_bc = _audit_training(sections, directory, run, config)
     state = read_json(directory / "state.json", default={})
     if kind == "rl01.ppo_after_target_bc" and config["experiment"].get("cold_pilot_rollouts"):
-        from civ5rl.experiments.ppo.public_frame import verify_saved_pilot
+        from civ5rl.engine.audit.public_frame import verify_saved_pilot
 
         _audit_section(sections, "three_rollout_pilot", partial(verify_saved_pilot, directory, config),
                        None if (directory / "pilot-result.json").is_file() else "Pilot has not completed")
@@ -1230,7 +1230,7 @@ def _audit_stable(directory):
     first_confirmation = read_json(directory / "confirmation-first.json", default={})
     entries = list(_evaluation_entries([state.get("evaluated", {}), evaluations, confirmation, first_confirmation]))
     if config.get("experiment", {}).get("embedded_r3_gate"):
-        from civ5rl.experiments.ppo.current_visibility import audit_adaptation
+        from civ5rl.engine.audit.current_visibility import audit_adaptation
 
         _audit_section(sections, "embedded_gate_and_endpoint", partial(audit_adaptation, directory, config), None)
         _audit_section(sections, "evaluation_completeness_wdl", partial(_evaluation_check, directory, entries, None), None)

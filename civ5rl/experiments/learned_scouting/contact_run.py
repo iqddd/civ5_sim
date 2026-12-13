@@ -5,26 +5,23 @@ from time import perf_counter
 
 import torch
 
-from civ5rl.core.variants import PolicyVariant
+from civ5rl.engine.analysis.learned_scouting import load_frozen_overview
+from civ5rl.engine.audit.learned_contacts import verify_fit
 from civ5rl.engine.runtime.telemetry import ResourceMonitor
-from civ5rl.experiments.learned_scouting.contact_calibration import THRESHOLDS, calibrate, profile_threshold
+from civ5rl.experiments.learned_scouting.contact_calibration import calibrate, profile_threshold
 from civ5rl.experiments.learned_scouting.contact_data import fit_contact_games
-from civ5rl.experiments.learned_scouting.contact_evaluation import (
-    ARMS, CONTROL_SOURCES, checkpoint_path, evaluate, profile_battles,
-)
+from civ5rl.experiments.learned_scouting.contact_evaluation import evaluate, profile_battles
 from civ5rl.experiments.learned_scouting.contact_fit import batch_step, fit_arm, train_counts
 from civ5rl.experiments.learned_scouting.contact_wiring import check_wiring
-from civ5rl.experiments.learned_scouting.corpus import CORPUS, DEVELOPMENT, PREPARATION, audit
+from civ5rl.experiments.learned_scouting.corpus import audit
+from civ5rl.protocols.analysis.learned_scouting import (
+    CONTACT_ARMS, CONTACT_THRESHOLDS, CONTROL_SOURCES, CORPUS, DEVELOPMENT, PREPARATION,
+    checkpoint_path, verified_input,
+)
 from civ5rl.provenance.common import ROOT, atomic_output, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.execution import execution_session
 from civ5rl.provenance.identity import policy_hash
 from civ5rl.provenance.lock import RunLock
-
-
-def _verified(path, sha):
-    if file_sha256(path) != sha:
-        raise ValueError(f"Frozen input changed: {path}")
-    return path
 
 
 def _write_controls(saved, out):
@@ -45,29 +42,12 @@ def _learned_checkpoint(saved, weights, arm, supported, threshold):
             "scout": {**saved["scout"], "decode_version": 2, "contact_source": "learned", "contact_memory": data}}
 
 
-def frozen(config):
-    exp, memory = config["experiment"], config["contact_memory"]
-    _verified(CORPUS, memory["corpus_sha256"])
-    _verified(DEVELOPMENT, exp["parent_manifest_sha256"])
-    _verified(PREPARATION / "split-check.json", memory["split_sha256"])
-    parent = _verified(ROOT / exp["parent"], exp["parent_sha256"])
-    overview = _verified(ROOT / memory["overview"], memory["overview_sha256"])
-    original = torch.load(parent, map_location="cpu", weights_only=False)
-    saved = torch.load(overview, map_location="cpu", weights_only=False)
-    target = exp["parent_policy_hash"]
-    if (policy_hash(original["model"]) != target or policy_hash(saved["model"]) != target
-            or saved["variant"] != PolicyVariant.LEARNED_SCOUT.value
-            or saved["scout"]["carry"] is not True or saved["scout"].get("decode_version", 1) != 1):
-        raise ValueError("Frozen M6 or learned overview identity differs")
-    return saved
-
-
 def _profile(initial, games, schedule, weights, out):
     """Time fresh copies on the rented full-scale host, away from fit state."""
     rates = {}
     first = schedule[0]
     batches = [[games["train"][i] for i in first[j:j+4]] for j in range(0, 32, 4)]
-    for arm in ARMS:
+    for arm in CONTACT_ARMS:
         model = copy.deepcopy(initial).cuda()
         optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
         ticks = []
@@ -89,12 +69,12 @@ def _profile(initial, games, schedule, weights, out):
 def _fit(config, out, monitor):
     started = perf_counter()
     monitor.mark("inputs")
-    saved = frozen(config)
+    saved = load_frozen_overview(config)
     locked_split = read_json(PREPARATION / "split-check.json")
     split = audit(publish=False)
     if split != locked_split:
         raise ValueError("Observed contact-corpus splits differ from the frozen receipt")
-    schedule = read_json(_verified(ROOT / config["contact_memory"]["schedule"],
+    schedule = read_json(verified_input(ROOT / config["contact_memory"]["schedule"],
                                    config["contact_memory"]["schedule_sha256"]))
     if len(schedule) != 12 or any(sorted(order) != list(range(split["games"]["train"])) for order in schedule):
         raise ValueError("Invalid whole-battle schedule")
@@ -123,8 +103,8 @@ def _fit(config, out, monitor):
         # A sampled pair does one oracle and one candidate pass. The sweep
         # shares its oracle, so the two timing components are not separable.
         pair_seconds = sum(row["seconds"] for row in profile) / sum(row["decisions"] for row in profile)
-        estimate = pair_seconds * split["decisions"]["validation"] * (1 + len(ARMS) * len(THRESHOLDS)) / 2
-        timing = {arm: out / "timing" / f"{arm}.pt" for arm in ARMS}
+        estimate = pair_seconds * split["decisions"]["validation"] * (1 + len(CONTACT_ARMS) * len(CONTACT_THRESHOLDS)) / 2
+        timing = {arm: out / "timing" / f"{arm}.pt" for arm in CONTACT_ARMS}
         for arm, path in timing.items():
             with atomic_output(path) as staged:
                 torch.save(_learned_checkpoint(saved, initial.state_dict(), arm, counts["supported"], .01), staged)
@@ -144,7 +124,7 @@ def _fit(config, out, monitor):
         print(f"Fixed experiment forecast: {total / 60:.1f} minutes, ${total * hourly / 3600:.3f} at profile ceiling",
               flush=True)
     models, curves = {}, {}
-    for arm in ARMS:
+    for arm in CONTACT_ARMS:
         models[arm], curves[arm] = fit_arm(arm, games, initial, schedule, weights, out, device="cuda", monitor=monitor)
     calibration = calibrate(models, games["validation"], saved, counts["supported"], out, device="cuda", monitor=monitor)
     directory = out / "checkpoints"
@@ -153,7 +133,7 @@ def _fit(config, out, monitor):
         with atomic_output(directory / f"{arm}.pt") as staged:
             torch.save(_learned_checkpoint(saved, model.cpu().state_dict(), arm, counts["supported"],
                                            calibration["arms"][arm]["threshold"]), staged)
-    receipt = {"weights": {arm: file_sha256(directory / f"{arm}.pt") for arm in ARMS},
+    receipt = {"weights": {arm: file_sha256(directory / f"{arm}.pt") for arm in CONTACT_ARMS},
                "controls": controls,
                "calibration_sha256": file_sha256(out / "calibration.json"),
                "updates": {arm: sum(epoch["steps"] for epoch in curve) for arm, curve in curves.items()},
@@ -183,8 +163,6 @@ def run(config, phase, out):
         if fit is None and phase == "evaluate":
             raise ValueError("Download both calibrated endpoints before evaluation")
         if fit is not None:
-            from civ5rl.experiments.learned_scouting.contact_audit import verify_fit
-
             verify_fit(out, read_json(out / "plan.json"))
             if read_json(out / "plan.json")["config"] != config:
                 raise ValueError("Configuration differs from the frozen fit plan")

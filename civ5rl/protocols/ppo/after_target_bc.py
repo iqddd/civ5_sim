@@ -8,6 +8,7 @@ from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_DRAW_REWARDS
 from civ5rl.core.preview import model_extension
 from civ5rl.core.variants import variant_spec
 from civ5rl.protocols.evaluation import three_opponents
+from civ5rl.protocols.ppo import public_frame
 from civ5rl.protocols.ppo.budget import compute_time_budget_check, stage2_timing_profile
 from civ5rl.protocols.ppo.rules import ADAPTIVE_KL, GROUP_ORDER, fresh_c2_continuation
 from civ5rl.protocols.ppo.validation import validate_bounded_training
@@ -100,10 +101,8 @@ def require_stage2_budget(config):
             raise ValueError("Current-visibility adaptation requires its integrated R3 gate and fixed budget")
         return
     if experiment["initial_value"] == "random":
-        from civ5rl.experiments.ppo.public_frame import verify_pilot_pair
-
         if not experiment["cold_pilot_rollouts"]:
-            verify_pilot_pair(config)
+            public_frame.verify_pilot_pair(config)
         return
     if experiment.get("primary_cpv2") != "cpv2.06" or experiment.get("diagnostic_training_only"):
         return
@@ -288,9 +287,7 @@ def validate_profile(config):
         validate(config)
         return
     if config["experiment"]["initial_value"] == "random":
-        from civ5rl.experiments.ppo.public_frame import validate
-
-        validate(config)
+        public_frame.validate(config)
         return
     _validate_value_and_optimizer(config, episode_equal, positive_draw, profile)
     _validate_development_plan(config)

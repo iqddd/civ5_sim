@@ -4,12 +4,8 @@ from itertools import combinations
 
 from civ5map.maps import content_hash
 from civ5rl.engine.ppo.storage import load_rollout
+from civ5rl.protocols.analysis.learned_scouting import CORPUS, DEVELOPMENT, HELD_OUT, PREPARATION
 from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
-
-PREPARATION = ROOT / "artifacts/preparations/m6-learned-scouting"
-CORPUS = ROOT / "artifacts/preparations/m6-enemy-trace/corpus.json"
-HELD_OUT = ROOT / "artifacts/preparations/m6-reveal/cases.json"
-DEVELOPMENT = ROOT / "artifacts/rl/ppo-m5-cpv206-clean-v1/manifest.json"
 
 
 def audit(*, publish=True, additional_holdout=None):

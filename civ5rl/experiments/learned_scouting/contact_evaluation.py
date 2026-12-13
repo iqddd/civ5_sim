@@ -7,7 +7,6 @@ from itertools import repeat
 from multiprocessing import get_context
 from time import perf_counter
 
-import numpy as np
 import torch
 
 from civ5rl.core.contact_memory import ContactMemory, decode_contacts
@@ -16,24 +15,16 @@ from civ5rl.engine.evaluation.session import evaluation_session, evaluator_finge
 from civ5rl.experiments.evaluation.matches import evaluate_target_scale
 from civ5rl.experiments.learned_scouting.contact_calibration import metrics, summarize
 from civ5rl.experiments.learned_scouting.contact_data import replay_contact_game
-from civ5rl.experiments.learned_scouting.corpus import CORPUS, DEVELOPMENT, HELD_OUT
 from civ5rl.experiments.learned_scouting.fit import game_arrays
+from civ5rl.protocols.analysis.learned_scouting import (
+    CONTACT_ARMS, CORPUS, DEVELOPMENT, HELD_OUT, PURPOSE, SERIES, archive_comparison, checkpoint_path,
+    contact_paired, references,
+)
 from civ5rl.protocols.corpus.hashing import case_content_hash
-from civ5rl.protocols.evaluation.comparison_stats import paired_delta_pp
-from civ5rl.provenance.common import ROOT, file_sha256, read_json, write_json
+from civ5rl.provenance.common import ROOT, read_json, write_json
 
 
-ARCHIVE = ROOT / "artifacts/rl/m6-learned-scouting/derived"
-ARMS = ("carry", "frame")
-CONTROLS = ("off", "manual")
-SERIES = (*CONTROLS, *ARMS)
-CONTROL_SOURCES = {"off": "off", "manual": "local_rule_v1"}
 GROUPS = ("all", "new_own_turn", "rediscovery_elsewhere")
-PURPOSE = "development_512"
-
-
-def checkpoint_path(mode):
-    return f"{'controls' if mode in CONTROLS else 'checkpoints'}/{mode}.pt"
 
 
 def _init_diagnostics(paths):
@@ -73,88 +64,6 @@ def reconstruct(cases, directory, hashes, paths, workers):
                                      for arm, groups in totals.items()}}
 
 
-def references(config, cases):
-    """Verify the pinned archive receipts and each stored scenario and outcome."""
-    for relative, expected in config["contact_memory"]["archive_sha256"].items():
-        if file_sha256(ARCHIVE / relative) != expected:
-            raise ValueError(f"Archive evidence changed: {relative}")
-    base = read_json(ARCHIVE / "overview-only/protocol.json")
-    manual = read_json(ARCHIVE / "id-free-local-contacts/paired.json")
-    manifest = config["experiment"]["parent_manifest_sha256"]
-    overview = config["contact_memory"]["overview_sha256"]
-    if (base["manifest_sha256"] != manifest or manual["manifest_sha256"] != manifest
-            or base["weights"]["carry"] != overview or manual["weights_sha256"] != overview
-            or base["site"] != "local Windows"):
-        raise ValueError("Archived comparisons do not share the frozen setup")
-    records = {}
-    for name, folder, purpose, receipt_key, expected_wins in (
-        ("off", "overview-only", "dev512_learned_overview_only_v1_carry", "base", 244),
-        ("manual", "id-free-local-contacts", manual["protocol"], "contacts", 270),
-    ):
-        record, = (r for r in read_json(ARCHIVE / folder / "evaluations.json").values() if r["purpose"] == purpose)
-        run = record["runs"]["argmax"]["cpv2.06"]
-        if (record["policy_hash"] != config["experiment"]["parent_policy_hash"]
-                or record["runtime"] != manual["reference_runtime" if name == "off" else "runtime"]):
-            raise ValueError("Archived model or evaluator identity changed")
-        for case in cases:
-            key = case["case_hash"]
-            side, army, outcome = record["case_outcomes"][key]
-            row = manual["cases"][key]
-            original = ARCHIVE / folder / run["directory"] / f"case-{case['case_id']:03}-side-{side}" / "case.json"
-            if (read_json(original) != case or side != case["learner_side"] or army != case["army_size"]
-                    or row[receipt_key] != outcome
-                    or (row["parent_world"], row["placement"]) != (case["parent_world"], case["placement"])):
-                raise ValueError(f"Archive case changed: {key}")
-        values = record["case_outcomes"]
-        if set(values) != set(manual["cases"]) or sum(row[-1] == "W" for row in values.values()) != expected_wins:
-            raise ValueError("Archived per-case comparison is incomplete")
-        records[name] = record
-    return records
-
-
-def paired(records, cases, *, candidate="carry"):
-    result = {}
-    for group in ("all", "contact", "separated"):
-        subset = [c for c in cases if group == "all" or c["placement"] == group]
-        outcomes = {k: [r["case_outcomes"][c["case_hash"]][2] for c in subset] for k, r in records.items()}
-        wins = {k: (np.array(rows) == "W").astype(int) for k, rows in outcomes.items()}
-        worlds = [c["parent_world"] for c in subset]
-        result[group] = {
-            "games": len(subset), "worlds": len(set(worlds)),
-            "wdl": {k: {value: rows.count(value) for value in ("W", "D", "L")} for k, rows in outcomes.items()},
-            f"{candidate}_minus": {k: paired_delta_pp(wins[candidate] - wins[k], worlds, seed=20261103)
-                                   for k in records if k != candidate},
-        }
-    return result
-
-
-def archive_comparison(records, archive, cases, host_platform):
-    identity = records["off"]["runtime"]
-    if any(row["runtime"] != identity for row in records.values()):
-        raise ValueError("Four primary series must share one evaluator")
-    relevant = ("device", "precision", "evaluator_version", "compiled_spatial_heads", "compile_mode",
-                "attention_backend", "public_inputs", "deterministic_algorithms", "matmul_tf32",
-                "cudnn_tf32", "gpu", "capability", "cuda")
-    difference = {key: {"current": identity[key], "archive": archive["off"]["runtime"][key]}
-                  for key in relevant if identity[key] != archive["off"]["runtime"][key]}
-    if host_platform != "Windows":
-        difference["platform"] = {"current": host_platform, "archive": "Windows"}
-    comparison = {}
-    for mode in CONTROLS:
-        rows = {}
-        for case in cases:
-            key = case["case_hash"]
-            rows[key] = {"vast": records[mode]["case_outcomes"][key][2],
-                         "archive": archive[mode]["case_outcomes"][key][2]}
-        comparison[mode] = {
-            "case_outcomes": rows,
-            "mismatches": sum(r["archive"] != r["vast"] for r in rows.values()),
-            "archive_wdl": dict(Counter(r["archive"] for r in rows.values())),
-            "vast_wdl": dict(Counter(r["vast"] for r in rows.values())),
-        }
-    return {"platform": host_platform, "runtime_differences": difference, "controls": comparison}
-
-
 def evaluate(config, out, monitor):
     start = perf_counter()
     cases = read_json(DEVELOPMENT)[PURPOSE]
@@ -173,14 +82,14 @@ def evaluate(config, out, monitor):
         for case in cases:
             if result["case_outcomes"][case["case_hash"]][:2] != [case["learner_side"], case["army_size"]]:
                 raise ValueError(f"Case identity differs in {arm}")
-    write_json(out / "paired.json", paired(records, cases))
+    write_json(out / "paired.json", contact_paired(records, cases))
     archived = archive_comparison(records, archive, cases, platform.system())
     write_json(out / "archive-compatibility.json", archived)
     corpus = read_json(CORPUS)
     held = read_json(HELD_OUT)
-    paths = {arm: out / f"checkpoints/{arm}.pt" for arm in ARMS}
+    paths = {arm: out / f"checkpoints/{arm}.pt" for arm in CONTACT_ARMS}
     tasks = {"held_out": (held, ROOT / corpus["replay_dir"], corpus["replay_hashes"], paths)}
-    for arm in ARMS:
+    for arm in CONTACT_ARMS:
         directory = out / records[arm]["runs"]["argmax"]["cpv2.06"]["directory"]
         tasks[arm] = (cases, directory, [None] * len(cases), {arm: paths[arm]})
     for name, args in tasks.items():
@@ -218,7 +127,7 @@ def profile_battles(config, out, learned_paths):
     replay_seconds = perf_counter() - started
     return {"sample": len(measured), "battle_seconds": scored["seconds"], "reconstruction_seconds": replay_seconds,
             "projected_battle_seconds": scored["seconds"] * (512 * len(SERIES) / len(measured)),
-            "projected_reconstruction_seconds": replay_seconds * (512 * (1 + len(ARMS)) / len(measured)),
+            "projected_reconstruction_seconds": replay_seconds * (512 * (1 + len(CONTACT_ARMS)) / len(measured)),
             "projection_note": "Includes small-sample spawn overhead and uses two readers for all replay groups."}
 
 

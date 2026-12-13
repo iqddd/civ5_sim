@@ -14,28 +14,12 @@ from civ5rl.core.variants import PolicyVariant
 from civ5rl.experiments.learned_scouting.contact_calibration import (
     _kl, logits_on_history, metrics, overview_frames, put_contacts, summarize,
 )
+from civ5rl.protocols.analysis.learned_scouting import (
+    FALSE_KEYS, FIXED, POINTS, VALIDATION_DECISIONS, VALIDATION_FREE, select_points,
+)
 
 
-ARMS = ("joint", "presence")
-OBJECTIVES = {"joint": 1, "presence": 0}
 VOLUMES = (272, 543, 1086, 2172, 4344, 8688, 17376, 34752)
-FALSE_KEYS = 414
-VALIDATION_DECISIONS = 8245
-VALIDATION_FREE = 7071
-FIXED = .0035
-POINTS = ("battle", "matched_false_keys")
-
-
-def held_indices(cases):
-    """First case hash per side and physical parent world, in manifest order."""
-    picked = {}
-    for i, case in enumerate(cases):
-        key = case["parent_world"], case["learner_side"]
-        if key not in picked or case["case_hash"] < cases[picked[key]]["case_hash"]:
-            picked[key] = i
-    if len(picked) != 32 or len({world for world, _ in picked}) != 16:
-        raise ValueError("Unexpected fixed holdout population")
-    return sorted(picked.values())
 
 
 def threshold_grid(probabilities):
@@ -54,16 +38,6 @@ def threshold_grid(probabilities):
         requests.append({"requested": target, "actual": int(sizes[index]), "threshold": float(scores[index])})
     points = sorted({point["threshold"] for point in requests} | {FIXED})
     return [*points, None], requests
-
-
-def select_points(rows):
-    def rank(row):
-        return (row["kl"], row["predicted"], -(2 if row["threshold"] is None else row["threshold"]))
-
-    battle = min(rows, key=rank)
-    matched = min((row for row in rows if row["extra_keys"] * VALIDATION_DECISIONS <= FALSE_KEYS * row["decisions"]),
-                  key=lambda r: (-r["matched"], r["extra_keys"], *rank(r)))
-    return {"battle": battle["threshold"], "matched_false_keys": matched["threshold"]}
 
 
 def false_cell_mask(game, eligible):

@@ -1,9 +1,7 @@
-"""Read reconstruction and combat outcomes on paired parent worlds."""
+"""Reconstruct and score learned scouting on saved battle replays."""
 
-from collections import Counter
 from pathlib import Path
 
-import numpy as np
 import torch
 
 from civ5rl.core.context import context_from_spec
@@ -11,7 +9,6 @@ from civ5rl.core.observation import ObservationEncoder, public_decision_actions
 from civ5rl.core.schema import AGE_CAP, GLOBAL, ROSTER_SCALE, TILE
 from civ5rl.core.scouting import current_frame, decode
 from civ5rl.experiments.learned_scouting.fit import STOCK, game_arrays, predict
-from civ5rl.protocols.evaluation.comparison_stats import paired_delta_pp
 from civ5rl.provenance.common import file_sha256, read_json
 from civ5sim import Action, Battle
 from civ5sim.engine import UNIT_TYPES
@@ -69,15 +66,3 @@ def reconstruction(reader, game):
         row[unit+"_global_abs"] = float((totals[..., GLOBAL["contacts"]][:, i]
                                         - public[..., GLOBAL["contacts"]][:, i]).abs().sum() * ROSTER_SCALE)
     return row
-
-
-def paired(arms, cases):
-    result = {}
-    for name in ("all", "contact", "separated"):
-        subset = [c for c in cases if name == "all" or c["placement"] == name]
-        outcomes = {k: [r["case_outcomes"][c["case_hash"]][2] for c in subset] for k, r in arms.items()}
-        wins = {k: (np.array(rows) == "W").astype(int) for k, rows in outcomes.items()}
-        result[name] = {"wdl": {k: dict(Counter(v)) for k, v in outcomes.items()},
-                        "carry_minus": {k: paired_delta_pp(wins["carry"] - wins[k], [c["parent_world"] for c in subset],
-                                                         seed=20261103) for k in ("frame", "current", "stock")}}
-    return result

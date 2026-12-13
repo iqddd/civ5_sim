@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from time import perf_counter
 
+from civ5rl.engine.audit.fresh_c2 import verify_precheck
 from civ5rl.engine.imitation.storage import PreparedDemonstrations, prepare_inputs
 from civ5rl.provenance.common import configure, file_sha256, read_json, write_json
 from civ5rl.provenance.execution import execution_session
@@ -76,25 +77,6 @@ def precheck(config, out):
                        "Подготовка корпуса, компиляция и оценка учитываются отдельно.", ""])
         (out / "report.md").write_text("\n".join(report), encoding="utf-8")
         write_json(out / "status.json", {"status": "complete"})
-
-
-def verify_precheck(out, plan):
-    config = plan["config"]
-    result = read_json(out / "result.json")
-    for name, expected in result["sha256"].items():
-        if file_sha256(out / name) != expected:
-            raise ValueError(f"Changed precheck artifact: {name}")
-    batches = None
-    for arm in config["arms"]:
-        cost = read_json(out / f"cost-{arm}.json")
-        if (len(cost["measured"]) != 5 or cost["batches_per_epoch"] != 978 or
-                cost["training_projection_seconds"] <= 0 or
-                (batches is not None and cost["batch_indices"] != batches)):
-            raise ValueError(f"Invalid or unpaired timing for {arm}")
-        batches = cost["batch_indices"]
-    checks = read_json(out / "prefix-checks.json")
-    if len(checks["real_prefixes"]) != 6 or checks["state_size"] != 8448:
-        raise ValueError("Incomplete real-prefix checks")
 
 
 if __name__ == "__main__":

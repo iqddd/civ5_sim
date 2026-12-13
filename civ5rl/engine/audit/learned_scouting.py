@@ -2,7 +2,7 @@
 
 import torch
 
-from civ5rl.experiments.learned_scouting.metrics import paired
+from civ5rl.protocols.analysis.learned_scouting import overview_paired
 from civ5rl.provenance.common import file_sha256, read_json
 from civ5rl.provenance.identity import policy_hash
 from civ5rl.protocols.evaluation.outcomes import classify_outcome
@@ -42,7 +42,7 @@ def verify(out, plan):
             raise ValueError("Archived outcomes differ")
     order = {k:i for i,k in enumerate(plan["cases"])}
     cases.sort(key=lambda c: order[c["case_hash"]])
-    if read_json(out / "paired.json") != paired(arms, cases):
+    if read_json(out / "paired.json") != overview_paired(arms, cases):
         raise ValueError("Paired results differ")
     for key in ("held_out", "carry", "frame"):
         series = read_json(out / f"reconstruction-{key}.json")

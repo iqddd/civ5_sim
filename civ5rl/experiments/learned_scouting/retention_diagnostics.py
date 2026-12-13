@@ -1,40 +1,25 @@
 """Replay the independent M6 archive at the frozen detector operating points."""
 
-import hashlib
-import json
 from time import perf_counter
 
 import numpy as np
 import torch
 
 from civ5rl.experiments.learned_scouting.contact_data import replay_contact_game
-from civ5rl.experiments.learned_scouting.contact_events import FACTORS, events_for, readout
-from civ5rl.experiments.learned_scouting.contact_run import _verified
-from civ5rl.experiments.learned_scouting.presence_calibration import POINTS, false_cell_mask, public_prediction
+from civ5rl.experiments.learned_scouting.contact_events import events_for, readout
+from civ5rl.experiments.learned_scouting.presence_calibration import false_cell_mask, public_prediction
+from civ5rl.protocols.analysis.learned_scouting import FACTORS, POINTS, held_cases, replay_inventory_hash, verified_input
 from civ5rl.provenance.common import ROOT, file_sha256, read_json
 from civ5sim.engine import UNIT_TYPES
 
 
-def held_cases(config):
-    setting = config["contact_retention"]
-    cases = read_json(_verified(ROOT / setting["held_manifest"], setting["held_manifest_sha256"]))
-    if (len(cases) != 512 or len({c["parent_world"] for c in cases}) != 16
-            or len({c["case_hash"] for c in cases}) != len(cases)):
-        raise ValueError("Unexpected independent retention population")
-    return cases
-
-
 def replay_source(config):
     setting = config["contact_retention"]
-    evaluations = _verified(ROOT / setting["held_evaluations"], setting["held_evaluations_sha256"])
+    evaluations = verified_input(ROOT / setting["held_evaluations"], setting["held_evaluations_sha256"])
     (source,) = read_json(evaluations).values()
     if source["policy_hash"] != config["experiment"]["parent_policy_hash"]:
         raise ValueError("Retention replays do not come from the frozen M6")
     return evaluations.parent / source["runs"]["argmax"]["cpv2.06"]["directory"]
-
-
-def _inventory_sha(hashes):
-    return hashlib.sha256(json.dumps(hashes, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
 
 
 def _replay_path(case):
@@ -63,7 +48,7 @@ def diagnose(config, models, supported, selected):
     cases = held_cases(config)
     source = replay_source(config)
     hashes = {case["case_hash"]: file_sha256(source / _replay_path(case)) for case in cases}
-    replay_hash = _inventory_sha(hashes)
+    replay_hash = replay_inventory_hash(hashes)
     if replay_hash != config["contact_retention"]["held_replays_sha256"]:
         raise ValueError("Independent archive bytes changed")
     for i, case in enumerate(cases, 1):
@@ -91,25 +76,3 @@ def diagnose(config, models, supported, selected):
     return {"cases": list(hashes), "replay_hashes": hashes, "replay_sha256": replay_hash, "seconds": perf_counter() - tick,
             "thresholds": selected, "types": list(UNIT_TYPES), "columns": ["eligible", *FACTORS],
             "worlds": groups, "totals": totals}
-
-
-def verify_diagnostics(result, cases, selected, expected_replays):
-    if (result["cases"] != [case["case_hash"] for case in cases]
-            or set(result["replay_hashes"]) != set(result["cases"])
-            or result["thresholds"] != selected or result["columns"] != ["eligible", *FACTORS]
-            or result["types"] != list(UNIT_TYPES) or set(result["worlds"]) != set(POINTS)):
-        raise ValueError("Retention diagnostic identity differs")
-    if _inventory_sha(result["replay_hashes"]) != result["replay_sha256"] or result["replay_sha256"] != expected_replays:
-        raise ValueError("Retention replay inventory digest differs")
-    for point, worlds in result["worlds"].items():
-        if set(worlds) != {str(case["parent_world"]) for case in cases} or sum(row["battles"] for row in worlds.values()) != 512:
-            raise ValueError("Missing retention worlds")
-        totals = result["totals"][point]
-        if (totals["decisions"] != sum(row["decisions"] for row in worlds.values())
-                or any(total != sum(row["false_keys"][arm] for row in worlds.values()) for arm, total in totals["false_keys"].items())):
-            raise ValueError("Retention false-key totals differ")
-        for event, total in totals["events"].items():
-            counts = np.asarray(total)
-            if (not np.array_equal(counts, sum(np.asarray(row["events"][event]) for row in worlds.values()))
-                    or (counts[:, 1:] > counts[:, :1]).any() or (counts < 0).any()):
-                raise ValueError("Invalid retention event totals")

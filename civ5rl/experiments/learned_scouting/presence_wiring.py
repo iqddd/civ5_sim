@@ -11,8 +11,8 @@ from civ5rl.core.model import Policy, batch_inputs
 from civ5rl.core.schema import TILE
 from civ5rl.core.scouting import ScoutReader, current_frame
 from civ5rl.core.variants import PolicyVariant
-from civ5rl.experiments.learned_scouting.presence_calibration import FIXED
 from civ5rl.experiments.learned_scouting.presence_run import checkpoint
+from civ5rl.protocols.analysis.learned_scouting import FIXED
 
 
 @torch.no_grad()

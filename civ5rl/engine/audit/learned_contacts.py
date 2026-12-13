@@ -4,12 +4,12 @@ import math
 
 import torch
 
+from civ5rl.engine.analysis.learned_scouting import load_frozen_overview
 from civ5rl.engine.evaluation.session import evaluation_key, evaluation_policy_identity, evaluator_fingerprint
-from civ5rl.experiments.learned_scouting.contact_calibration import THRESHOLDS
-from civ5rl.experiments.learned_scouting.contact_evaluation import (
-    ARMS, CONTROL_SOURCES, PURPOSE, SERIES, archive_comparison, checkpoint_path, paired, references,
+from civ5rl.protocols.analysis.learned_scouting import (
+    CONTACT_ARMS, CONTACT_THRESHOLDS, CONTROL_SOURCES, DEVELOPMENT, HELD_OUT, PURPOSE, SERIES,
+    archive_comparison, checkpoint_path, contact_paired, references,
 )
-from civ5rl.experiments.learned_scouting.corpus import DEVELOPMENT, HELD_OUT
 from civ5rl.protocols.evaluation.outcomes import classify_outcome
 from civ5rl.provenance.common import file_sha256, read_json
 from civ5rl.provenance.execution import binaries
@@ -17,10 +17,8 @@ from civ5rl.provenance.identity import policy_hash
 
 
 def verify_fit(out, plan):
-    from civ5rl.experiments.learned_scouting.contact_run import frozen
-
     receipt = read_json(out / "fit-result.json")
-    overview = frozen(plan["config"])["scout"]
+    overview = load_frozen_overview(plan["config"])["scout"]
     def frozen_identity(parent, identity, source):
         return (parent == plan["config"]["experiment"]["parent_policy_hash"] and identity["decode_version"] == 2
                 and identity["threshold"] == overview["threshold"] and identity["carry"] is True
@@ -38,10 +36,10 @@ def verify_fit(out, plan):
     if not 0 < calibration["free_decisions"] <= plan["split"]["decisions"]["validation"]:
         raise ValueError("Invalid calibration denominator")
     counts = read_json(out / "class-counts.json")
-    for arm in ARMS:
+    for arm in CONTACT_ARMS:
         path = out / f"checkpoints/{arm}.pt"
         points = calibration["arms"][arm]["sweep"]
-        if ([r["threshold"] for r in points] != list(THRESHOLDS)
+        if ([r["threshold"] for r in points] != list(CONTACT_THRESHOLDS)
                 or any(not math.isfinite(r["kl"]) or r["decisions"] != plan["split"]["decisions"]["validation"]
                        or r["kl"] != r["kl_sum"] / calibration["free_decisions"] for r in points)
                 or any(points[-1][k] for k in ("predicted", "extra_keys"))):
@@ -104,7 +102,7 @@ def verify(out, plan):
                                            classify_outcome(metrics["winner"], case["learner_side"])]
         if observed != row["case_outcomes"]:
             raise ValueError(f"Evaluation outcomes differ: {arm}")
-    observed = paired(records, cases)
+    observed = contact_paired(records, cases)
     result = read_json(out / "result.json")
     if observed != read_json(out / "paired.json") or observed != result["paired"]:
         raise ValueError("Paired contact effects differ")
@@ -112,10 +110,10 @@ def verify(out, plan):
     if (verification != read_json(out / "archive-compatibility.json")
             or result["archive_mismatches"] != {arm: row["mismatches"] for arm, row in verification["controls"].items()}):
         raise ValueError("Historical control parity receipt differs")
-    for name in ("held_out", *ARMS):
+    for name in ("held_out", *CONTACT_ARMS):
         diag = read_json(out / f"reconstruction-{name}.json")
         expected = read_json(HELD_OUT) if name == "held_out" else cases
         if ([r["case"] for r in diag["cases"]] != [c["case_hash"] for c in expected]
-                or set(diag["summary"]) != (set(ARMS) if name == "held_out" else {name})):
+                or set(diag["summary"]) != (set(CONTACT_ARMS) if name == "held_out" else {name})):
             raise ValueError(f"Missing replay diagnostics: {name}")
     return "full"

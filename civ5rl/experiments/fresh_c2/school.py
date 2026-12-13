@@ -8,6 +8,7 @@ from pathlib import Path
 import torch
 
 from civ5rl.core.model import Policy
+from civ5rl.engine.audit.fresh_c2 import verify_full
 from civ5rl.engine.imitation.storage import PreparedDemonstrations, prepare_inputs
 from civ5rl.engine.runtime.telemetry import CompilationClock, ResourceMonitor
 from civ5rl.engine.runtime.transactions import FrozenParamsCheck
@@ -121,24 +122,6 @@ def train(config, out):
         evaluate_schools(config, out)
         verify_full(out, config)
         write_json(out / "status.json", {"status": "complete"})
-
-
-def verify_full(out, config):
-    result = read_json(out / "paired.json")
-    for arm in config["arms"]:
-        history = read_json(out / arm / "training.json")
-        if (len(history["epochs"]) != config["epochs"] or history["Adam_steps"] != 19560
-                or any(not row["completed"] or row["labels"] != config["training_labels"]
-                       or row["holdout"]["labels"] != 33208 for row in history["epochs"])):
-            raise ValueError(f"Incomplete school: {arm}")
-        final = out / arm / "checkpoints/epoch-20.pt"
-        if file_sha256(final) != result["checkpoints"][arm]:
-            raise ValueError(f"Changed epoch 20: {arm}")
-        for enemy in ("cp", "cpv2.06"):
-            if sum(result[enemy]["all"]["wdl"][arm].values()) != 512:
-                raise ValueError(f"Incomplete {arm} vs {enemy}")
-    if len(read_json(out / "flanks.json")["pairs"]) != 88:
-        raise ValueError("Incomplete flank diagnostics")
 
 
 if __name__ == "__main__":

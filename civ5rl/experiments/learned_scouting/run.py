@@ -13,10 +13,11 @@ from civ5rl.core.scouting import Scout, ScoutReader
 from civ5rl.core.variants import PolicyVariant
 from civ5rl.engine.evaluation.session import evaluation_session
 from civ5rl.experiments.evaluation.matches import evaluate_target_scale
-from civ5rl.experiments.learned_scouting.corpus import CORPUS, DEVELOPMENT, HELD_OUT, audit
+from civ5rl.experiments.learned_scouting.corpus import audit
 from civ5rl.experiments.learned_scouting.fit import fit, fit_games, profile
-from civ5rl.experiments.learned_scouting.metrics import paired, reconstruction, replay_frames
+from civ5rl.experiments.learned_scouting.metrics import reconstruction, replay_frames
 from civ5rl.experiments.learned_scouting.wiring import wiring
+from civ5rl.protocols.analysis.learned_scouting import CORPUS, DEVELOPMENT, HELD_OUT, overview_paired
 from civ5rl.provenance.common import ROOT, configure, file_sha256, read_json, write_json
 from civ5rl.provenance.execution import execution_session
 from civ5rl.provenance.lock import RunLock
@@ -117,7 +118,7 @@ def execute(config, out):
         fit(config, out, games, initial, schedule)
         del games, batches
         arms = {arm: series("development_512", cases, arm) for arm in ("carry", "frame", "current", "stock")}
-    write_json(out / "paired.json", paired(arms, cases))
+    write_json(out / "paired.json", overview_paired(arms, cases))
     tasks = {"held_out": (held, replay_dir, data["replay_hashes"], arm_paths)}
     for arm, path in arm_paths.items():
         directory = out / arms[arm]["runs"]["argmax"]["cpv2.06"]["directory"]

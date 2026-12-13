@@ -13,11 +13,11 @@ from civ5rl.core.model import Policy, batch_inputs
 from civ5rl.core.schema import AGE_CAP, ROSTER_SCALE, TILE
 from civ5rl.core.scouting import ScoutReader
 from civ5rl.core.variants import PolicyVariant
+from civ5rl.protocols.analysis.learned_scouting import CONTACT_THRESHOLDS
 from civ5rl.provenance.common import write_json
 from civ5sim.engine import UNIT_TYPES
 
 
-THRESHOLDS = (.001, .003, .01, .03, .1, .3, .5, 1.)
 _SCALES = (ROSTER_SCALE, AGE_CAP, 100)
 
 
@@ -164,7 +164,7 @@ def calibrate(models, validation, saved, supported, out, *, device, monitor=None
     actor = Policy(PolicyVariant.LEARNED_SCOUT).eval().to(device)
     actor.configure_execution(attention_backend="compact_fp32")
     actor.load_state_dict(saved["model"])
-    records = {arm: {threshold: {"kl_sum": 0.0, "counts": Counter()} for threshold in THRESHOLDS} for arm in models}
+    records = {arm: {threshold: {"kl_sum": 0.0, "counts": Counter()} for threshold in CONTACT_THRESHOLDS} for arm in models}
     free = 0
     reader = ScoutReader({**saved["scout"], "decode_version": 2})
     support_mask = torch.tensor(supported, dtype=torch.bool)
