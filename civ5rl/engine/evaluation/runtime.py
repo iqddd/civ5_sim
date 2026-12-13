@@ -72,7 +72,7 @@ def runtime_for(directory, config, *, cp_only=False):
             and "workers" not in _options.get()
             and config.get("self_play", {}).get("enabled")
         ):
-            default_workers = _self_play_evaluation_workers()
+            default_workers = automatic_evaluation_workers()
         defaults = required or {
             "device": "cpu" if historical else "auto",
             "workers": default_workers,
@@ -92,7 +92,7 @@ def runtime_for(directory, config, *, cp_only=False):
     )
 
 
-def _self_play_evaluation_workers():
+def automatic_evaluation_workers():
     process = psutil.Process()
     affinity = process.cpu_affinity() if hasattr(process, "cpu_affinity") else range(os.cpu_count() or 1)
     available = len(affinity)

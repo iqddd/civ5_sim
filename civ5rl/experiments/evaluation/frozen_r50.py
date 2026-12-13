@@ -1,5 +1,6 @@
-"""Prepare, execute, and resume the two frozen R50 evaluations."""
+"""Prepare, execute, and resume frozen R50 evaluations."""
 
+from civ5rl.protocols.comparison.clash_transfer import KIND as TRANSFER, VERSION as TRANSFER_VERSION
 from civ5rl.protocols.evaluation.frozen_r50 import CONFIRMATION, inputs
 from civ5rl.provenance.common import ROOT, configure, read_json, write_json
 from civ5rl.provenance.execution import binaries, execution_session
@@ -21,6 +22,10 @@ def run(phase, config, out):
 
         return report(out, config=config)
 
+    if phase == "prepare" and config["kind"] == TRANSFER:
+        from civ5rl.experiments.evaluation.r50_clash_transfer import prepare_inputs
+
+        prepare_inputs(config)
     plan = inputs(ROOT, config)
     if phase == "prepare":
         with RunLock(out):
@@ -30,7 +35,7 @@ def run(phase, config, out):
         return plan
 
     from civ5rl.engine.evaluation.public_reply import VERSION as REPLY_VERSION
-    from civ5rl.engine.evaluation.runtime import evaluation_options, evaluation_precision, runtime_for
+    from civ5rl.engine.evaluation.runtime import automatic_evaluation_workers, evaluation_options, evaluation_precision, runtime_for
     from civ5rl.engine.evaluation.session import evaluation_policy_identity, evaluator_fingerprint
     from civ5rl.engine.runtime.telemetry import ResourceMonitor
     from civ5rl.reporting.reports.comparison.frozen_r50 import report
@@ -50,7 +55,10 @@ def run(phase, config, out):
             if result["status"] != "passed":
                 raise ValueError(f"Completed R50 evaluation failed audit: {result}")
             return result
-        with evaluation_options(device="cpu", workers=1) if smoke else evaluation_options(device="cuda"):
+        workers = 2 if smoke and config["kind"] == TRANSFER else 1 if smoke else None
+        if not smoke and config["kind"] == TRANSFER:
+            workers = automatic_evaluation_workers()
+        with evaluation_options(device="cpu" if smoke else "cuda", workers=workers):
             runtime = runtime_for(out, config)
             configure(config["seed"], runtime.device)
             execution = read_json(out / "execution.json", default={"binaries": binaries()})
@@ -60,7 +68,9 @@ def run(phase, config, out):
             passport = dict(plan_sha256=digest(plan), execution=execution,
                             evaluator=evaluator_fingerprint(), runtime=runtime.identity(),
                             policies={role: list(identity) for role, identity in policies.items()},
-                            public_reply=REPLY_VERSION if config["kind"] != CONFIRMATION else None)
+                            public_reply=REPLY_VERSION if config["kind"] not in (CONFIRMATION, TRANSFER) else None)
+            if config["kind"] == TRANSFER:
+                passport["algorithm"] = TRANSFER_VERSION
             _seal(out / "passport.json", passport)
             try:
                 write_json(out / "status.json", {"status": "running", "phase": "evaluation"})
@@ -70,6 +80,10 @@ def run(phase, config, out):
 
                         monitor.mark("additional")
                         result = evaluate(plan, out, runtime=passport["runtime"], smoke=smoke)
+                    elif config["kind"] == TRANSFER:
+                        from civ5rl.experiments.evaluation.r50_clash_transfer import evaluate
+
+                        result = evaluate(plan, out, runtime=runtime, monitor=monitor, smoke=smoke)
                     else:
                         from civ5rl.experiments.evaluation.r50_public_clash import evaluate
 

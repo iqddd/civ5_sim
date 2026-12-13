@@ -7,6 +7,7 @@ import torch
 from civ5rl.core.agent import RLAgent
 from civ5rl.core.context import context_from_spec
 from civ5rl.core.env import DecisionEnv
+from civ5rl.core.model import batch_inputs
 from civ5rl.core.observation import ordered_actions
 from civ5rl.engine.evaluation.frozen_branches import boundary_fingerprint
 from civ5rl.engine.evaluation.replay import apply_replay_step
@@ -22,6 +23,7 @@ class FrozenDecision:
     legal: tuple
     logits: list
     sha256: str
+    action_features: list | None = None
 
 
 def _check_start(case, replay):
@@ -32,14 +34,24 @@ def _check_start(case, replay):
             raise ValueError("Recorded battle does not start from its case")
 
 
-def verify_absent(case, replay, qualifies):
-    """Check that the archive contains no matching public decision."""
+def first_site(case, replay, qualifies):
+    """Find the earliest qualifying public decision in the recorded history."""
     _check_start(case, replay)
     with Battle(replay["initial"]) as battle:
         for i, record in enumerate(replay["steps"]):
-            if battle._info().side == case["learner_side"] and qualifies(battle.available_actions()):
-                raise ValueError(f"Declared absent decision qualifies at archive step {i}")
+            if battle._info().side == case["learner_side"]:
+                actions = battle.available_actions()
+                if qualifies(actions):
+                    return dict(step_index=i, state_sha256=battle.state_digest(),
+                                original=record["action"], n_legal=len(actions))
             apply_replay_step(battle, record, mismatch=f"Archived replay differs at step {i}")
+    return None
+
+
+def verify_absent(case, replay, qualifies):
+    site = first_site(case, replay, qualifies)
+    if site is not None:
+        raise ValueError(f"Declared absent decision qualifies at archive step {site['step_index']}")
 
 
 def _recorded_legal(replay, index):
@@ -51,7 +63,8 @@ def _recorded_legal(replay, index):
 
 
 @torch.inference_mode()
-def freeze_decision(case, replay, recorded, qualifies, model, device):
+def freeze_decision(case, replay, recorded, qualifies, model, device, *,
+                    with_action_features=False, decision_override=None):
     """Replay the actual prefix and read the selected public frame exactly once."""
     _check_start(case, replay)
     index = recorded["step_index"]
@@ -77,7 +90,15 @@ def freeze_decision(case, replay, recorded, qualifies, model, device):
                     raise ValueError(f"Native action order differs from canonical order at archive step {i}")
                 if action not in actions or qualifies(actions) != (i == index):
                     raise ValueError(f"Recorded first eligible decision differs at archive step {i}")
-                logits = agent._infer(obs, actions)
+                features = None
+                if i == index and with_action_features:
+                    public_obs, public_actions = (obs, actions) if decision_override is None else decision_override
+                    frame = agent.encoder.encode(public_obs, public_actions)
+                    batch = batch_inputs([frame], device, compact_units=model.attention_backend == "compact_fp32")
+                    logits, agent.hidden, _, representations = model.action_representations(batch, agent.hidden)
+                    features = representations[0, :len(actions)].cpu().tolist()
+                else:
+                    logits = agent._infer(obs, actions)
                 if i == index:
                     if (asdict(action) != recorded["original"] or len(actions) != recorded["n_legal"]
                             or actions != _recorded_legal(replay, index)
@@ -87,7 +108,7 @@ def freeze_decision(case, replay, recorded, qualifies, model, device):
                     before = env.capture_boundary()
                     return FrozenDecision(
                         before, agent.encoder, agent.hidden, obs, actions, logits[0, :len(actions)].tolist(),
-                        boundary_fingerprint(before, agent.encoder, agent.hidden),
+                        boundary_fingerprint(before, agent.encoder, agent.hidden), features,
                     )
                 agent.encoder.remember_action(action, obs)
                 result = env.step(action)

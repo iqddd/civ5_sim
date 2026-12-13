@@ -1,6 +1,7 @@
 """Render the frozen R50 reports from their saved measurements."""
 
 from civ5rl.protocols.evaluation.frozen_r50 import CONFIRMATION
+from civ5rl.protocols.comparison.clash_transfer import KIND as TRANSFER
 from civ5rl.provenance.common import atomic_output, read_json
 
 BOT_NAMES = {"cp": "CP", "cpv2.06": "CPv2.06", "cpv2": "исторический CPv2"}
@@ -81,6 +82,11 @@ def report(directory, *, config, finalizing=False):
     if kind == CONFIRMATION:
         result = read_json(directory / "confirmation.json", default=None)
         lines = _confirmation(result) if result is not None else None
+    elif kind == TRANSFER:
+        from civ5rl.reporting.reports.comparison.r50_clash_transfer import lines as transfer_lines
+
+        result = read_json(directory / "summary.json", default=None)
+        lines = transfer_lines(directory, result) if result is not None else None
     else:
         result = read_json(directory / "summary.json", default=None)
         lines = _public(result) if result is not None else None

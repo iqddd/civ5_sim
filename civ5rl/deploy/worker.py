@@ -14,6 +14,7 @@ if str(ROOT) not in sys.path:
 
 from civ5rl.deploy.remote import _read, _resolve_config, _write
 from civ5rl.engine.runtime.hardware import hardware
+from civ5rl.protocols.evaluation.frozen_r50 import KINDS as FROZEN_R50_KINDS
 
 BC_KINDS = {
     "rl01.cp_imitation_target_more_data",
@@ -115,7 +116,7 @@ def main(argv=None, *, root=ROOT):
         revision = record_host_resume(output, args.host_resume_id, args.host_resume_reason)
         print(json.dumps({"host_resume": revision}), flush=True)
 
-    if kind in {"rl01.r50_champion_confirmation", "rl01.r50_public_clash"}:
+    if kind in FROZEN_R50_KINDS:
         if not (output / "machine.json").exists():
             _write(output / "machine.json", {"hardware": hardware()})
         code = subprocess.run([sys.executable, "-u", "tools/run_comparison.py", "resume",

@@ -1,6 +1,6 @@
 """Audit Additional and first-clash results without opening any new battles."""
 
-from civ5rl.protocols.comparison import public_clash
+from civ5rl.protocols.comparison import clash_transfer, public_clash
 from civ5rl.protocols.evaluation.frozen_r50 import CONFIRMATION
 from civ5rl.protocols.evaluation.r50_confirmation import SERIES, summarize
 from civ5rl.provenance.common import file_sha256, read_json
@@ -9,7 +9,7 @@ from civ5sim.engine import digest
 
 def audit(directory, plan):
     status = "incomplete"
-    section = "r50_confirmation" if plan["config"]["kind"] == CONFIRMATION else "r50_public_clash"
+    section = plan["config"]["kind"].removeprefix("rl01.").replace("champion_", "")
     try:
         passport = read_json(directory / "passport.json")
         identity = read_json(directory / "execution.json")
@@ -34,6 +34,18 @@ def audit(directory, plan):
             if audit_series(directory, plan["confirmation"], result, passport) != outcomes:
                 raise ValueError("Additional outcomes differ from the saved match files")
             evidence = dict(matches=1792)
+        elif section == "r50_clash_transfer":
+            from civ5rl.engine.audit.r50_clash_transfer import collect
+
+            throughput = read_json(directory / "throughput.json")
+            decision = clash_transfer.throughput_verdict(throughput)
+            if (not decision["passed"] or throughput["key"] != digest([passport, clash_transfer.BENCHMARK_VERSION])
+                    or any(throughput[field] != value for field, value in decision.items())):
+                raise ValueError("Missing or invalid matched throughput check")
+            rows, summary = collect(directory, plan, passport)
+            if rows != read_json(directory / "outcomes.json") or summary != read_json(directory / "summary.json"):
+                raise ValueError("Transfer summary differs from the frozen choices and branch ledger")
+            evidence = dict(cases=len(rows), eligible=summary["eligible"]["all"], simulations=summary["simulations"])
         else:
             from civ5rl.engine.audit.r50_public_clash import collect
 

@@ -9,6 +9,8 @@ import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
 
+from civ5rl.protocols.evaluation.frozen_r50 import KINDS as FROZEN_R50_KINDS
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -437,7 +439,7 @@ def stage_inputs(
 
         hashes, _, _, _ = sources(root, cfg)
         names.extend(hashes)
-    elif cfg.get("kind") in {"rl01.r50_champion_confirmation", "rl01.r50_public_clash"}:
+    elif cfg.get("kind") in FROZEN_R50_KINDS:
         from civ5rl.protocols.evaluation.frozen_r50 import inputs
 
         names.extend(inputs(root, cfg)["files"])

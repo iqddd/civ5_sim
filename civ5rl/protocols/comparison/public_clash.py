@@ -35,14 +35,14 @@ def candidates(legal, logits):
     return [dict(action=asdict(legal[i]), logit=logits[i], legal_index=i) for i in kept]
 
 
-def seeds(case, step, original):
+def seeds(case, step, original, *, version=VERSION, eval_count=16):
     seen = {0, original}
     groups = {}
-    for split, count in (("select", 8), ("eval", 16)):
+    for split, count in (("select", 8), ("eval", eval_count)):
         chosen = []
         i = 0
         while len(chosen) < count:
-            value = int.from_bytes(sha256(f"{VERSION}/{case}/{step}/{split}/{i}".encode()).digest()[:4], "big")
+            value = int.from_bytes(sha256(f"{version}/{case}/{step}/{split}/{i}".encode()).digest()[:4], "big")
             i += 1
             if value not in seen:
                 chosen.append(value)
@@ -61,6 +61,10 @@ def rollout_choice(selection):
 
 def branch_key(position, seed, first, plan):
     return digest([position, seed, first, plan or None])
+
+
+def branch_cache_hash(phase, cache):
+    return digest([phase, cache["key"], cache["branches"], cache["batch_seconds"]])
 
 
 def batch_keys(position, selection=None):
@@ -119,7 +123,7 @@ def sealed_position(target, site, passport):
     return position
 
 
-def _contrast(rows, a, b, worlds, draws):
+def contrast(rows, a, b, worlds, draws, *, repeats):
     sums = np.zeros(len(worlds), dtype=np.int64)
     counts = np.zeros(len(worlds), dtype=np.int64)
     gained = lost = changed = 0
@@ -142,8 +146,8 @@ def _contrast(rows, a, b, worlds, draws):
     if np.any(bootstrap_n == 0):
         raise ValueError("A world resample contains no positions for this slice")
     return dict(
-        delta_pp=float(sums.sum() * 100 / (16 * counts.sum())),
-        ci95_pp=np.quantile(sums[draws].sum(1) * 100 / (16 * bootstrap_n), (.025, .975)).tolist(),
+        delta_pp=float(sums.sum() * 100 / (repeats * counts.sum())),
+        ci95_pp=np.quantile(sums[draws].sum(1) * 100 / (repeats * bootstrap_n), (.025, .975)).tolist(),
         gained=gained, lost=lost, changed_positions=changed, changed_worlds=len(affected_worlds),
     )
 
@@ -161,7 +165,7 @@ def summarize(rows, worlds):
         "separated_eligible": [row for row in played if row["placement"] == "separated"],
     }
     return dict(
-        contrasts={name: {f"{a}-{b}": _contrast(group, a, b, worlds, draws) for a, b in CONTRASTS}
+        contrasts={name: {f"{a}-{b}": contrast(group, a, b, worlds, draws, repeats=16) for a, b in CONTRASTS}
                    for name, group in slices.items()},
         cases={name: len(group) for name, group in slices.items()},
         wdl={arm: wdl_counts(outcome for row in played for outcome in row["evaluation"][arm]) for arm in ARMS},

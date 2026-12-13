@@ -71,11 +71,15 @@ class ProxyAgent(ActionSelection):
             raise ValueError("Restored public prefix is incomplete")
         self.prefix_restored = False
 
-    def act(self, observation, actions):
+    def predict(self, observation, legal):
+        """Read a canonical public decision without committing a previous action."""
         self.finish_restored_prefix()
+        encoded = self._encode(observation, legal)
+        return self.call("act", self.shared.write(0, encoded))
+
+    def act(self, observation, actions):
         actions = ordered_actions(actions)
-        encoded = self._encode(observation, actions)
-        result = self.call("act", self.shared.write(0, encoded))
+        result = self.predict(observation, actions)
         if "index" in result:
             action = self.action_from_index(result["index"], observation, actions)
         else:

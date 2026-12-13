@@ -10,6 +10,8 @@ def _branches(target, phase, position, keys):
     cache = read_json(target / f"{phase}.json")
     if cache["key"] != position["key"] or cache["branches"].keys() != set(keys):
         raise ValueError(f"{phase} branch coverage differs: {target.name}")
+    if "sha256" in cache and cache["sha256"] != protocol.branch_cache_hash(phase, cache):
+        raise ValueError(f"Sealed {phase} branches differ: {target.name}")
     for branch in cache["branches"].values():
         if branch["outcome"] not in "WDL" or len(branch["outcome"]) != 1 or branch["commands"] < 1:
             raise ValueError(f"Invalid {phase} branch outcome: {target.name}")

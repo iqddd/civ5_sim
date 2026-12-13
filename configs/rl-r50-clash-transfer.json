@@ -1,0 +1,23 @@
+{
+  "kind": "rl01.r50_clash_transfer",
+  "output": "artifacts/rl/r50-clash-transfer",
+  "seed": 20261103,
+  "parent": "artifacts/rl/fresh-b-r464-teacher-pair/teacher-on/checkpoints/update-0050.pt",
+  "parent_sha256": "6c652a7011894eca8513d0e7a7a797f7abb48a2853660be633fd6d6b86f6ddb3",
+  "training_run": "artifacts/rl/r50-public-clash",
+  "training_plan_sha256": "0d16503a84766b276b51558c0d9953a4c5217103f231aa68387738dc2873fb9e",
+  "training_passport_sha256": "452059eb8c01ef8d807d8888c6c6d920d15cedbfc2c42405f2a6ccf389181bc7",
+  "training_labels_hash": "6c8e2afdb366c4114e863714efc752837dcaf232cc0d7632bfd05c3f8d5a9f4a",
+  "target_manifest": "artifacts/preparations/fresh-c2-scouting/r50-action-readout-eval/manifest.json",
+  "manifest_sha256": "9b28c99c22eea2a43bd381914e7ccc6c47889a90104012cf387165b3a6b07b0c",
+  "source_cases": "artifacts/preparations/fresh-c2-scouting/r50-action-readout-eval/cases.json",
+  "cases": "artifacts/preparations/fresh-c2-scouting/r50-clash-transfer-cases.json",
+  "cases_sha256": "31037ea4ca51fec12754e357419fb05e4a9e2fad1449a1a148b7d1c31248ce90",
+  "readout_plan": "artifacts/rl/r50-action-readout/plan.json",
+  "readout_plan_sha256": "6218e6f443ac18ce8ccf1d4c6f82c77e6ad89b148b93a3d6ba3f59d838240003",
+  "readout_evaluations": "artifacts/rl/r50-action-readout/evaluations.json",
+  "readout_evaluations_sha256": "4c746c406bd8673d42aa81b460a35802617df5c7466f864d198b0050770b5547",
+  "archive_manifest": "artifacts/rl/r50-action-readout/evaluation.storage/manifest.json",
+  "archive_manifest_sha256": "ca2f96c663fab4f071b04869d83b9b6e5f40e6bfd44f5f2092377f3ca371ada4",
+  "replay_root": "artifacts/preparations/fresh-c2-scouting/r50-clash-transfer-replays"
+}

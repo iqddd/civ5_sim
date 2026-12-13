@@ -7,6 +7,8 @@ import torch
 
 from civ5rl.core.observation import public_map
 from civ5rl.engine.evaluation.frozen_branches import Intervention, boundary_fingerprint, continue_branches
+from civ5rl.engine.evaluation import frozen_phase
+from civ5rl.engine.evaluation.executor import EvaluationExecutor
 from civ5rl.engine.evaluation.frozen_replay import freeze_decision, verify_absent
 from civ5rl.engine.evaluation.public_reply import VERSION as REPLY_VERSION
 from civ5rl.engine.evaluation.public_reply import PublicReply
@@ -99,56 +101,28 @@ def _jobs(position, phase, choice, *, seeds=None):
     return jobs
 
 
-def _profiling(out):
-    from torch.profiler import ProfilerActivity, profile, schedule
-
-    def save(trace):
-        trace.export_chrome_trace(str(out / "kineto.json.gz"))
-        events = sorted(trace.key_averages(), key=lambda event: event.self_device_time_total, reverse=True)
-        write_json(out / "kineto-summary.json", {
-            "top_kernels": [{"name": event.key, "device_us": event.self_device_time_total}
-                            for event in events[:15] if event.self_device_time_total > 0],
-        })
-
-    return profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA],
-                   schedule=schedule(wait=3, warmup=1, active=3, repeat=1), on_trace_ready=save)
+def _play_groups(eligible, phase):
+    for site, target in eligible:
+        choice = read_json(target / "selected.json")["choice"] if phase == "eval" else None
+        position = read_json(target / "position.json")
+        jobs = _jobs(position, phase, choice)
+        yield site, target, position, [frozen_phase.task(site, target, position, key, seed, order)
+                                       for key, (seed, order) in jobs.items()]
 
 
-def _play(site, target, model, runtime, phase, *, profile=False):
-    choice = read_json(target / "selected.json")["choice"] if phase == "eval" else None
-    position = read_json(target / "position.json")
-    jobs = _jobs(position, phase, choice)
-    path = target / f"{phase}.json"
-    cache = read_json(path, default={"key": position["key"], "branches": {}, "batch_seconds": []})
-    if cache["key"] != position["key"] or cache["branches"].keys() - jobs.keys():
-        raise ValueError(f"Invalid cached {phase} branch: {site['case_hash']}")
-    pending = [(key, *job) for key, job in jobs.items() if key not in cache["branches"]]
-    if pending:
-        frozen = _load_boundary(target, position)
-        case = _case(site)
-        for start in range(0, len(pending), runtime.max_batch):
-            begin = perf_counter()
-            batch = pending[start:start + runtime.max_batch]
-            if profile and start == 0:
-                with _profiling(target) as tracer:
-                    outcomes = _simulate(case, frozen, batch, model, runtime, on_iteration=tracer.step)
-            else:
-                outcomes = _simulate(case, frozen, batch, model, runtime)
-            cache["batch_seconds"].append(perf_counter() - begin)
-            cache["branches"].update(outcomes)
-            write_json(path, cache)
-    if phase == "select":
-        groups = protocol.batch_keys(position)
-        wins = [[cache["branches"][key]["outcome"] for key in group] for group in groups]
+def _seal_selection(eligible):
+    for site, target in eligible:
+        position = read_json(target / "position.json")
+        cache = read_json(target / "select.json")
+        wins = [[cache["branches"][key]["outcome"] for key in group] for group in protocol.batch_keys(position)]
         selected = dict(key=position["key"], choice=protocol.rollout_choice(wins), outcomes=wins)
         if (target / "selected.json").exists() and read_json(target / "selected.json") != selected:
             raise ValueError(f"Frozen rollout selection changed: {site['case_hash']}")
         write_json(target / "selected.json", selected)
-    return len(cache["branches"]), sum(cache["batch_seconds"])
 
 
 def _update(out, phase, done, total, seconds, simulations):
-    eta = seconds * (total - done) / done
+    eta = seconds * (total - done) / done if done else 0
     info = dict(status="running", phase=phase, positions=done, total_positions=total,
                 seconds=seconds, simulations=simulations, phase_eta_seconds=eta)
     write_json(out / "status.json", info)
@@ -212,21 +186,22 @@ def evaluate(plan, out, *, runtime, monitor, smoke=False):
     eligible = [(site, target) for site, target in targets if site["site"] is not None]
     if smoke:
         return _precheck(eligible, model, runtime)
-    for phase in ("select", "eval"):
-        monitor.mark(f"public_clash_{phase}")
-        seconds = simulations = 0
-        for number, (site, target) in enumerate(eligible, 1):
-            try:
-                n, elapsed = _play(
-                    site, target, model, runtime, phase,
-                    profile=(runtime.device == "cuda" and phase == "eval" and number == 3 and not smoke),
-                )
-            except Exception as error:
-                write_json(out / "failure.json", dict(phase=phase, case_hash=site["case_hash"], error=str(error)))
-                raise
-            simulations += n
-            seconds += elapsed
-            _update(out, phase, number, len(eligible), seconds, simulations)
+    del model
+    with EvaluationExecutor(ROOT / plan["config"]["parent"], runtime) as executor:
+        for phase in ("select", "eval"):
+            monitor.mark(f"public_clash_{phase}")
+
+            def update(done, total, seconds, resumed):
+                eta = seconds * (total - done) / (done - resumed) if done > resumed else None
+                write_json(out / "status.json", dict(status="running", phase=phase, simulations=done,
+                                                     total_simulations=total, seconds=seconds,
+                                                     phase_eta_seconds=eta))
+                if done == total or eta is None or int(seconds) % 30 == 0:
+                    print(f"R50 {phase}: {done}/{total} continuations", flush=True)
+
+            frozen_phase.phase(executor, _play_groups(eligible, phase), phase, update=update)
+            if phase == "select":
+                _seal_selection(eligible)
     rows, totals = collect(out, plan, passport)
     summary = dict(**protocol.summarize(rows, plan["worlds"]), measured=totals, algorithm=REPLY_VERSION)
     write_json(out / "outcomes.json", rows)
