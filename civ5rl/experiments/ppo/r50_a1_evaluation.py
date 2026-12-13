@@ -91,8 +91,6 @@ def _paths(out, arms):
 
 
 def _confirmation(out, config, points, selected, inputs):
-    from civ5rl.experiments.evaluation.frozen_r50 import run
-
     chosen = points[selected["arm"], selected["milestone"]]
     target = out / "confirmation"
     candidate = _relative(out / chosen["path"], ROOT)
@@ -121,7 +119,7 @@ def _confirmation(out, config, points, selected, inputs):
                "environment": config["environment"], "experiment": {"primary_cpv2": "cpv2.06"},
                "self_play": {"enabled": True}, "ppo": {"reward_profile": "win_probability"}}
     _seal(target / "comparison-config.json", profile)
-    run("resume", profile, target)
+    return profile
 
 
 def evaluate(config, out, plan, arms):
@@ -152,6 +150,7 @@ def evaluate(config, out, plan, arms):
             saved = points[row["arm"], row["milestone"]]
             row.update(checkpoint_path=saved["path"], checkpoint_sha256=saved["sha256"])
     _seal(out / "selected.json", decisions)
+    confirmation = _confirmation(out, config, points, decisions["champion"], inputs) if decisions["champion"] else None
 
     ending = protocol.POINTS[-1]
     public = {"r50/carry": r50,
@@ -197,6 +196,8 @@ def evaluate(config, out, plan, arms):
         _seal(out / f"{name}-outcomes.json", outcomes)
         results[name] = protocol.paired_panel(panel, outcomes, comparisons)
     _seal(out / "paired.json", results)
-    if decisions["champion"]:
+    if confirmation:
+        from civ5rl.experiments.evaluation.frozen_r50 import run
+
         write_json(out / "status.json", {"status": "evaluating", "stage": "confirmation"})
-        _confirmation(out, config, points, decisions["champion"], inputs)
+        run("resume", confirmation, out / "confirmation")

@@ -38,6 +38,7 @@ def _check_adam(saved, arm):
 def _arms(out, config, pilot, ledger, equal):
     common = read_json(out / protocol.FORK_EVIDENCE)
     parity = read_json(out / "first-pair-parity.json")
+    behavior = read_json(out / "before-critic-replay.json")
     original = _saved(out / "checkpoints/critic-ready.pt")
     sizes = common["decisions"]
     critic = original["state"]["critic_progress"]
@@ -47,6 +48,8 @@ def _arms(out, config, pilot, ledger, equal):
             or original["state"]["optimizer_steps"] != 0
             or critic["steps"] != 2 * math.ceil(sizes / 1024) or critic["positions_processed"] != 2 * sizes
             or policy_hash(original["model"]) != config["experiment"]["parent_policy_hash"]
+            or behavior["actor"] != config["experiment"]["parent_policy_hash"]
+            or behavior["rollout_sha256"] != common["original_rollout_sha256"]
             or parity["common_rollout_sha256"] != common["rollout_sha256"]
             or parity["critic_visits"] != 2 * sizes or parity["decision_count"] != sizes
             or parity["fp32_logits_per_path"] < 1 or set(parity["behavior_replay"]) != set(protocol.ARMS)):
@@ -94,8 +97,7 @@ def _arms(out, config, pilot, ledger, equal):
         if name == "a1" and not torch.count_nonzero(final["model"]["action_units.output.weight"]):
             raise ValueError("A1 never moved the zero residual projection")
         if pilot:
-            if [r["rollout"] for r in rows] != [1, 2, 3] or any(not r["ppo"]["update_complete"] for r in rows):
-                raise ValueError("Pilot ended before R3")
+            protocol.verify_pilot_cycles(rows, arm_config["ppo"]["stop_kl"])
             continue
         if state["stop_reason"] != "decision_limit":
             raise ValueError("An incomplete arm cannot be evaluated")
@@ -161,8 +163,14 @@ def _full(out, config, points):
             identity = evaluation_policy_identity(out / points[arm, point]["path"]) if point else reference
             for listing, bot in ((entry, "cp"), (entry["cpv2"], "cpv2.06"), (entry["legacy_cpv2"], "cpv2")):
                 run = listing["runs"]["argmax"][bot]
-                _checked_series(out, dev, caches, run["directory"], "development_512", identity,
-                                opponent=bot, summary=run["summary"])
+                outcomes = _checked_series(out, dev, caches, run["directory"], "development_512", identity,
+                                           opponent=bot, summary=run["summary"])
+                for placement in ("contact", "separated"):
+                    subset = (outcomes[case["case_hash"]] for case in dev if case["placement"] == placement)
+                    summary = wdl_counts(subset)
+                    for key in ("matches", "W", "D", "L"):
+                        if listing["slices"]["placement"][placement][key] != summary[key]:
+                            raise ValueError(f"Incorrect Development placement slice in {run['directory']}")
             h2h = entry["h2h"]
             _checked_series(out, dev, caches, h2h["directory"], "development_512", identity,
                             summary=h2h["summary"], reference=reference)
@@ -213,10 +221,18 @@ def _full(out, config, points):
         from civ5rl.engine.audit.frozen_r50 import audit
 
         target = out / "confirmation"
+        plan = read_json(target / "plan.json")
         with readable_evaluations(target):
-            result = audit(target, read_json(target / "plan.json"))
+            result = audit(target, plan)
         admission = read_json(target / "dev-admission.json")
-        if result["status"] != "passed" or admission["selection"] != selected["champion"]:
+        request = read_json(target / "protocol.json")
+        selected_sha = selected["champion"]["checkpoint_sha256"]
+        if (result["status"] != "passed" or admission["selection"] != selected["champion"]
+                or request["selection_sha256"] != file_sha256(out / "selected.json")
+                or plan["config"]["parent_sha256"] != selected_sha
+                or plan["config"]["admission_sha256"] != file_sha256(target / "dev-admission.json")
+                or plan["config"]["protocol_sha256"] != file_sha256(target / "protocol.json")
+                or read_json(target / "passport.json")["policies"]["candidate"] != list(roles["champion/carry"])):
             raise ValueError("Unbound or incomplete champion confirmation")
     elif (out / "confirmation" / "plan.json").exists():
         raise ValueError("Additional was opened without an eligible candidate")
@@ -236,11 +252,20 @@ def verify_pair(out, verify_ledger, equal):
         if result["status"] != "passed" or set(result["arms"]) != set(protocol.ARMS):
             raise ValueError("Missing pilot evidence for one or both arms")
         for arm, row in result["arms"].items():
+            if arm == "a1" and not row["profile"].get("action_units_output_grad_norm", 0) > 0:
+                raise ValueError("Missing pilot evidence of a nonzero A1 output gradient")
             if (set(row["technical_series"]) != {"carry", "half", "every"} or len(cases) != 4
                     or not (out / arm / "ppo-warm.kineto.json.gz").is_file()):
                 raise ValueError("Incomplete technical pilot evaluation or trace")
-            for directory in row["technical_series"].values():
-                series_outcomes(out, cases, directory)
+            cache = read_json(out / "evaluations.json")
+            runtime = next(iter(cache.values()))["runtime"]
+            state = read_json(out / arm / "state.json")
+            for mode, directory in row["technical_series"].items():
+                path = out / arm / state["latest"] if mode == "carry" else out / "evaluation-policies" / f"{arm}-{mode}.pt"
+                if _saved(path)["variant"] != protocol.VARIANTS[arm][mode]:
+                    raise ValueError("Missing pilot checkpoint with the specified GRU mode")
+                _checked_series(out, cases, (cache, {}, runtime, {}), directory, "r50_a1_pilot",
+                                evaluation_policy_identity(path))
     else:
         _full(out, config, points)
     return {"status": "passed", "sections": {key: {"status": "passed"} for key in (

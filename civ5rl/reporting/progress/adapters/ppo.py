@@ -189,6 +189,16 @@ class TargetBCPPOAdapter(PPOAdapter):
                   "warm_eta": artifact.read("warm-eta.json", {})}
             for arm, artifact in arms.items()
         }
+        if stage not in ("shared", *R50_ARMS):
+            observation.phase = stage
+            observation.completed = sum(
+                rows[-1]["total_decisions"] if (rows := artifact.rows("updates.jsonl")) else 0
+                for artifact in arms.values()
+            )
+            observation.target = None if source.config["experiment"].get("r50_a1_pair_pilot") else (
+                len(R50_ARMS)*source.config["experiment"]["decisions"]
+            )
+            observation.work_stopped = stage in ("pilot", "pair", "dev", "dev-memory", "open", "confirmation")
         if stage == "shared":
             state = source.read("state.json", {})
             extension = source.read("critic-budget.json", {})

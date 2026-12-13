@@ -8,8 +8,9 @@ from pathlib import Path
 
 import torch
 
-from civ5rl.core.model import Policy, batch_inputs
+from civ5rl.core.model import Policy, batch_inputs, unit_cell_mask_from_cells
 from civ5rl.core.preview import inherited_model, load_parent_model, model_extension
+from civ5rl.core.schema import TILE
 from civ5rl.engine.collection.opponents import U0_CHECKPOINT
 from civ5rl.engine.evaluation.runtime import evaluation_precision, runtime_for
 from civ5rl.engine.evaluation.session import evaluation_session
@@ -20,6 +21,7 @@ from civ5rl.engine.ppo.storage import load_rollout
 from civ5rl.engine.runtime.control import assert_not_closed, pause_due
 from civ5rl.experiments._shared.lifecycle import experiment_run_guard
 from civ5rl.experiments.imitation.helpers import assert_equal, isolated_rng
+from civ5rl.experiments.ppo.after_target_bc.boundary import heal_interrupted_update
 from civ5rl.experiments.ppo.after_target_bc.initialization import initialize, make_policy
 from civ5rl.experiments.ppo.after_target_bc.training import train
 from civ5rl.experiments.ppo.shared_first_rollout import EVIDENCE, TARGETS, _clone_file, ppo_inputs
@@ -123,6 +125,8 @@ def _fork(config, out, plan, name, common, original):
     record.pop("checkpoint_identity")
     record.pop("run_id")
     record.update(config=arm, shared_boundary=common["checkpoint_sha256"], arm=name)
+    if "Adam_counter_groups" in record:
+        record["Adam_counter_groups"] = [group["name"] for group in saved["optimizer"]["param_groups"]]
     record["run_id"] = digest(record)
     record["checkpoint_identity"] = {"run_id": record["run_id"], **checkpoint.passport(directory, arm, plan)}
     saved.update(state=state, config=arm, identity=record["checkpoint_identity"])
@@ -165,6 +169,15 @@ def _fp32_parity(episodes, base, a1, device):
                 left = batch_inputs(base_rows, device, compact_units=compact)
                 right = batch_inputs(a1_rows, device, compact_units=compact)
                 assert_equal(left, right)
+                cells = right["cells"]
+                if cells[..., TILE["contact_count"]].any():
+                    raise ValueError("Current-visibility attention received a stored contact")
+                if compact:
+                    dense = unit_cell_mask_from_cells(cells, right["cell_mask"])
+                    indices = right["unit_indices"]
+                    for expected, actual in zip(dense, indices, strict=True):
+                        if not torch.equal(expected.nonzero().flatten(), actual[actual >= 0]):
+                            raise ValueError("Compact A1 keys differ from the dense public unit mask")
                 base_logits, base_value, base_hidden = first(left, sequence=True)
                 a1_logits, a1_value, a1_hidden = second(right, sequence=True)
                 mask = left["action_mask"]
@@ -216,7 +229,7 @@ def _verify_pre_actor(out, arms, common, original, device):
 
 def _warm_eta(directory, state):
     rows = [r for r in read_jsonl(directory / "updates.jsonl")[-3:]
-            if r["rollout"] >= 2 and r["ppo"].get("runtime_compilation_seconds") == 0]
+            if r["rollout"] >= 3 and r["ppo"].get("runtime_compilation_seconds") == 0]
     if rows:
         seconds = sum(r["collection"]["collection_seconds"] + r["ppo"]["operation_seconds"] for r in rows)
         decisions = sum(r["decisions"] for r in rows)
@@ -291,20 +304,22 @@ def run(config, out, phase, device, runtime_path, max_updates, *, arm=None):
         for name in (arm,) if arm else protocol.ARMS:
             child_config, directory = arms[name]
             state = read_json(directory / "state.json")
-            if phase != "evaluate" and not state["stop_reason"] and (not pilot or state["rollouts"] < 3):
+            heal_interrupted_update(directory, state)
+            pilot_done = state["phase"] == "collect" and state["rollouts"] == 3
+            if phase != "evaluate" and not state["stop_reason"] and (not pilot or not pilot_done):
                 execution_session(directory, "resume" if (directory / "execution.json").is_file() else "run")
                 write_json(out / "status.json", {"status": "training", "stage": name})
                 train(child_config, plan, directory, device, runtime_path, 3 if pilot else max_updates,
                       controlling_out=out, on_boundary=lambda state: _warm_eta(directory, state))
             state = read_json(directory / "state.json")
-            complete = state["rollouts"] == 3 if pilot else state["stop_reason"] == "decision_limit"
+            complete = (state["phase"] == "collect" and state["rollouts"] == 3) if pilot else state["stop_reason"] == "decision_limit"
             if not complete:
                 status = read_json(directory / "status.json", default={})
                 write_json(out / "status.json", {"status": "paused", "stage": name,
                                                  "reason": state["stop_reason"] or status.get("reason")})
                 return
         if pilot:
-            if any(read_json(path / "state.json")["rollouts"] != 3 for _, path in arms.values()):
+            if any(len(read_jsonl(path / "updates.jsonl", missing_ok=True)) != 3 for _, path in arms.values()):
                 return
             from civ5rl.experiments.benchmarks.r50_a1_pair import measure
 

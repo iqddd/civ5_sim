@@ -1,5 +1,6 @@
 """Autonomous R50 pair recipe, sealed inputs, and paired selection rules."""
 
+import math
 import numpy as np
 
 from civ5rl.core.env import SYMMETRIC_DRAW_REWARD
@@ -36,6 +37,23 @@ FORK_EVIDENCE = "critic-ready.json"
 
 def expected_lrs(arm):
     return {**GROUP_LRS, "action_units": 3e-5} if arm == "a1" else GROUP_LRS
+
+
+def verify_pilot_cycles(rows, stop_kl):
+    ppo = [row["ppo"] for row in rows]
+    if ([row["rollout"] for row in rows] != [1, 2, 3]
+            or any(not row["update_complete"] for row in ppo) or not ppo[0]["optimizer_steps"]
+            or not sum(row["optimizer_steps"] for row in ppo[1:])
+            or any(not math.isfinite(row["final_accepted_kl"]) or row["final_accepted_kl"] > stop_kl + 1e-8
+                   for row in ppo)):
+        raise ValueError("Pilot must complete three PPO cycles with accepted steps and valid free-action KL")
+
+
+def cycle_projection(rows):
+    seconds = sum(r["collection"]["collection_seconds"] + r["ppo"]["operation_seconds"] for r in rows)
+    decisions = sum(r["decisions"] for r in rows)
+    cycles = math.ceil(POINTS[-1]*len(rows)/decisions)
+    return cycles, cycles*seconds/len(rows)
 
 
 def validate(config):

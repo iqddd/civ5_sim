@@ -323,7 +323,7 @@ def _initial_run_record(
         }
         if experiment.get("episode_id_source"):
             record["lineage"]["episode_id_source"] = experiment["episode_id_source"]
-        if not experiment.get("r464_teacher_pair"):
+        if not (experiment.get("r464_teacher_pair") or experiment.get("r50_a1_pair")):
             runtime_for(out, config)
     return record, identity
 

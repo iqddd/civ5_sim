@@ -1,12 +1,11 @@
 """Render the autonomous PPO result and the debug-only phase measurements."""
 
-import math
 from datetime import datetime
 from itertools import pairwise
 
 from civ5rl.engine.runtime.telemetry_analysis import summarize_performance
 from civ5rl.protocols.evaluation.three_opponents import bot_run
-from civ5rl.protocols.ppo.r50_a1_pair import ARMS, MI, POINTS
+from civ5rl.protocols.ppo.r50_a1_pair import ARMS, MI, POINTS, cycle_projection
 from civ5rl.provenance.common import read_json, write_json
 from civ5rl.provenance.jsonl import read_jsonl
 from civ5rl.reporting.core.fmt import fmt_num, fmt_wdl
@@ -63,7 +62,7 @@ def _pilot(out, doc):
         _plot(root)
         item = result["arms"][arm]
         rows = item["updates"]
-        warm = [r for r in rows[1:] if r["ppo"]["runtime_compilation_seconds"] == 0]
+        warm = [r for r in rows if r["rollout"] >= 3 and r["ppo"]["runtime_compilation_seconds"] == 0]
         doc.h2(arm.upper()).paragraph(f"[Загрузка и мощность]({arm}/resources.png) · "
                                       f"[Трасса Kineto]({arm}/ppo-warm.kineto.json.gz)")
         doc.table(("Цикл", "Решения", "Сбор, с", "PPO, с", "Проверки KL, с", "Компиляция, с", "Шаги Adam", "KL"),
@@ -71,18 +70,16 @@ def _pilot(out, doc):
                   ((r["rollout"], r["decisions"], fmt_num(r["collection"]["collection_seconds"]),
                     fmt_num(r["ppo"]["operation_seconds"]), fmt_num(r["ppo"]["kl_seconds"]),
                     fmt_num(r["ppo"]["runtime_compilation_seconds"]),
-                    r["ppo"]["optimizer_steps"], fmt_num(r["ppo"]["full_kl"], ".6f")) for r in rows))
+                    r["ppo"]["optimizer_steps"], fmt_num(r["ppo"]["final_accepted_kl"], ".6f")) for r in rows))
         if warm:
-            if warm[-1] is rows[-1]:
-                performance = summarize_performance(root, last=len(warm))
-                write_json(root / "pilot-performance.json", performance)
-                doc.append(performance_markdown(performance))
-            seconds = sum(r["collection"]["collection_seconds"] + r["ppo"]["operation_seconds"] for r in warm)
-            cycles = math.ceil(POINTS[-1]*len(warm)/sum(r["decisions"] for r in warm))
+            performance = summarize_performance(root, last=len(warm))
+            write_json(root / "pilot-performance.json", performance)
+            doc.append(performance_markdown(performance))
+            cycles, seconds = cycle_projection(warm)
             doc.paragraph(f"На темпе прогретых циклов этого хоста {cycles} циклов займут "
-                          f"примерно {cycles*seconds/len(warm):.0f} с на {POINTS[-1]//MI} Mi при бюджете {budget} с.")
+                          f"примерно {seconds:.0f} с на {POINTS[-1]//MI} Mi при бюджете {budget} с.")
         else:
-            doc.paragraph("R2–R3 содержат компиляцию. Замер чистого полного цикла пока отсутствует.")
+            doc.paragraph("В R3 шла компиляция PPO. Оценка по прогретому полному циклу пока отсутствует.")
         profile = item["profile"]
         doc.paragraph(f"В трассе один минибатч из {profile['tokens']} решений. "
                       f"Время окна {profile['wall_ms']:.1f} мс, ядра активны "

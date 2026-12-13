@@ -1,9 +1,7 @@
 """Use the real pilot windows and a short trace of each warmed PPO head."""
 
 import gc
-import math
 import random
-from copy import deepcopy
 
 import torch
 
@@ -46,9 +44,14 @@ def _trace(directory, config):
         minibatch = next(token_minibatches(spans, config["ppo"]["valid_tokens_per_minibatch"]))
         count = sum(b-a for _, a, b in minibatch)
 
+        output_gradient = None
+
         def backward():
+            nonlocal output_gradient
             optimizer.zero_grad(set_to_none=True)
             tokens, diagnostics = backend.backward_minibatch(minibatch, count, config["ppo"]["entropy_coefficient"])
+            if model.variant_spec.action_units:
+                output_gradient = model.action_units.output.weight.grad
             norm = torch.nn.utils.clip_grad_norm_(model.parameters(), config["ppo"]["max_gradient_norm"])
             backend.read_backward(diagnostics, norm)
             optimizer.step()
@@ -73,6 +76,10 @@ def _trace(directory, config):
                 window.stop()
             result = window.save()
             result.update(compilation_seconds=sum(b-a for a, b in compilation.intervals), tokens=count)
+        if model.variant_spec.action_units:
+            if output_gradient is None or not torch.isfinite(output_gradient).all() or not torch.count_nonzero(output_gradient):
+                raise ValueError("The A1 output projection has no finite nonzero gradient")
+            result["action_units_output_grad_norm"] = float(output_gradient.norm())
     write_json(output, result)
     return result
 
@@ -106,11 +113,7 @@ def measure(config, out, arms, plan):
     result = {}
     for arm, (arm_config, directory) in arms.items():
         rows = read_jsonl(directory / "updates.jsonl")
-        if ([r["rollout"] for r in rows] != [1, 2, 3]
-                or any(not r["ppo"].get("update_complete") for r in rows)
-                or not rows[0]["ppo"]["optimizer_steps"] or not sum(r["ppo"]["optimizer_steps"] for r in rows[1:])
-                or any(not math.isfinite(r["ppo"]["full_kl"]) or r["ppo"]["full_kl"] > 0.00800001 for r in rows)):
-            raise ValueError(f"{arm} did not complete three technically valid PPO cycles")
+        protocol.verify_pilot_cycles(rows, arm_config["ppo"]["stop_kl"])
         state = read_json(directory / "state.json")
         path = f"{arm}/{state['latest']}"
         if arm == "a1":
