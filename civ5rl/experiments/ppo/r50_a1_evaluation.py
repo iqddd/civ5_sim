@@ -10,9 +10,7 @@ from civ5rl.engine.evaluation.matches import run_policy_match
 from civ5rl.engine.evaluation.session import evaluation_policy_identity
 from civ5rl.experiments.evaluation.h2h import evaluate_h2h
 from civ5rl.experiments.evaluation.matches import evaluate_target_scale
-from civ5rl.experiments.ppo.shared_first_rollout import _clone_file
 from civ5rl.protocols.evaluation.frozen_r50 import CONFIRMATION
-from civ5rl.protocols.evaluation.outcomes import wdl_counts
 from civ5rl.protocols.evaluation.three_opponents import bot_run
 from civ5rl.protocols.ppo import r50_a1_pair as protocol
 from civ5rl.provenance.common import ROOT, atomic_output, file_sha256, read_json, write_json
