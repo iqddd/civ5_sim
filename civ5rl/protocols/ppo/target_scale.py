@@ -382,20 +382,21 @@ def development_512_cases(config, base, *, existing_cases=()):
     return paired_validation_cases(config, base, 16, 12, "cp_imitation_target_c2_development_512_v1", existing_cases)
 
 
-def paired_validation_cases(config, base, per_world, shift, namespace, existing_cases):
+def paired_validation_cases(config, base, per_world, shift, namespace, existing_cases, *, world_offset=0):
     factory = TargetFactory(config, base)
     used = {own_state_physical_hash(c["scenario"]) for c in existing_cases if "scenario" in c}
     return _paired_validation_cases(
         factory, per_world, shift, namespace, used,
+        world_offset=world_offset,
         duplicate_error=f"Duplicate target validation physical layout in {namespace}",
     )
 
 
-def _paired_validation_cases(factory, per_world, shift, namespace, used, *, duplicate_error):
+def _paired_validation_cases(factory, per_world, shift, namespace, used, *, duplicate_error, world_offset=0):
     cases = []
     for wi, world in enumerate(factory.base["worlds"]["validation"]):
         for j in range(per_world):
-            index = wi * per_world + j
+            index = (world_offset + wi) * per_world + j
             size_index, category = divmod((index + shift) % SIZE_BIN_COUNT, len(BINS))
             spec = factory.case(
                 index,

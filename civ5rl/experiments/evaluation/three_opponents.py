@@ -4,16 +4,20 @@ from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_DRAW_REWARDS
 from civ5rl.experiments.evaluation.h2h import evaluate_h2h
 from civ5rl.experiments.evaluation.matches import evaluate_target_scale as evaluate
 from civ5rl.protocols.evaluation import three_opponents as triple
+from civ5rl.protocols.evaluation.additional import PRIMARY, SIZE
 from civ5rl.protocols.evaluation.bootstrap import bot_comparison
 
 
 def confirm_three(config, plan, out, path, purpose, *, reference):
     """Run the standard confirmation series against an explicit reference policy."""
     primary = config["experiment"].get("primary_cpv2", "cpv2")
+    main = PRIMARY if primary == "cpv2.06" and purpose == "confirmation" else purpose
+    if main == PRIMARY and (len(plan.get(main, ())) != SIZE or len(plan[purpose]) != 256):
+        raise ValueError("Champion comparison requires Additional-4096 and Additional-256")
     cp = evaluate(config, plan, out, path, purpose)
     baseline_cp = evaluate(config, plan, out, reference, purpose)
-    cpv2 = evaluate(config, plan, out, path, purpose, opponent=primary)
-    baseline_cpv2 = evaluate(config, plan, out, reference, purpose, opponent=primary)
+    cpv2 = evaluate(config, plan, out, path, main, opponent=primary)
+    baseline_cpv2 = evaluate(config, plan, out, reference, main, opponent=primary)
     h2h = evaluate_h2h(config, plan, out, path, reference, purpose)
     result = {"candidate": {**cp, "cpv2": cpv2, "h2h": h2h},
             "baseline": {**baseline_cp, "cpv2": baseline_cpv2},
@@ -30,5 +34,6 @@ def confirm_three(config, plan, out, path, purpose, *, reference):
         result["paired_slices"] = triple.paired_slices(
             result["baseline"], result["candidate"], include_side_0=profile in SIDE1_DRAW_REWARDS,
             cases=plan[purpose] if primary != "cpv2" else None,
+            primary_cases=plan[main] if main == PRIMARY else None,
         )
     return result

@@ -121,6 +121,7 @@ def _initial_evaluation_plan(config: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Evaluation case max_rounds differs from environment config")
     derived_plan: dict[str, Any] = evaluation_plan(plan, config)
     if experiment.get("three_opponent_evaluation"):
+        from civ5rl.protocols.evaluation.additional import panel_reference, split_confirmation
         from civ5rl.protocols.ppo.target_scale import paired_validation_cases
         from civ5rl.protocols.corpus.hashing import own_state_physical_hash
         from civ5sim.engine import digest
@@ -141,6 +142,9 @@ def _initial_evaluation_plan(config: dict[str, Any]) -> dict[str, Any]:
         )
         if len(derived_plan["reserve_256"]) != 256:
             raise ValueError("Reserve-256 requires sixteen validation worlds")
+        derived_plan.pop("additional_panel", None)
+        if split_confirmation(experiment):
+            derived_plan["additional_panel"] = panel_reference(manifests=(derived_plan,))
         derived_plan["hash"] = digest({k: v for k, v in derived_plan.items() if k != "hash"})
     return derived_plan
 

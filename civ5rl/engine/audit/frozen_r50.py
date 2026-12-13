@@ -1,8 +1,8 @@
 """Audit Additional and first-clash results without opening any new battles."""
 
 from civ5rl.protocols.comparison import clash_transfer, public_clash
-from civ5rl.protocols.evaluation.frozen_r50 import CONFIRMATION
-from civ5rl.protocols.evaluation.r50_confirmation import SERIES, summarize
+from civ5rl.protocols.evaluation.frozen_r50 import ARCHIVE, CONFIRMATION
+from civ5rl.protocols.evaluation.r50_confirmation import ARCHIVE_ROLES, ROLES, series_names, summarize
 from civ5rl.provenance.common import file_sha256, read_json
 from civ5sim.engine import digest
 
@@ -21,19 +21,24 @@ def audit(directory, plan):
         if read_json(directory / "status.json").get("status") != "complete" or not (
                 directory / "report.md").is_file():
             raise ValueError("Experiment is incomplete")
-        if section == "r50_confirmation":
+        if plan["config"]["kind"] in (ARCHIVE, CONFIRMATION):
             from civ5rl.engine.audit.r50_confirmation import audit_series
+            from civ5rl.protocols.evaluation.additional import load_panel
 
             outcomes = read_json(directory / "outcomes.json")
             result = read_json(directory / "confirmation.json")
-            if (set(result["series"]) != SERIES or len(set(result["series"].values())) != 7
-                    or any(result[key] != value for key, value in summarize(plan["confirmation"], outcomes).items())):
+            current = plan["config"]["kind"] == CONFIRMATION
+            main = load_panel(plan, plan["config"]) if current else None
+            roles = ROLES if current else ARCHIVE_ROLES
+            summary = summarize(plan["confirmation"], outcomes, primary_cases=main)
+            if (set(result["series"]) != series_names(roles) or len(set(result["series"].values())) != 7
+                    or any(result[key] != value for key, value in summary.items())):
                 raise ValueError("Additional report differs from the seven matched series")
-            if result["policies"]["R50"][0] == result["policies"]["M6"][0]:
+            if len({result["policies"][role][0] for role in roles}) != 2:
                 raise ValueError("Additional did not use two distinct policies")
-            if audit_series(directory, plan["confirmation"], result, passport) != outcomes:
+            if audit_series(directory, plan["confirmation"], result, passport, primary_cases=main) != outcomes:
                 raise ValueError("Additional outcomes differ from the saved match files")
-            evidence = dict(matches=1792)
+            evidence = dict(matches=sum(map(len, outcomes.values())))
         elif section == "r50_clash_transfer":
             from civ5rl.engine.audit.r50_clash_transfer import collect
 

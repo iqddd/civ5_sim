@@ -28,6 +28,58 @@ def entry(step, v2, cp, balance, *, cp_contact=None):
 
 
 class ThreeOpponentTests(unittest.TestCase):
+    def test_champion_confirmation_pairs_each_bot_on_its_own_panel(self):
+        from civ5rl.experiments.evaluation import three_opponents as runner
+        from civ5rl.protocols.evaluation import bootstrap, r50_confirmation as frozen
+        from civ5rl.protocols.evaluation.additional import PRIMARY
+        from civ5rl.protocols.evaluation.outcomes import CaseKey, PairedOutcomes, wdl_counts
+
+        def cases(start, worlds):
+            return [dict(parent_world=w, case_id=i // 2, learner_side=i % 2, case_hash=f"{w}/{i}",
+                         placement="contact" if i < 8 else "separated")
+                    for w in range(start, start + worlds) for i in range(16)]
+
+        plan = {"confirmation": cases(0, 16), PRIMARY: cases(100, 256)}
+        config = {"experiment": {"primary_cpv2": "cpv2.06"},
+                  "ppo": {"reward_profile": "side1_nonlead_draw_placement_v1"}}
+        saved, outcomes = {}, {}
+
+        def evaluate(config, plan, out, path, purpose, *, opponent="cp"):
+            name = f"{path}/{opponent}"
+            panel = plan[purpose]
+            self.assertEqual(len(panel), 4096 if opponent == "cpv2.06" else 256)
+            count = (3072 if path == "candidate" else 2560) if opponent == "cpv2.06" else 192
+            metadata = {CaseKey.from_case(c): c for c in panel}
+            values = {k: "W" if i < count else "L" for i, k in enumerate(metadata)}
+            saved[out / name] = PairedOutcomes({k: int(v == "W") for k, v in values.items()}, metadata, values)
+            outcomes[name] = {metadata[k]["case_hash"]: v for k, v in values.items()}
+            return dict(purpose=purpose, runs={"argmax": {opponent: dict(directory=name,
+                        summary=wdl_counts(values.values()))}}, case_outcomes={
+                            metadata[k]["case_hash"]: [k.learner_side, 7, v] for k, v in values.items()})
+
+        def h2h(config, plan, out, path, reference, purpose):
+            self.assertEqual(len(plan[purpose]), 256)
+            outcomes[f"{path}/{reference}"] = {c["case_hash"]: "D" for c in plan[purpose]}
+            return dict(summary=wdl_counts(outcomes[f"{path}/{reference}"].values()))
+
+        with (patch.object(runner, "evaluate", evaluate), patch.object(runner, "evaluate_h2h", h2h),
+              patch.object(bootstrap, "collect_paired_outcomes", lambda directory, **kw: saved[directory])):
+            result = runner.confirm_three(config, plan, Path("."), "candidate", "confirmation", reference="reference")
+        self.assertEqual(sum(map(len, outcomes.values())), 9472)
+        summary = frozen.summarize(plan["confirmation"], outcomes, primary_cases=plan[PRIMARY])
+        for bot, section in frozen.BOTS.items():
+            self.assertEqual(result[section]["bootstrap_clusters"], 256 if bot == "cpv2.06" else 16)
+            self.assertEqual(result[section]["CI95"], summary["paired"][bot]["CI95"])
+        self.assertEqual(result["cpv2"]["delta"], 0.125)
+        self.assertEqual(result["paired_slices"]["cpv2"]["contact"]["candidate"]["W"], 1536)
+        self.assertTrue(summary["promotion"]["dual_target_confirmed"])
+        outcomes["candidate/cpv2.06"]["100/0"] = "D"
+        flags = frozen.summarize(plan["confirmation"], outcomes, primary_cases=plan[PRIMARY])["promotion"]
+        self.assertEqual(flags, dict(promoted=True, dual_target_confirmed=False))
+        outcomes["candidate/cpv2.06"] = outcomes["candidate/cp"]
+        with self.assertRaises(ValueError):
+            frozen.summarize(plan["confirmation"], outcomes, primary_cases=plan[PRIMARY])
+
     def test_champion_name_requires_the_registered_checkpoint_identity(self):
         from civ5rl.provenance.model_registry import ModelRegistry
 

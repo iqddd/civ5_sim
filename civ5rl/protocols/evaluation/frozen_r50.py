@@ -6,11 +6,13 @@ from pathlib import Path
 from civ5rl.protocols.comparison import clash_transfer
 from civ5rl.protocols.corpus.turn_reset import validate_case
 from civ5rl.provenance.common import file_sha256, read_json
+from civ5rl.protocols.evaluation.additional import panel_reference
 from civ5sim.engine import digest
 
-CONFIRMATION = "rl01.r50_champion_confirmation"
+ARCHIVE = "rl01.r50_champion_confirmation"
+CONFIRMATION = "rl01.champion_confirmation"
 PUBLIC_CLASH = "rl01.r50_public_clash"
-KINDS = {CONFIRMATION, PUBLIC_CLASH, clash_transfer.KIND}
+KINDS = {ARCHIVE, CONFIRMATION, PUBLIC_CLASH, clash_transfer.KIND}
 
 ARCHIVED_M6 = {
     "cp": {"W": 214, "D": 11, "L": 31},
@@ -38,6 +40,8 @@ def _check_case(case):
 
 
 def _confirmation(root, config, hashes):
+    if config["experiment"]["primary_cpv2"] != "cpv2.06":
+        raise ValueError("The primary champion comparison requires CPv2.06")
     admission = read_json(root / config["admission"])
     protocol = read_json(root / config["protocol"])
     candidate = protocol["candidate"]
@@ -53,7 +57,7 @@ def _confirmation(root, config, hashes):
     expected = [case["case_hash"] for case in reference["confirmation"]]
     if (len(cases) != 256 or len(set(expected)) != 256
             or expected != [case["case_hash"] for case in cases]):
-        raise ValueError("Additional-256 cases differ between R50 and M6")
+        raise ValueError("Additional-256 cases differ between candidate and reference")
     world_counts = Counter(case["parent_world"] for case in cases)
     pair_sides = Counter((c["parent_world"], c["case_id"], c["learner_side"]) for c in cases)
     if (len(world_counts) != 16 or set(world_counts.values()) != {16}
@@ -70,7 +74,10 @@ def _confirmation(root, config, hashes):
     search = cases[0]["opponent_search"]
     if any(case["opponent_search"] != search for case in cases):
         raise ValueError("Additional cases disagree on the classic CP search settings")
-    return dict(config=config, files=hashes, confirmation=cases, hash=manifest["hash"], teacher_search=search)
+    panel = panel_reference(root, manifests=(manifest, reference))
+    hashes[panel["path"]] = panel["sha256"]
+    return dict(config=config, files=hashes, confirmation=cases, additional_panel=panel,
+                hash=manifest["hash"], teacher_search=search)
 
 
 def _public_clash(root, config, hashes):
@@ -111,6 +118,12 @@ def _public_clash(root, config, hashes):
 
 def inputs(root, config):
     """Read the fixed panel and enumerate exactly the hash-verified input files."""
+    if config["kind"] == ARCHIVE:
+        out = Path(root) / config["output"]
+        plan = read_json(out / "plan.json")
+        if plan["config"] != config or read_json(out / "status.json")["status"] != "complete":
+            raise ValueError("R50 is archived. Use rl01.champion_confirmation for a new application")
+        return plan
     if config["kind"] == clash_transfer.KIND:
         return clash_transfer.inputs(root, config)
     root = Path(root)

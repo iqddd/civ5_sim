@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 from civ5rl.protocols.evaluation.frozen_r50 import KINDS as FROZEN_R50_KINDS
+from civ5rl.protocols.evaluation.additional import RECIPE, panel_reference, split_confirmation
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -345,6 +346,8 @@ def stage_inputs(
                          (root / saved / directory).rglob("*") if path.is_file())
     if experiment.get("parent_manifest"):
         names.append(experiment["parent_manifest"])
+    if split_confirmation(experiment):
+        names.extend((RECIPE, panel_reference(root)["path"]))
     if experiment.get("teacher"):
         names.append(experiment["teacher"]["checkpoint"])
         if experiment.get("pilot_reference_rollout"):

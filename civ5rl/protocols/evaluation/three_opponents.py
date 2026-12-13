@@ -27,6 +27,7 @@ def matched_points(experiment):
 
 
 def compare_wins(before, after, cases):
+    from civ5rl.protocols.evaluation.additional import PRIMARY, WORLDS
     from civ5rl.protocols.evaluation.bootstrap import paired_world_bootstrap
     from civ5rl.protocols.evaluation.outcomes import CaseKey
 
@@ -40,6 +41,7 @@ def compare_wins(before, after, cases):
     metadata = {CaseKey.from_case(c): c for c in cases}
     worlds = sorted({key.parent_world for key in old})
     result = paired_world_bootstrap(old, new, samples=10000, seed=20261103, cases=metadata,
+                                    clusters=WORLDS if after.get("purpose") == PRIMARY else 16,
                                     cases_per_world=len(cases) // len(worlds))
     result.update(win_difference=sum(new.values()) - sum(old.values()),
                   wins_gained=sum(new[k] > old[k] for k in old),
@@ -206,11 +208,17 @@ def stop_reason(points, milestones, *, gain, gain_boundary, gain_rule=None, cont
 
 
 def initial_promotion(cpv2_comparison, cp_comparison, entry, *, legacy_cpv2_comparison=None):
-    _, _, balance = results(entry)
+    from civ5rl.protocols.evaluation.additional import SIZE, WORLDS
+
+    cpv2, cp, balance = results(entry)
+    matches = bot_run(entry["cpv2"])["summary"].get("matches", 256)
+    if matches not in (256, SIZE) or cpv2_comparison.get("bootstrap_clusters", 16) != (WORLDS if matches == SIZE else 16):
+        raise ValueError("Primary score and bootstrap must use the same Additional panel")
     promoted = cpv2_comparison["delta"] > 0 and cpv2_comparison["CI95"][0] > 0 and cp_comparison["delta"] >= 0 and balance >= 0
     if legacy_cpv2_comparison is not None:
         promoted = promoted and legacy_cpv2_comparison["delta"] >= 0
-    return {"promoted": promoted, "dual_target_confirmed": promoted and meets(entry, ADDITIONAL_TARGET)}
+    target = 3 * matches // 4
+    return {"promoted": promoted, "dual_target_confirmed": promoted and cpv2 >= target and cp >= ADDITIONAL_TARGET}
 
 
 def allows_continuation(entry):
@@ -253,13 +261,14 @@ class DevelopmentLedger:
             state["dual_target_continuation"] = self.continuation
 
 
-def paired_slices(baseline, candidate, *, include_side_0=False, cases=None):
+def paired_slices(baseline, candidate, *, include_side_0=False, cases=None, primary_cases=None):
     slices = {}
     series = [("cp", None), ("cpv2", "cpv2")]
     if "legacy_cpv2" in baseline:
         series.append(("legacy_cpv2", "legacy_cpv2"))
-    placements = {c["case_hash"]: c["placement"] for c in cases} if cases is not None else None
     for opponent, section in series:
+        panel = primary_cases if opponent == "cpv2" and primary_cases is not None else cases
+        placements = {c["case_hash"]: c["placement"] for c in panel} if panel is not None else None
         before = (baseline[section] if section else baseline)["case_outcomes"]
         after = (candidate[section] if section else candidate)["case_outcomes"]
         if before.keys() != after.keys() or any(row[:2] != after[key][:2] for key, row in before.items()):

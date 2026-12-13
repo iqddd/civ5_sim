@@ -103,7 +103,15 @@ def render_report(data: ReportData) -> MarkdownReport:
         for label in ("additional", "reserve"):
             if label in record:
                 v2, cp, balance = results(record[label]["candidate"])
-                lines.append(f"{label.capitalize()} — {primary} {v2}/256, CP {cp}/256, очный баланс {balance:+d}.")
+                summary = bot_run(record[label]["candidate"]["cpv2"])["summary"]
+                total = summary.get("matches", 256)
+                lines.append(f"{label.capitalize()} — {primary} {v2}/{total}, CP {cp}/256, очный баланс {balance:+d}.")
+                if total > 256:
+                    stats = record[label]["cpv2"]
+                    lo, hi = stats["CI95"]
+                    lines.append(f"{primary} В/Н/П — {fmt_wdl(summary)}. Разница с опорной моделью "
+                                 f"{100 * stats['delta']:+.2f} п.п. [95% ДИ {100 * lo:+.2f}, {100 * hi:+.2f}] "
+                                 f"по {stats['bootstrap_clusters']} мирам.")
                 if "matched_control" in record[label]:
                     comp = record[label]["matched_control"]["comparison"]
                     low, high = comp["CI95"]

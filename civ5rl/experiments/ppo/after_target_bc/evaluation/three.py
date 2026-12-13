@@ -92,6 +92,12 @@ def finish(config, plan, out, state):
         write_json(file, {"status": "not_run_parent_selected", "attempt": attempt})
         return
     reference = u0_checkpoint(config)
+    if config["experiment"].get("primary_cpv2") == "cpv2.06":
+        if continuation:
+            raise ValueError("The CPv2 reserve rule does not apply to CPv2.06")
+        from civ5rl.protocols.evaluation.additional import PRIMARY, load_panel
+
+        plan = {**plan, PRIMARY: load_panel(plan, config)}
     additional = confirm_three(config, plan, out, path, "confirmation", reference=reference)
     matched.add_confirmation(config, plan, out, best, additional)
     if continuation:

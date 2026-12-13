@@ -163,15 +163,22 @@ def h2h_world_bootstrap(
 
 
 def bot_comparison(out, before, after, opponent):
+    from civ5rl.protocols.evaluation.additional import CASES_PER_WORLD, PRIMARY, SIZE, WORLDS
+
     def outcomes(result):
         directory = out / result["runs"]["argmax"][opponent]["directory"]
-        loaded = collect_paired_outcomes(directory)
+        loaded = collect_paired_outcomes(directory, check_duplicates=True)
         return loaded.wins, loaded.cases
 
     old, cases = outcomes(before)
     new, paired = outcomes(after)
-    if cases != paired:
+    if cases != paired or before.get("purpose") != after.get("purpose"):
         raise ValueError("Bot evaluation cases are not paired")
+    if after.get("purpose") == PRIMARY:
+        if opponent != "cpv2.06" or len(old) != SIZE:
+            raise ValueError("Invalid Additional-4096 comparison")
+        return paired_world_bootstrap(old, new, samples=10000, seed=20261103, clusters=WORLDS,
+                                      cases=cases, cases_per_world=CASES_PER_WORLD)
     return paired_world_bootstrap(old, new, samples=10000, seed=20261103,
                                   cases=cases, cases_per_world=len(old) // 16)
 

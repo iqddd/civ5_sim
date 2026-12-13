@@ -1,6 +1,7 @@
 """Render the frozen R50 reports from their saved measurements."""
 
-from civ5rl.protocols.evaluation.frozen_r50 import CONFIRMATION
+from civ5rl.protocols.evaluation.frozen_r50 import ARCHIVE, CONFIRMATION
+from civ5rl.protocols.evaluation.r50_confirmation import ARCHIVE_ROLES, ROLES
 from civ5rl.protocols.comparison.clash_transfer import KIND as TRANSFER
 from civ5rl.provenance.common import atomic_output, read_json
 
@@ -15,22 +16,33 @@ def _wdl(row):
     return "/".join(str(row[key]) for key in "WDL")
 
 
-def _confirmation(result):
-    lines = ["# R50 на Additional-256", "",
-             "| Соперник | R50 В/Н/П | M6 В/Н/П | M6 в архиве | Приобретено / потеряно | Δ побед, п.п. [95% ДИ] |",
-             "|---|---:|---:|---:|---:|---:|"]
+def _confirmation(result, config):
+    split = config["kind"] == CONFIRMATION
+    roles = ROLES if split else ARCHIVE_ROLES
+    if split:
+        lines = ["# Подтверждение кандидата на Additional", "",
+                 f"Кандидат — `{config['parent']}`. Опорная модель — `{config['reference']}`.", "",
+                 "Против CPv2.06 каждая модель играет 4 096 боёв на 256 мирах. "
+                 "Остальные пять серий содержат по 256 боёв на 16 мирах.", "",
+                 "| Соперник | Кандидат В/Н/П | Опорная В/Н/П | Приобретено / потеряно | Δ побед, п.п. [95% ДИ] |",
+                 "|---|---:|---:|---:|---:|"]
+    else:
+        lines = ["# R50 на Additional-256", "",
+                 "| Соперник | R50 В/Н/П | M6 В/Н/П | M6 в архиве | Приобретено / потеряно | Δ побед, п.п. [95% ДИ] |",
+                 "|---|---:|---:|---:|---:|---:|"]
     for bot, label in BOT_NAMES.items():
-        r50, m6 = (result["scores"][f"{name}/{bot}"] for name in ("R50", "M6"))
+        candidate, reference = (result["scores"][f"{name}/{bot}"] for name in roles)
         stats = result["paired"][bot]
+        archive = "" if split else f"{_wdl(result['archived_m6'][bot])} | "
         lo, hi = stats["CI95"]
         lines.append(
-            f"| {label} | {_wdl(r50)} | {_wdl(m6)} | {_wdl(result['archived_m6'][bot])} "
-            f"| {stats['wins_gained']} / {stats['wins_lost']} | {100 * stats['delta']:+.2f} "
+            f"| {label} | {_wdl(candidate)} | {_wdl(reference)} | {archive}"
+            f"{stats['wins_gained']} / {stats['wins_lost']} | {100 * stats['delta']:+.2f} "
             f"[{100 * lo:+.2f}; {100 * hi:+.2f}] |"
         )
-    head = result["scores"]["R50/M6"]
+    head = result["scores"]["/".join(roles)]
     promotion = result["promotion"]
-    lines.extend(["", f"Очная серия со стороны R50 — **{_wdl(head)}**, баланс **{head['W']-head['L']:+}**.",
+    lines.extend(["", f"Очная серия со стороны {'кандидата' if split else 'R50'} — **{_wdl(head)}**, баланс **{head['W']-head['L']:+}**.",
                   f"Продвижение — **{'да' if promotion['promoted'] else 'нет'}**. "
                   f"Двойная цель — **{'да' if promotion['dual_target_confirmed'] else 'нет'}**.", "",
                   f"Время серий — {sum(result['seconds_by_series'].values()):.1f} с."])
@@ -79,9 +91,9 @@ def report(directory, *, config, finalizing=False):
         raise ValueError("Report configuration differs from the frozen run plan")
     kind = config["kind"]
     state = read_json(directory / "status.json", default={})
-    if kind == CONFIRMATION:
+    if kind in (ARCHIVE, CONFIRMATION):
         result = read_json(directory / "confirmation.json", default=None)
-        lines = _confirmation(result) if result is not None else None
+        lines = _confirmation(result, config) if result is not None else None
     elif kind == TRANSFER:
         from civ5rl.reporting.reports.comparison.r50_clash_transfer import lines as transfer_lines
 
@@ -92,7 +104,7 @@ def report(directory, *, config, finalizing=False):
         lines = _public(result) if result is not None else None
     if lines is None or (state.get("status") != "complete" and not finalizing):
         failure = read_json(directory / "failure.json", default={})
-        lines = ["# Оценка R50 · неполная серия", "",
+        lines = ["# Неполная серия оценки", "",
                  f"Сохранённая фаза — `{state.get('phase', state.get('status', 'prepare'))}`. ",
                  f"Причина — {failure.get('error', 'оценка ещё не завершена')}."]
     path = directory / "report.md"

@@ -32,7 +32,7 @@ def _parser():
         "--config", type=Path, default=Path("configs/rl-c2p-rollout-comparison.json")
     )
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--game", type=Path, help="Game assets for independent R50 readout worlds")
+    parser.add_argument("--game", type=Path, help="Game assets for independent evaluation worlds")
     parser.add_argument(
         "--history-microbatch",
         type=int,
@@ -138,14 +138,21 @@ def main():
     kind = config.get("kind")
     from civ5rl.protocols.evaluation.frozen_r50 import KINDS as FROZEN_R50_KINDS
 
+    if kind == "rl01.additional_cpv206":
+        from civ5rl.experiments.evaluation.additional_worlds import prepare
+
+        if args.phase != "prepare" or args.out or not args.game:
+            parser.error("Additional-4096 requires prepare --game and the canonical output directory")
+        return prepare(config, args.game, workers=args.workers or 4)
+
     if kind in FROZEN_R50_KINDS:
         from civ5rl.experiments.evaluation.frozen_r50 import run
 
         if args.phase not in ("prepare", "precheck", "evaluate", "resume", "report"):
-            parser.error("Frozen R50 supports prepare, precheck, evaluate, resume and report")
+            parser.error("Frozen evaluations support prepare, precheck, evaluate, resume and report")
         if (args.game or args.runtime_config or any(getattr(args, name) is not None for name in RUNTIME_FLAGS)
                 or args.history_microbatch is not None or args.compile is not None):
-            parser.error("Frozen R50 uses its fixed experiment inputs and CUDA evaluation runtime")
+            parser.error("Frozen evaluations use fixed experiment inputs and CUDA evaluation runtime")
         if args.phase == "precheck":
             _check_output(parser, args, config)
         return run(args.phase, config, (args.out or ROOT / config["output"]).resolve())
@@ -177,7 +184,7 @@ def main():
         execution_session(out, args.phase)
         return run(config, out, smoke=args.phase == "precheck", phase=args.phase)
     if args.game is not None:
-        parser.error("--game is supported only by R50 action readout prepare")
+        parser.error("--game is supported only for panel preparation")
     if kind == "rl01.fresh_c2_ppo_comparison":
         from civ5rl.experiments.fresh_c2.comparison import compare
 

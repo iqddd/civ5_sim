@@ -757,6 +757,7 @@ def _confirmation_check(directory, state, confirmation, config=None):
 def _three_opponent_confirmation_check(directory, state, confirmation, config):
     from civ5rl.engine.collection.opponents import u0_checkpoint
     from civ5rl.protocols.evaluation import three_opponents as triple
+    from civ5rl.protocols.evaluation.additional import PRIMARY, load_panel
 
     experiment = config["experiment"]
     points = state["three_opponent_points"]
@@ -830,14 +831,20 @@ def _three_opponent_confirmation_check(directory, state, confirmation, config):
     elif state.get("stop_reason") == triple.EARLY_GOAL:
         raise ValueError("Missing early goal boundary")
 
+    main = PRIMARY if "additional_panel" in manifest else "confirmation"
+
     def check_cases(relative, purpose):
         path = (directory / relative).resolve()
         if not path.is_relative_to(directory.resolve()):
             raise ValueError("Evaluation path escapes saved run")
-        _, cases, _ = collect_paired_outcomes(path, check_duplicates=True)
+        _, cases, outcomes = collect_paired_outcomes(path, check_duplicates=True)
         expected = {case["case_hash"] for case in manifest[purpose]}
         if len(cases) != len(expected) or {case["case_hash"] for case in cases.values()} != expected:
             raise ValueError(f"Evaluation cases differ from {purpose}")
+        if purpose == PRIMARY:
+            if {case["case_hash"]: case for case in cases.values()} != {c["case_hash"]: c for c in manifest[purpose]}:
+                raise ValueError("Additional-4096 case data differ from the frozen panel")
+        return outcomes
 
     def check_series(series, candidate_path, purpose):
         candidate, baseline = series["candidate"], series["baseline"]
@@ -849,14 +856,21 @@ def _three_opponent_confirmation_check(directory, state, confirmation, config):
         if primary != "cpv2":
             series_names.append(("legacy_cpv2", "cpv2"))
         for section, enemy in series_names:
+            split = main if purpose == "confirmation" and enemy == "cpv2.06" else purpose
             old, new = (baseline, candidate) if section == "cp" else (baseline[section], candidate[section])
             if old["checkpoint"] != reference or new["checkpoint"] != candidate_path:
                 raise ValueError(f"Wrong checkpoint for {enemy}")
             for item in (old, new):
-                if item["purpose"] != purpose:
+                if item["purpose"] != split:
                     raise ValueError(f"Saved {enemy} series belongs to another split")
-                check_cases(item["runs"]["argmax"][enemy]["directory"], purpose)
+                run = item["runs"]["argmax"][enemy]
+                outcomes = check_cases(run["directory"], split)
+                if main == PRIMARY and any(run["summary"][k] != list(outcomes.values()).count(k) for k in "WDL"):
+                    raise ValueError(f"Saved {enemy} scores differ from match outcomes")
             actual = bot_comparison(directory, old, new, enemy)
+            if main == PRIMARY and any(actual[k] != series[section][k] for k in (
+                    "bootstrap_clusters", "bootstrap_samples", "bootstrap_seed")):
+                raise ValueError(f"Saved {enemy} bootstrap differs from frozen design")
             for key in ("delta", "CI95"):
                 if not np.allclose(actual[key], series[section][key], atol=1e-12, rtol=0):
                     raise ValueError(f"Saved {enemy} bootstrap differs")
@@ -899,14 +913,16 @@ def _three_opponent_confirmation_check(directory, state, confirmation, config):
             raise ValueError("Confirmation exists without an admissible new candidate")
         return {"status": confirmation["status"]}
     additional = confirmation["additional"]
+    if main == PRIMARY:
+        manifest[PRIMARY] = load_panel(manifest, config)
     check_series(additional, path, "confirmation")
     if gain_rule == triple.PAIRED_CONTROL_HARM and str(selection["milestone"]) in controls:
         matched = additional["matched_control"]
         series = matched["series"]
         if series["policy_hash"] != controls[str(selection["milestone"])]["policy_hash"]:
             raise ValueError("Wrong matched Additional control checkpoint")
-        check_cases(series["runs"]["argmax"]["cpv2.06"]["directory"], "confirmation")
-        if matched["comparison"] != triple.compare_wins(series, additional["candidate"]["cpv2"], manifest["confirmation"]):
+        check_cases(series["runs"]["argmax"]["cpv2.06"]["directory"], main)
+        if matched["comparison"] != triple.compare_wins(series, additional["candidate"]["cpv2"], manifest[main]):
             raise ValueError("Matched Additional result differs from paired outcomes")
     if continuation:
         reserve = confirmation["reserve"]

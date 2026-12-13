@@ -1,7 +1,7 @@
 """Prepare, execute, and resume frozen R50 evaluations."""
 
 from civ5rl.protocols.comparison.clash_transfer import KIND as TRANSFER, VERSION as TRANSFER_VERSION
-from civ5rl.protocols.evaluation.frozen_r50 import CONFIRMATION, inputs
+from civ5rl.protocols.evaluation.frozen_r50 import ARCHIVE, CONFIRMATION, inputs
 from civ5rl.provenance.common import ROOT, configure, read_json, write_json
 from civ5rl.provenance.execution import binaries, execution_session
 from civ5rl.provenance.lock import RunLock
@@ -22,6 +22,8 @@ def run(phase, config, out):
 
         return report(out, config=config)
 
+    if config["kind"] == ARCHIVE and phase != "prepare":
+        raise ValueError("The archived R50 request is read-only. Use rl01.champion_confirmation")
     if phase == "prepare" and config["kind"] == TRANSFER:
         from civ5rl.experiments.evaluation.r50_clash_transfer import prepare_inputs
 
@@ -66,9 +68,11 @@ def run(phase, config, out):
             runtime = runtime_for(out, config)
             configure(config["seed"], runtime.device)
             execution = read_json(out / "execution.json", default={"binaries": binaries()})
-            policies = {"R50": evaluation_policy_identity(ROOT / config["parent"])}
             if config["kind"] == CONFIRMATION:
-                policies["M6"] = evaluation_policy_identity(ROOT / config["reference"])
+                policies = {name: evaluation_policy_identity(ROOT / config[key])
+                            for name, key in (("candidate", "parent"), ("reference", "reference"))}
+            else:
+                policies = {"R50": evaluation_policy_identity(ROOT / config["parent"])}
             passport = dict(plan_sha256=digest(plan), execution=execution,
                             evaluator=evaluator_fingerprint(), runtime=runtime.identity(),
                             policies={role: list(identity) for role, identity in policies.items()},
