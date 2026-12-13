@@ -249,6 +249,15 @@ def train(
             fields = ("next_episode",) if boundary.phase is Phase.COLLECT else ("next_episode", "pending_rollout")
             if any(state.get(key) != restored.get(key) for key in fields):
                 raise ValueError("Restored R464 episode or rollout cursor differs")
+        if config["experiment"].get("r50_a1_pair"):
+            from civ5rl.protocols.ppo.r50_a1_pair import expected_lrs
+
+            if {group["name"]: group["lr"] for group in optimizer.param_groups} != expected_lrs(
+                    config["experiment"].get("r50_a1_arm")):
+                raise ValueError("Restored autonomous R50 Adam learning rates differ")
+            fields = ("next_episode",) if boundary.phase is Phase.COLLECT else ("next_episode", "pending_rollout")
+            if any(state.get(key) != restored.get(key) for key in fields):
+                raise ValueError("Restored autonomous R50 episode or rollout cursor differs")
         for key in (
             "phase",
             "latest",
@@ -292,7 +301,8 @@ def train(
             return True
 
         deferred_evaluation = cold or bool(config["experiment"].get("embedded_r3_gate") or config["experiment"].get("fresh_c2_arm")
-                                           or config["experiment"].get("r464_teacher_pair"))
+                                           or config["experiment"].get("r464_teacher_pair")
+                                           or config["experiment"].get("r50_a1_pair"))
         if not diagnostic and not deferred_evaluation:
             _recover_due_evaluation(session)
         elif diagnostic and not cold:
@@ -359,13 +369,13 @@ def train(
                 monitor.record_cuda_memory(policy, "before_optimization", rollout=state["rollouts"])
                 if not state["stop_reason"] and session.phase is Phase.CRITIC:
                     if stop_before_ppo:
-                        from civ5rl.experiments.ppo.r464_pair import verify_original_r1
+                        from civ5rl.experiments.ppo.shared_first_rollout import verify_original_r1
 
                         verify_original_r1(session, episodes, monitor)
                     if not _step_critic_phase(session, episodes, monitor, deadline, critic_started):
                         return RolloutOutcome.PAUSED
                 if stop_before_ppo:
-                    from civ5rl.experiments.ppo.r464_pair import verify_shared_ppo
+                    from civ5rl.experiments.ppo.shared_first_rollout import verify_shared_ppo
 
                     verify_shared_ppo(session, episodes, monitor)
                     write_json(out / "status.json", {"status": "critic-ready", "phase": "ppo"})
@@ -417,7 +427,7 @@ def train(
                 monitor.record_cuda_memory(policy, "after_evaluation")
             clock.progress()
     except BaseException:
-        if config["experiment"].get("r464_teacher_pair"):
+        if config["experiment"].get("r464_teacher_pair") or config["experiment"].get("r50_a1_pair"):
             # A failed publication must not make its in-memory frontier durable.
             clock.sync()
             committed = read_json(out / "state.json")

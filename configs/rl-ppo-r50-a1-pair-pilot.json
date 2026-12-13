@@ -1,0 +1,12 @@
+{
+  "base_config": "configs/rl-ppo-r50-a1-pair.json",
+  "output": "artifacts/rl/r50-a1-pair-pilot",
+  "experiment": {
+    "r50_a1_pair_pilot": true,
+    "training_namespace": "r50_a1_pair_v1_pilot_training",
+    "torch_namespace": "r50_a1_pair_v1_pilot_torch",
+    "shuffle_namespace": "r50_a1_pair_v1_pilot_shuffle",
+    "critic_namespace": "r50_a1_pair_v1_pilot_critic"
+  },
+  "self_play": {"namespace": "r50_a1_pair_v1_pilot_opponent"}
+}

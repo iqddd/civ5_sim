@@ -43,6 +43,8 @@ def publish_final_run(run, mirror, token):
             for child in ("teacher-on", "teacher-off"):
                 if (run / child / "teacher-pair-evaluations.json").is_file() and (run / child / "evaluation").is_dir():
                     eval_roots.append(run / child)
+            if (run / "confirmation/plan.json").is_file() and (run / "confirmation/evaluation").is_dir():
+                eval_roots.append(run / "confirmation")
             excluded = {"run.lock"}
             def ignore(directory, names):
                 directory = Path(directory)

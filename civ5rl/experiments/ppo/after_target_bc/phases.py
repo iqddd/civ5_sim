@@ -214,8 +214,8 @@ def _step_ppo_phase(
             before = check_counters(session.optimizer, state)
         labeling = None
         after_replay = None
-        if config["experiment"].get("r464_arm") and state["rollouts"] == 1:
-            from civ5rl.experiments.ppo.r464_pair import verify_first_inputs
+        if (config["experiment"].get("r464_arm") or config["experiment"].get("r50_a1_arm")) and state["rollouts"] == 1:
+            from civ5rl.experiments.ppo.shared_first_rollout import verify_first_inputs
 
             verify_first_inputs(session, episodes)
         if config["experiment"].get("teacher"):
@@ -286,7 +286,7 @@ def _step_ppo_phase(
         )
         if labeling is not None:
             metrics["teacher_labeling"] = labeling
-        if config["experiment"].get("r464_teacher_pair"):
+        if config["experiment"].get("r464_teacher_pair") or config["experiment"].get("r50_a1_pair"):
             metrics["group_lrs"] = {g["name"]: g["lr"] for g in session.optimizer.param_groups}
         if trace_rates:
             metrics["group_lrs"] = {g["name"]: g["lr"] for g in session.optimizer.param_groups}
@@ -340,12 +340,14 @@ def _commit_ppo_rollout(
     boundary.apply_to_state(state)
     cold = config["experiment"]["initial_value"] == "random"
     fixed_endpoint = cold or bool(config["experiment"].get("embedded_r3_gate") or config["experiment"].get("fresh_c2_arm")
-                                 or config["experiment"].get("r464_teacher_pair"))
+                                 or config["experiment"].get("r464_teacher_pair")
+                                 or config["experiment"].get("r50_a1_pair"))
     if fixed_endpoint:
         if config["experiment"].get("embedded_r3_gate") and state["rollouts"] == 3:
             state["gate_checkpoint"] = state["latest"]
         for point in config["experiment"]["milestones"]:
-            if state["decisions"] >= point:
+            if state["decisions"] >= point and (
+                    not config["experiment"].get("r50_a1_pair") or metrics.get("update_complete", False)):
                 state.setdefault("milestone_checkpoints", {}).setdefault(str(point), state["latest"])
     fingerprint_value: str | None = None
 

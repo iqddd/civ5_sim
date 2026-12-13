@@ -72,6 +72,10 @@ _EXTENSIONS = {
     ),
 }
 _EXTENSIONS["map_pool_v2"] = replace(_EXTENSIONS["map_pool_v1"], child=PolicyVariant.MAP_POOL_V2)
+_EXTENSIONS["current_visibility_command_unit_attention_v1"] = replace(
+    _EXTENSIONS["command_unit_attention_v1"],
+    parent=PolicyVariant.CURRENT_VISIBILITY, child=PolicyVariant.CURRENT_VISIBILITY_A1,
+)
 _EXTENSIONS["action_context_pre_gelu_v1"] = replace(
     _EXTENSIONS["action_context_v1"], child=PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU,
 )

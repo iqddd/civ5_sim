@@ -595,8 +595,10 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
         auto_runtime = deployment.get("automatic_collection_runtime", False)
         if tune_workers and not (auto_runtime and mode == "tune"):
             raise ValueError("--tune-workers requires mixed PPO tune mode")
-        if arm and (mode != "resume" or not experiment.get("r464_teacher_pair")):
-            raise ValueError("--arm requires resume of the R464 teacher pair")
+        if arm:
+            pairs = {"r464_teacher_pair": ("teacher-on", "teacher-off"), "r50_a1_pair": ("base", "a1")}
+            if mode != "resume" or not any(experiment.get(key) and arm in arms for key, arms in pairs.items()):
+                raise ValueError("--arm requires resume of its PPO pair")
         if continue_dual_target or diagnostic_cpv2:
             three = experiment.get("three_opponent_evaluation")
             if (not three or (continue_dual_target and mode != "resume")

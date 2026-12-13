@@ -4,6 +4,7 @@ from civ5rl.reporting.progress.model import Adapter, Observation, Sample, Stage
 from civ5rl.reporting.progress.evaluation import evaluate_stage_seconds, evaluation_timing
 from civ5rl.reporting.progress.source import ArtifactSource
 from civ5rl.protocols.ppo.r464_pair import ARMS, SCHEDULE
+from civ5rl.protocols.ppo.r50_a1_pair import ARMS as R50_ARMS
 from .common import _phase, _status, _warnings
 
 
@@ -105,7 +106,10 @@ class TargetBCPPOAdapter(PPOAdapter):
         return []  # This protocol derives stage counts from Development and Additional results.
 
     def observe(self, source):
-        if source.config.get("experiment", {}).get("r464_teacher_pair"):
+        experiment = source.config.get("experiment", {})
+        if experiment.get("r50_a1_pair"):
+            return self._r50_pair(source)
+        if experiment.get("r464_teacher_pair"):
             return self._teacher_pair(source)
         observation = super().observe(source)
         cfg, state = source.config, source.read("state.json", {})
@@ -171,6 +175,27 @@ class TargetBCPPOAdapter(PPOAdapter):
                 else "; no continuation gate in this experiment."
             )
         )
+        return observation
+
+    def _r50_pair(self, source):
+        stage = source.read("status.json", {}).get("stage") or "shared"
+        arms = {arm: ArtifactSource(source.directory / arm) for arm in R50_ARMS}
+        child = arms.get(stage, source)
+        observation = super().observe(child if child.config else source)
+        observation.status = _status(source)
+        observation.details["pair_stage"] = stage
+        observation.details["r50_pair_arms"] = {
+            arm: {"decisions": artifact.read("state.json", {}).get("decisions", 0),
+                  "warm_eta": artifact.read("warm-eta.json", {})}
+            for arm, artifact in arms.items()
+        }
+        if stage == "shared":
+            state = source.read("state.json", {})
+            extension = source.read("critic-budget.json", {})
+            observation.budgets["critic"] = {
+                "limit_seconds": source.config["critic"]["active_seconds"] + extension.get("additional_active_seconds", 0),
+                "spent_seconds": state.get("critic_fit_seconds", 0),
+            }
         return observation
 
     def _teacher_pair(self, source):

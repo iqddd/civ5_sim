@@ -14,6 +14,9 @@ class PolicyVariant(StrEnum):
     CURRENT_VISIBILITY = "C2PA-current-visibility"
     CURRENT_VISIBILITY_RESET = "C2PA-current-visibility-reset"
     CURRENT_VISIBILITY_HALF_TURN_RESET = "C2PA-current-visibility-army-half-turn-reset"
+    CURRENT_VISIBILITY_A1 = "C2PA-current-visibility-A1"
+    CURRENT_VISIBILITY_A1_HALF_TURN_RESET = "C2PA-current-visibility-A1-army-half-turn-reset"
+    CURRENT_VISIBILITY_A1_RESET = "C2PA-current-visibility-A1-reset"
     PUBLIC_FRAME_GRU = "C2PA-public-frame"
     ENEMY_TRACE = "C2PA-enemy-trace"
     MOVE_REVEAL = "C2PA-move-reveal"
@@ -136,6 +139,12 @@ for base, variant in (
     (PolicyVariant.CURRENT_VISIBILITY, PolicyVariant.CURRENT_VISIBILITY_HALF_TURN_RESET),
 ):
     VARIANT_SPECS[variant] = replace(VARIANT_SPECS[base], variant=variant, reset_army_each_half_turn=True)
+for base, variant in (
+    (PolicyVariant.CURRENT_VISIBILITY, PolicyVariant.CURRENT_VISIBILITY_A1),
+    (PolicyVariant.CURRENT_VISIBILITY_HALF_TURN_RESET, PolicyVariant.CURRENT_VISIBILITY_A1_HALF_TURN_RESET),
+    (PolicyVariant.CURRENT_VISIBILITY_RESET, PolicyVariant.CURRENT_VISIBILITY_A1_RESET),
+):
+    VARIANT_SPECS[variant] = replace(VARIANT_SPECS[base], variant=variant, action_units=True)
 VARIANT_SPECS[PolicyVariant.MAP_HISTORY] = replace(
     VARIANT_SPECS[PolicyVariant.CONTACTS_GRU_C2_PREVIEW_ACTIONS_PRE_GELU],
     variant=PolicyVariant.MAP_HISTORY, map_history=True,

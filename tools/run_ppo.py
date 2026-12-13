@@ -40,7 +40,7 @@ def main(argv=None):
     parser.add_argument("--game", type=Path)
     parser.add_argument("--milestone", type=int, choices=(2097152, 4194304))
     parser.add_argument("--runtime-config", type=Path)
-    parser.add_argument("--arm", choices=("teacher-on", "teacher-off"))
+    parser.add_argument("--arm", choices=("teacher-on", "teacher-off", "base", "a1"))
     parser.add_argument("--evaluation-device", choices=("auto", "cpu", "cuda"))
     parser.add_argument("--evaluation-workers", type=int)
     parser.add_argument("--evaluation-max-batch", type=int)
@@ -229,8 +229,12 @@ def main(argv=None):
         parser.error("The pilot configuration requires --diagnostic-cpv2 for execution")
     if args.continue_after_dual_target and (args.phase != "resume" or args.diagnostic_cpv2):
         parser.error("--continue-after-dual-target requires a production resume")
-    if args.arm and (args.phase != "resume" or not config.get("experiment", {}).get("r464_teacher_pair")):
-        parser.error("--arm requires resume of the R464 teacher pair")
+    if args.arm:
+        experiment = config.get("experiment", {})
+        arms = (("base", "a1") if experiment.get("r50_a1_pair") else
+                ("teacher-on", "teacher-off") if experiment.get("r464_teacher_pair") else ())
+        if args.phase != "resume" or args.arm not in arms:
+            parser.error("--arm requires resume and an arm of the configured PPO pair")
     runner = importlib.import_module("civ5rl.experiments.ppo." + name).run
     out = args.out or ROOT / config["output"]
     if kind == "rl01.ppo_after_target_bc" and args.phase in ("run", "train", "resume"):

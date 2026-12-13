@@ -358,6 +358,11 @@ def stage_inputs(
         names.append(TEACHER["checkpoint"])
         if not experiment.get("r464_pair_pilot"):
             names.extend(experiment["r464_baseline"])
+    if experiment.get("r50_a1_pair"):
+        from civ5rl.protocols.ppo.r50_a1_pair import inputs
+
+        hashes, _ = inputs(root, cfg)
+        names.extend(hashes)
     if stock := experiment.get("stock_teacher_inputs"):
         control = PurePosixPath(stock["control_run"])
         names.append(str(control / stock["control_checkpoint"]))

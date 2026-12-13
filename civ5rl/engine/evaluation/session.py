@@ -115,6 +115,11 @@ def evaluation_policy_identity(checkpoint):
         semantics["gru_mode"] = "reset"
     if saved["variant"] in (PolicyVariant.C2_FRAME_HALF_TURN_RESET, PolicyVariant.CURRENT_VISIBILITY_HALF_TURN_RESET):
         semantics["gru_mode"] = "half_turn_reset"
+    a1_modes = {PolicyVariant.CURRENT_VISIBILITY_A1: "carry",
+                PolicyVariant.CURRENT_VISIBILITY_A1_HALF_TURN_RESET: "half_turn_reset",
+                PolicyVariant.CURRENT_VISIBILITY_A1_RESET: "reset"}
+    if saved["variant"] in a1_modes:
+        semantics = {"variant": saved["variant"], "gru_mode": a1_modes[saved["variant"]]}
     if saved["variant"] == PolicyVariant.LEARNED_SCOUT:
         scout = saved["scout"]
         semantics = {"variant": saved["variant"], "decode_version": scout.get("decode_version", 1), "carry": scout["carry"],

@@ -49,7 +49,7 @@ def main(argv=None, *, root=ROOT):
     parser.add_argument("--tuning-dir")
     parser.add_argument("--tune-workers", action="store_true")
     parser.add_argument("--runtime-config")
-    parser.add_argument("--arm", choices=("teacher-on", "teacher-off"))
+    parser.add_argument("--arm", choices=("teacher-on", "teacher-off", "base", "a1"))
     parser.add_argument("--transfer-dir")
     parser.add_argument("--transfer-token")
     parser.add_argument("--transfer-destination")

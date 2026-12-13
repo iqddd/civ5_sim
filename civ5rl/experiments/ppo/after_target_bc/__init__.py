@@ -37,6 +37,11 @@ def run(
 
         validate_profile(config)
         return run_pair(config, out, phase, device, runtime_path, max_updates, arm=arm)
+    if config["experiment"].get("r50_a1_pair"):
+        from civ5rl.experiments.ppo.r50_a1_pair import run as run_pair
+
+        validate_profile(config)
+        return run_pair(config, out, phase, device, runtime_path, max_updates, arm=arm)
     if arm is not None:
         raise ValueError("Arm selection only applies to the R464 teacher pair")
     if config["experiment"].get("stock_teacher_8mi"):

@@ -41,7 +41,7 @@ def main(argv=None):
         if name == "launch":
             cmd.add_argument("--staged-inputs", type=Path, help="Use a Drive staging receipt from another deployment")
             cmd.add_argument("--image-venv", action="store_true", help="Use the Vast image venv when its requirements match")
-            cmd.add_argument("--arm", choices=("teacher-on", "teacher-off"))
+            cmd.add_argument("--arm", choices=("teacher-on", "teacher-off", "base", "a1"))
             cmd.add_argument("--host-resume-reason")
             cmd.add_argument("--spatial-graph-benchmark", type=Path,
                              help="Resume a paused deployment in place at its verified PPO benchmark revision")

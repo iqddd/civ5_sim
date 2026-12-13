@@ -4,7 +4,7 @@ import math
 from math import isclose, isfinite
 
 from civ5rl.config import load_config as resolve_config
-from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_DRAW_REWARDS
+from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_DRAW_REWARDS, SYMMETRIC_DRAW_REWARDS
 from civ5rl.core.preview import model_extension
 from civ5rl.core.variants import variant_spec
 from civ5rl.protocols.evaluation import three_opponents
@@ -134,7 +134,7 @@ def _validate_policy_updates(config):
     if profile != "win_probability" and not positive_draw:
         raise ValueError("Unknown PPO reward profile")
     validate_bounded_training(config, kinds=(KIND,),
-                              draw_reward=SIDE1_DRAW_REWARDS.get(profile, 0.25 if positive_draw else 0))
+                              draw_reward=SIDE1_DRAW_REWARDS.get(profile, SYMMETRIC_DRAW_REWARDS.get(profile, 0)))
     episode_equal = ppo.get("episode_equal_weighting", False)
     if type(episode_equal) is not bool or (episode_equal and (
         not config["collection"]["complete_episodes_only"]
@@ -283,6 +283,11 @@ def validate_profile(config):
     episode_equal, positive_draw, profile = _validate_policy_updates(config)
     if config["experiment"].get("r464_teacher_pair"):
         from civ5rl.protocols.ppo.r464_pair import validate
+
+        validate(config)
+        return
+    if config["experiment"].get("r50_a1_pair"):
+        from civ5rl.protocols.ppo.r50_a1_pair import validate
 
         validate(config)
         return

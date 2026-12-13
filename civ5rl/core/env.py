@@ -15,6 +15,7 @@ ATTACK_KINDS = ("melee", "ranged")
 END_TURN = "end_turn"
 NUM_SIDES = 2
 LOSS_AVERSE_REWARD = "loss_averse_v1"
+SYMMETRIC_DRAW_REWARD = "symmetric_draw_030_v1"
 SIDE1_NONLEAD_DRAW_REWARD = "side1_nonlead_draw_v1"
 PLACEMENT_DRAW_PROFILE = "side1_nonlead_draw_placement_v1"
 SIDE1_DRAW_REWARDS = {
@@ -22,7 +23,8 @@ SIDE1_DRAW_REWARDS = {
     "side1_nonlead_draw_low_v1": 0.10,
     PLACEMENT_DRAW_PROFILE: 0.25,
 }
-POSITIVE_DRAW_PROFILES = frozenset((LOSS_AVERSE_REWARD, *SIDE1_DRAW_REWARDS))
+SYMMETRIC_DRAW_REWARDS = {LOSS_AVERSE_REWARD: 0.25, SYMMETRIC_DRAW_REWARD: 0.30}
+POSITIVE_DRAW_PROFILES = frozenset((*SYMMETRIC_DRAW_REWARDS, *SIDE1_DRAW_REWARDS))
 
 
 class PendingAttack(NamedTuple):
@@ -70,7 +72,7 @@ def _terminal_reward(
                 if placement == "separated":
                     return 0.05
             return SIDE1_DRAW_REWARDS[profile]
-        return 0.25 if profile == LOSS_AVERSE_REWARD else 0
+        return SYMMETRIC_DRAW_REWARDS.get(profile, 0)
     if winner == side:
         return 1
     return -1 if profile == "symmetric" else 0
