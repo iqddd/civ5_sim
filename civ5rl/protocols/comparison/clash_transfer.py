@@ -41,7 +41,7 @@ def public_choice(case_hash, position):
     return record
 
 
-def throughput_verdict(evidence):
+def throughput_verdict(evidence, *, min_gpu=60):
     """Apply the matched throughput gate using the saved working-window measurements."""
     reference = evidence["barrier_seconds"]
     actual = evidence["streaming_seconds"]
@@ -58,7 +58,7 @@ def throughput_verdict(evidence):
     passed = (
         speedup >= 1.5 and forecast <= 3000 and resources["seconds"] >= 59.9
         and bool(evidence["trace"]["top_kernels"])
-        and (resources["gpu_core"] >= 60 or cpu_limited)
+        and (resources["gpu_core"] >= min_gpu or cpu_limited)
     )
     return dict(passed=passed, forecast_seconds=forecast, speedup=speedup, cpu_limited=cpu_limited)
 
@@ -126,6 +126,8 @@ def _training(root, config, files):
 def inputs(root, config, *, require_replays=True):
     """Resolve the exact archive members and immutable files consumed by the experiment."""
     root = Path(root)
+    if not 0 < config["min_gpu_core_percent"] <= 100:
+        raise ValueError("Expected a positive throughput GPU threshold through 100 percent")
     files = {config["parent"]: config["parent_sha256"]}
     if file_sha256(root / config["parent"]) != config["parent_sha256"]:
         raise ValueError("Frozen R50 checkpoint differs")

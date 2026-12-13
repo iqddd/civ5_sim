@@ -144,11 +144,13 @@ def _trace(out, model, records, inference):
 def benchmark(plan, out, runtime, monitor, model, ridge, *, check_public, smoke):
     path = out / ("smoke-throughput.json" if smoke else "throughput.json")
     identity = digest([read_json(out / "passport.json"), protocol.BENCHMARK_VERSION])
+    min_gpu = plan["config"]["min_gpu_core_percent"]
     if path.exists():
         evidence = read_json(path)
         if evidence["key"] != identity:
             raise ValueError("Saved throughput precheck belongs to a different runtime")
-        if not smoke and any(evidence[field] != value for field, value in protocol.throughput_verdict(evidence).items()):
+        if not smoke and any(evidence[field] != value for field, value in
+                             protocol.throughput_verdict(evidence, min_gpu=min_gpu).items()):
             raise ValueError("Saved throughput decision differs from the measured evidence")
         return evidence
     records = _sample(plan, out, runtime, model, ridge, check_public, smoke=smoke)
@@ -198,6 +200,6 @@ def benchmark(plan, out, runtime, monitor, model, ridge, *, check_public, smoke)
         evidence["trace"] = _trace(out, model, records, inference)
         evidence["resources"] = _resources(out / "telemetry" / "resources.jsonl",
                                            "transfer_benchmark_streaming", monitor.session_id)
-        evidence.update(protocol.throughput_verdict(evidence))
+        evidence.update(protocol.throughput_verdict(evidence, min_gpu=min_gpu))
     write_json(path, evidence)
     return evidence

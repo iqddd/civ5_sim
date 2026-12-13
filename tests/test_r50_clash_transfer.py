@@ -50,3 +50,17 @@ def test_audit_rejects_changed_saved_outcome_even_when_key_coverage_is_complete(
     write_json(tmp_path / "select.json", cache)
     with pytest.raises(ValueError, match="branches"):
         paired_results(tmp_path, position, "select")
+
+
+def test_experiment_gpu_threshold_leaves_speed_and_forecast_gates_in_place():
+    measured = dict(
+        barrier_seconds=110, streaming_seconds=19, parity_branches=512,
+        resources={"seconds": 60, "gpu_core": 40.18},
+        worker_seconds={"opponent_seconds": 200, "policy_seconds": 250,
+                        "worker_wall_seconds": 500, "simulation_seconds": 50},
+        trace={"top_kernels": ["kernel"]},
+    )
+    assert not clash_transfer.throughput_verdict(measured)["passed"]
+    assert clash_transfer.throughput_verdict(measured, min_gpu=40)["passed"]
+    assert not clash_transfer.throughput_verdict(dict(measured, barrier_seconds=25), min_gpu=40)["passed"]
+    assert not clash_transfer.throughput_verdict(dict(measured, parity_branches=40), min_gpu=40)["passed"]

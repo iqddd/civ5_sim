@@ -2,6 +2,8 @@
   "kind": "rl01.r50_clash_transfer",
   "output": "artifacts/rl/r50-clash-transfer",
   "seed": 20261103,
+  "min_gpu_core_percent": 40,
+  "workers": 16,
   "parent": "artifacts/rl/fresh-b-r464-teacher-pair/teacher-on/checkpoints/update-0050.pt",
   "parent_sha256": "6c652a7011894eca8513d0e7a7a797f7abb48a2853660be633fd6d6b86f6ddb3",
   "training_run": "artifacts/rl/r50-public-clash",

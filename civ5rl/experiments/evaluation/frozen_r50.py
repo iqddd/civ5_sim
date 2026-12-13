@@ -60,7 +60,7 @@ def run(phase, config, out):
         if not smoke and config["kind"] == TRANSFER:
             # Branch processes spend time blocked on the inference service.
             # Keep more requests in flight without holding ready batches for a deadline.
-            workers = min(32, 2 * automatic_evaluation_workers())
+            workers = config.get("workers", min(32, 2 * automatic_evaluation_workers()))
             wait_seconds = 0
         with evaluation_options(device="cpu" if smoke else "cuda", workers=workers, wait_seconds=wait_seconds):
             runtime = runtime_for(out, config)

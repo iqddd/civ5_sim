@@ -38,7 +38,9 @@ def audit(directory, plan):
             from civ5rl.engine.audit.r50_clash_transfer import collect
 
             throughput = read_json(directory / "throughput.json")
-            decision = clash_transfer.throughput_verdict(throughput)
+            decision = clash_transfer.throughput_verdict(
+                throughput, min_gpu=plan["config"]["min_gpu_core_percent"],
+            )
             if (not decision["passed"] or throughput["key"] != digest([passport, clash_transfer.BENCHMARK_VERSION])
                     or any(throughput[field] != value for field, value in decision.items())):
                 raise ValueError("Missing or invalid matched throughput check")
