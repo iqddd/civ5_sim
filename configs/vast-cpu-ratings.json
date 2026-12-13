@@ -5,6 +5,18 @@
   "preferred_machine_id": 154209,
   "processors": [
     {
+      "name": "AMD Ryzen 7 3800XT 8-Core Processor",
+      "single_thread": 2797,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+Ryzen+7+3800XT",
+      "provenance": "PassMark Single Thread, 2026-12-13"
+    },
+    {
+      "name": "AMD Ryzen Threadripper PRO 5975WX 32-Cores",
+      "single_thread": 3321,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+Ryzen+Threadripper+PRO+5975WX",
+      "provenance": "PassMark Single Thread, 2026-12-13"
+    },
+    {
       "name": "AMD EPYC 7663 56-Core Processor",
       "single_thread": 2508,
       "source": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+EPYC+7663+56-Core&id=5827",
