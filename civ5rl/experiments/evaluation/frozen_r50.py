@@ -56,9 +56,13 @@ def run(phase, config, out):
                 raise ValueError(f"Completed R50 evaluation failed audit: {result}")
             return result
         workers = 2 if smoke and config["kind"] == TRANSFER else 1 if smoke else None
+        wait_seconds = None
         if not smoke and config["kind"] == TRANSFER:
-            workers = automatic_evaluation_workers()
-        with evaluation_options(device="cpu" if smoke else "cuda", workers=workers):
+            # Branch processes spend time blocked on the inference service.
+            # Keep more requests in flight without holding ready batches for a deadline.
+            workers = min(32, 2 * automatic_evaluation_workers())
+            wait_seconds = 0
+        with evaluation_options(device="cpu" if smoke else "cuda", workers=workers, wait_seconds=wait_seconds):
             runtime = runtime_for(out, config)
             configure(config["seed"], runtime.device)
             execution = read_json(out / "execution.json", default={"binaries": binaries()})
