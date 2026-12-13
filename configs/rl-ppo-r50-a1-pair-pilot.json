@@ -1,6 +1,7 @@
 {
   "base_config": "configs/rl-ppo-r50-a1-pair.json",
   "output": "artifacts/rl/r50-a1-pair-pilot",
+  "ppo": {"sequences_per_microbatch": 4},
   "experiment": {
     "r50_a1_pair_pilot": true,
     "training_namespace": "r50_a1_pair_v1_pilot_training",
