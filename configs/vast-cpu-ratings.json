@@ -671,6 +671,12 @@
       "provenance": "PassMark Single Thread checked 2026-11-29"
     },
     {
+      "name": "Intel Core i5-12600KF",
+      "single_thread": 3916,
+      "source": "https://www.cpubenchmark.net/cpu.php?cpu=Intel+Core+i5-12600KF&id=4625",
+      "provenance": "PassMark Single Thread checked 2026-12-13"
+    },
+    {
       "name": "AMD EPYC 9334",
       "single_thread": 2508,
       "source": "https://www.cpubenchmark.net/cpu.php?cpu=AMD+EPYC+9334&id=5519",
