@@ -38,7 +38,7 @@ CAPABILITIES = {
     "rl01.frozen_critic_probe": {"run", "resume"},
     "rl01.r50_value_of_scouting": {"run", "resume"},
     "rl01.r50_action_readout": {"run", "resume"},
-    **dict.fromkeys(FROZEN_R50_KINDS, {"run", "resume"}),
+    **dict.fromkeys(FROZEN_R50_KINDS | {"rl01.r95_repeated_search"}, {"run", "resume"}),
     "rl01.rollout_comparison_collection": {"run", "tune", "resume"},
     "rl01.rollout_comparison": {"run", "resume"},
     "rl01.turn_comparison_fit": {"run", "resume"},
@@ -56,10 +56,11 @@ COMPARISON_AUDIT_KINDS = {"rl01.contact_ranker", "rl01.temperature_turn_diagnost
                          "rl01.r50_value_of_scouting",
                          "rl01.r50_action_readout",
                          "rl01.position_value", "rl01.memory_capacity", "rl01.learned_contacts", "rl01.contact_presence"
-                         } | FROZEN_R50_KINDS
+                         } | FROZEN_R50_KINDS | {"rl01.r95_repeated_search"}
 
 CONTACT_FIT_KINDS = {"rl01.learned_contacts", "rl01.contact_presence"}
 EXECUTION_PROGRESS_KINDS = CONTACT_FIT_KINDS | FROZEN_R50_KINDS | {
+    "rl01.r95_repeated_search",
     "rl01.r50_value_of_scouting", "rl01.r50_action_readout",
 }
 
@@ -262,7 +263,7 @@ def package(
         "archive_transport": 1,
         "final_run_bundle": int(resolved_config.get("kind") not in COMPARISON_AUDIT_KINDS
                                 or resolved_config.get("kind") in CONTACT_FIT_KINDS | (FROZEN_R50_KINDS - {CLASH_TRANSFER})
-                                | {"rl01.r50_action_readout"}),
+                                | {"rl01.r50_action_readout", "rl01.r95_repeated_search"}),
         "input_packets": input_packets,
         "input_packet_files": input_packet_files,
         "kind": resolved_config["kind"],

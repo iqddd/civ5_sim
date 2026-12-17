@@ -447,6 +447,10 @@ def stage_inputs(
 
         hashes, _, _, _ = sources(root, cfg)
         names.extend(hashes)
+    elif cfg.get("kind") == "rl01.r95_repeated_search":
+        from civ5rl.protocols.evaluation.repeated_panel import inputs
+
+        names.extend(inputs(root, cfg)["files"])
     elif cfg.get("kind") in FROZEN_R50_KINDS:
         from civ5rl.protocols.evaluation.frozen_r50 import inputs
 

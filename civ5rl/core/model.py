@@ -67,6 +67,8 @@ def batch_inputs(
     non_blocking=False,
     spatial_only=False,
     min_cells=0,
+    min_actions=0,
+    min_units=0,
     compact_units=False,
     actions_only=False,
     include_history=True,
@@ -109,14 +111,14 @@ def batch_inputs(
                           | (cells[..., TILE["enemy_type"]] > 0).any(-1)
                           | (cells[..., TILE["contact_count"]] > 0).any(-1))
         count = max(2, int(public.sum(-1).max()))
-        capacity = 1 << (count - 1).bit_length()
+        capacity = max(min_units, 1 << (count - 1).bit_length())
         indices = np.full((batch_size, capacity), -1, np.int64)
         for i, row in enumerate(public):
             selected = np.flatnonzero(row)
             indices[i, :len(selected)] = selected
         values["unit_indices"] = indices
     if not spatial_only:
-        num_actions = max(len(item.sources) for item in items)
+        num_actions = max(min_actions, max(len(item.sources) for item in items))
         sources = np.full((batch_size, num_actions), -1, index_dtype)
         targets = sources.copy()
         action_mask = np.zeros((batch_size, num_actions), bool)

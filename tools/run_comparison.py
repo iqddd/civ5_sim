@@ -137,6 +137,19 @@ def main():
     config = json.loads(args.config.read_text(encoding="utf-8"))
     kind = config.get("kind")
     from civ5rl.protocols.evaluation.frozen_r50 import KINDS as FROZEN_R50_KINDS
+    from civ5rl.protocols.evaluation.repeated_panel import KIND as REPEATED
+
+    if kind == REPEATED:
+        from civ5rl.experiments.evaluation.repeated_search import run
+
+        if args.phase not in ("prepare", "precheck", "evaluate", "resume", "report"):
+            parser.error("R95 requires prepare, precheck, evaluate, resume or report")
+        if args.phase != "prepare" and (args.game or args.workers is not None):
+            parser.error("--game and --workers apply only to world preparation")
+        if args.phase == "precheck":
+            _check_output(parser, args, config)
+        return run(args.phase, config, (args.out or ROOT / config["output"]).resolve(),
+                   game=args.game, workers=args.workers or 4)
 
     if kind == "rl01.additional_cpv206":
         from civ5rl.experiments.evaluation.additional_worlds import prepare

@@ -116,7 +116,7 @@ def main(argv=None, *, root=ROOT):
         revision = record_host_resume(output, args.host_resume_id, args.host_resume_reason)
         print(json.dumps({"host_resume": revision}), flush=True)
 
-    if kind in FROZEN_R50_KINDS:
+    if kind in FROZEN_R50_KINDS or kind == "rl01.r95_repeated_search":
         if not (output / "machine.json").exists():
             _write(output / "machine.json", {"hardware": hardware()})
         code = subprocess.run([sys.executable, "-u", "tools/run_comparison.py", "resume",
