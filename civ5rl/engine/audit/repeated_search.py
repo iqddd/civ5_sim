@@ -4,7 +4,7 @@ from collections import Counter
 from contextlib import closing
 
 from civ5rl.engine.evaluation.search_branch import Fork
-from civ5rl.engine.evaluation.search_queue import continuation_key, fork_id, fork_tasks
+from civ5rl.engine.evaluation.search_queue import continuation_key, copies_key, fork_id, fork_tasks
 from civ5rl.engine.evaluation.search_store import Journal
 from civ5rl.protocols.comparison.public_hypotheses import hypotheses, streams
 from civ5rl.protocols.comparison.repeated_search import decision, quality, reconstruct, summarize
@@ -39,12 +39,12 @@ def _check_action(fork, first, after):
 
 def _call(journal, case, name, fork, public, quota, fingerprint):
     p = fork.prefix
-    key = continuation_key(fork, public, fingerprint=fingerprint)
+    key = continuation_key(fork, public, fingerprint=fingerprint, generator=journal.generator)
     generated = None
     times = Counter()
     if public:
-        generated, times["generator_seconds"] = journal.load(name + "/copies", digest(p))
-        if generated != hypotheses(p):
+        generated, times["generator_seconds"] = journal.load(name + "/copies", copies_key(p, journal.generator))
+        if generated != hypotheses(p, journal.generator):
             raise ValueError("Detached hypothesis reconstruction differs")
     outcomes = []
     for k, (dependency, _) in enumerate(fork_tasks(case, fork, generated, key)):
@@ -63,6 +63,8 @@ def _call(journal, case, name, fork, public, quota, fingerprint):
                   times=dict(times), boundary=fingerprint, state_sha256=digest(fork.boundary.battle))
     if public:
         record.update(quality=quality(fork, generated), hypotheses=[c["sha256"] for c in generated["copies"]])
+        if journal.generator != "v1":
+            record["generator"] = journal.generator
     return after, record
 
 
@@ -111,6 +113,7 @@ def collect(out, plan):
     mode = passport["runtime"]
     cfg = plan["config"]
     if (passport["execution"] != execution or passport["precheck"] or passport["checkpoint"] != CHECKPOINT
+            or passport.get("generator") != cfg.get("generator")
             or passport["plan_sha256"] != digest(plan) or plan != read_json(out / "plan.json")
             or inputs(ROOT, cfg) != plan or not mode["deterministic_algorithms"]
             or mode["precision"] != "float32" or mode["matmul_tf32"] or mode["cudnn_tf32"]):

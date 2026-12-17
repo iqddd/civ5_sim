@@ -11,6 +11,7 @@ from civ5sim.engine import digest
 class Journal:
     def __init__(self, path, passport, *, readonly=False):
         self.identity = digest(passport)
+        self.generator = passport.get("generator", "v1")
         self.db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) if readonly else sqlite3.connect(path)
         if not readonly:
             self.db.execute("PRAGMA journal_mode=TRUNCATE")

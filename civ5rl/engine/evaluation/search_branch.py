@@ -27,9 +27,9 @@ class Fork:
         return [r["action"] for r in candidates(legal, self.logits)[:2]]
 
 
-def generate(prefix):
+def generate(prefix, generator="v1"):
     start = perf_counter()
-    return hypotheses(prefix), perf_counter() - start
+    return hypotheses(prefix, generator), perf_counter() - start
 
 
 def warm_inference(public):

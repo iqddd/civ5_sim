@@ -1,0 +1,31 @@
+{
+  "kind": "rl01.r95_repeated_search",
+  "technical": true,
+  "output": "artifacts/rl/r95-repeated-search-technical-v2",
+  "target_manifest": "artifacts/preparations/r95-repeated-search-technical/manifest.json",
+  "parent": "artifacts/rl/r50-a1-pair/base/checkpoints/update-0095.pt",
+  "parent_sha256": "005dfd3f7bef73b725d2c18437dbbf2cf34c133cc3eaff220e97d1fa658dfb5a",
+  "exclusions": "artifacts/preparations/fresh-c2-scouting/r95-search-exclusions.json",
+  "exclusions_sha256": "c610e98ca9465ef0e9709d1dca3321db017890c4e2622e89e9cbb2ef2b8ce224",
+  "seed": 20261103,
+  "namespace": "r95_repeated_search_technical_v1",
+  "first_seed": 62000,
+  "world_count": 4,
+  "environment": {
+    "max_rounds": 60,
+    "max_calls_per_turn": 2000,
+    "turn_reset_mode": "end_turn",
+    "contact_placement": "two_visible_compact_v1"
+  },
+  "teacher_search": {
+    "position_capacity": 6000,
+    "max_completed": 2560,
+    "max_branches": 5,
+    "choices_per_unit": 5,
+    "aggression": 2,
+    "privileged_cp_queries": true,
+    "risk_budget_base": 0,
+    "risk_budget_per_kill": 1
+  },
+  "generator": "compact-half"
+}

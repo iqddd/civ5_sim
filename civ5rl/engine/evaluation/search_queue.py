@@ -18,9 +18,17 @@ def fork_id(fork):
     return digest([_stable([env, b.battle, b.opponent, vars(fork.encoder), fork.hidden]), fork.prefix, fork.logits])
 
 
-def continuation_key(fork, public, *, fingerprint=None):
-    return digest([fork.prefix, fork.logits, digest(fork.hidden.tolist()),
-                   None if public else fingerprint or fork_id(fork)])
+def copies_key(prefix, generator="v1"):
+    """Keep the original RNG prefix independent of the placement algorithm."""
+    return digest(prefix) if generator == "v1" else digest([generator, prefix])
+
+
+def continuation_key(fork, public, *, fingerprint=None, generator="v1"):
+    dependency = [fork.prefix, fork.logits, digest(fork.hidden.tolist()),
+                  None if public else fingerprint or fork_id(fork)]
+    if public and generator != "v1":
+        dependency.append(generator)
+    return digest(dependency)
 
 
 def fork_tasks(case, fork, generated, key):
@@ -97,13 +105,13 @@ class SearchQueue:
         records = {}
         pending = []
         for name, fork in sites.items():
-            dep = digest(fork.prefix)
+            dep = copies_key(fork.prefix, self.journal.generator)
             item = self.journal.load(name + "/copies", dep)
             if item is None:
                 pending.append((name, dep, fork.prefix))
             else:
                 records[name] = item[0]
-        iterator = self.public.generate(p for _, _, p in pending)
+        iterator = self.public.generate((p for _, _, p in pending), self.journal.generator)
         for name, dep, _ in pending:
             try:
                 item = next(iterator)
@@ -135,7 +143,8 @@ class SearchQueue:
                 stage = "first" if quota == 1 else "later"
                 generated = self._generate({names[i]: f for i, f in current.items()}, "generator_" + stage) if public else {}
                 fingerprints = initial if quota == 1 else {i: fork_id(f) for i, f in current.items()}
-                keys = {i: continuation_key(f, public, fingerprint=fingerprints[i]) for i, f in current.items()}
+                keys = {i: continuation_key(f, public, fingerprint=fingerprints[i], generator=self.journal.generator)
+                        for i, f in current.items()}
                 phase = method + "_" + stage
                 branches = self._batch((
                     (names[i] + f"/branch/{k}", dep, task)

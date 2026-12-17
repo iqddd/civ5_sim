@@ -8,7 +8,7 @@ from pathlib import Path
 
 from civ5map.maps import passable
 from civ5rl.engine.evaluation.search_branch import Fork, Task, play
-from civ5rl.engine.evaluation.search_queue import SearchQueue, continuation_key, fork_id, fork_tasks
+from civ5rl.engine.evaluation.search_queue import SearchQueue, continuation_key, copies_key, fork_id, fork_tasks
 from civ5rl.engine.evaluation.search_store import Journal
 from civ5rl.protocols.comparison.repeated_search import decision, reconstruct, summarize
 from civ5rl.protocols.evaluation.comparison_stats import world_draws
@@ -50,11 +50,16 @@ def _isolation(public, case, fork, journal):
     altered = deepcopy(case)
     altered.update(parent_world=-1, placement="unknown", case_hash="changed", agent_seeds=[77, 99])
     altered["scenario"]["map"]["spawn_candidates"] = []
-    changed_key = continuation_key(changed, True)
-    _require(fork_id(changed) != fork_id(fork) and changed_key == continuation_key(fork, True)
+    generator = journal.generator
+    changed_key = continuation_key(changed, True, generator=generator)
+    _require(fork_id(changed) != fork_id(fork) and changed_key == continuation_key(fork, True, generator=generator)
              and changed.pair() == fork.pair(), "public key and pair")
-    copies = list(public.generate([p]))[0][0]
-    _require(copies == journal.load("2/public/1/copies", digest(p))[0], "hypotheses")
+    copies = list(public.generate([p], generator))[0][0]
+    _require(copies == journal.load("2/public/1/copies", copies_key(p, generator))[0], "hypotheses")
+    if generator != "v1":
+        _require(changed_key != continuation_key(fork, True) and copies_key(p, generator) != digest(p),
+                 "versioned public dependencies")
+        _require(copies != list(public.generate([p], "v1"))[0][0], "compact placement fixture")
     jobs = list(fork_tasks(altered, changed, copies, changed_key))
     reverse = [replace(task, token=k) for k, (_, task) in reversed(list(enumerate(jobs)))]
     actual = {k: result for k, result, _ in public.run(play, reverse)}
@@ -64,22 +69,26 @@ def _isolation(public, case, fork, journal):
              "selection")
 
 
-def _interruptions(out, case, journal, real, public, monitor, passport):
+def _interruptions(out, case, journal, real, public, monitor, passport, method):
     class Stop(Exception):
         pass
 
-    for suffix in ("branch/6", "choice"):
+    site = f"2/{method}/1/"
+    for suffix in ("branch/", "choice"):
         with TemporaryDirectory() as tmp, closing(Journal(Path(tmp) / "probe.sqlite", passport)) as copy:
             # Populate only records committed before this simulated restart.
-            stop = "2/fact/1/" + suffix
+            stop = site + suffix
+            completed = 0
             for record in journal.db.execute("SELECT * FROM jobs ORDER BY rowid"):
-                if record[0] == stop:
+                if record[0].startswith(site + "branch/"):
+                    completed += 1
+                if record[0] == stop or suffix == "branch/" and completed > 6:
                     break
                 copy.db.execute("INSERT INTO jobs VALUES (?,?,?,?)", record)
             copy.db.commit()
 
             def interrupt(name):
-                if name == stop:
+                if name.startswith(stop):
                     raise Stop
 
             queue = SearchQueue(copy, real, public, monitor, out, technical=True, interrupt=interrupt)
@@ -90,20 +99,23 @@ def _interruptions(out, case, journal, real, public, monitor, passport):
             else:
                 raise ValueError("Missing simulated interruption")
             # Consume completed jobs and reconstruct the first post-choice boundary.
-            queue.interrupt = lambda name: interrupt(stop) if name == "2/fact/1/outer" else None
+            queue.interrupt = lambda name: interrupt(stop) if name == site + "outer" else None
             try:
                 queue.run({"2": case})
             except Stop:
                 pass
             f = copy.load("2/start", case["case_hash"])[0]
-            key = continuation_key(f, False)
-            choice = copy.load("2/fact/1/choice", key)
-            _require(choice == journal.load("2/fact/1/choice", key), "resumed choice")
+            key = continuation_key(f, method == "public", generator=journal.generator)
+            choice = copy.load(site + "choice", key)
+            _require(choice == journal.load(site + "choice", key), "resumed choice")
             dep = [fork_id(f), choice]
-            saved = journal.load("2/fact/1/outer", dep)[0]
-            restored = copy.load("2/fact/1/outer", dep)[0]
-            _require(fork_id(saved) == fork_id(restored) and restored.prefix["turn"] > f.prefix["turn"],
-                     "post-restart GRU, executed history, CP, clock and RNG")
+            saved = journal.load(site + "outer", dep)[0]
+            restored = copy.load(site + "outer", dep)[0]
+            if isinstance(saved, Fork):
+                _require(fork_id(saved) == fork_id(restored) and restored.prefix["turn"] > f.prefix["turn"],
+                         "post-restart GRU, executed history, CP, clock and RNG")
+            else:
+                _require(saved == restored, "post-restart terminal replay")
 
 
 def verify(out, cases, real, public, monitor, passport, journal):
@@ -119,18 +131,23 @@ def verify(out, cases, real, public, monitor, passport, journal):
     _require(all(fork_id(original[i]) == fork_id(reverse[i]) for i in original), "case order")
     _require(fork_id(original[2]) == fork_id(fork), "restored prefix")
     _isolation(public, case, fork, journal)
-    _interruptions(out, case, journal, real, public, monitor, passport)
+    resumed_methods = ["fact"] if journal.generator == "v1" else ["fact", "public"]
+    for method in resumed_methods:
+        _interruptions(out, case, journal, real, public, monitor, passport, method)
     checks = []
     for method in ("fact", "public"):
         current = fork
         for quota in range(1, 5):
             name = f"2/{method}/{quota}"
-            choice = journal.load(name + "/choice", continuation_key(current, method == "public"))
+            key = continuation_key(current, method == "public", generator=journal.generator)
+            choice = journal.load(name + "/choice", key)
             checks.append(dict(name=name, turn=current.prefix["turn"], **choice))
             nxt = journal.load(name + "/outer", [fork_id(current), choice])[0]
             if isinstance(nxt, Fork):
                 _require(nxt.prefix["turn"] > current.prefix["turn"], "same half-turn")
             current = nxt
+            if not isinstance(current, Fork):
+                break
         _require(isinstance(current, dict) and current["terminal_sha256"], "terminal")
     _require(any(c["delta"] == 0 and not c["first"] for c in checks) and any(c["first"] for c in checks),
              "real tie and replacement")
@@ -138,5 +155,8 @@ def verify(out, cases, real, public, monitor, passport, journal):
     short = dict(cases[0], learner_decision_limit=1)
     no_fork = list(real.run(play, [Task(0, short, search=True, technical=True)]))[0][1]
     _require(isinstance(no_fork, dict) and no_fork["reason"] == "diagnostic_decision_limit", "no call")
-    return dict(status="passed", calls=checks, terminal=base["terminal_sha256"], groups=len(original),
-                no_call=True, isolation=True, reversed=True, resumed=["pending", "choice"])
+    result = dict(status="passed", calls=checks, terminal=base["terminal_sha256"], groups=len(original),
+                  no_call=True, isolation=True, reversed=True, resumed=["pending", "choice"])
+    if journal.generator != "v1":
+        result.update(generator=journal.generator, resumed_methods=resumed_methods)
+    return result

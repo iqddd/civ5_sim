@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from civ5map.maps import content_hash
-from civ5rl.protocols.comparison.public_hypotheses import VERSION
+from civ5rl.protocols.comparison.public_hypotheses import COMPACT_HALF, VERSION
 from civ5rl.protocols.corpus.hashing import case_content_hash, own_state_physical_hash
 from civ5rl.provenance.common import file_sha256, read_json
 from civ5sim.engine import digest
@@ -50,11 +50,14 @@ def overlaps(ids, seen):
 
 
 def validate(manifest, cfg, exclusions):
+    expected = manifest["recipe"]
+    if "generator" in cfg:
+        expected = dict(expected, generator=COMPACT_HALF, output=expected["output"] + "-v2")
     count = 4 if cfg["technical"] else 128
     namespace = "r95_repeated_search_technical_v1" if cfg["technical"] else "r95_repeated_search_v1"
     if (cfg["world_count"] != count or len(manifest["worlds"]) != count or len(manifest["cases"]) != 16 * count
             or cfg["namespace"] != namespace or cfg["first_seed"] != (62000 if cfg["technical"] else 61000)
-            or manifest["recipe"] != cfg or manifest["version"] != VERSION
+            or expected != cfg or manifest["version"] != VERSION
             or manifest["source_sha256"] != exclusions["source_sha256"]):
         raise ValueError("Wrong R95 panel recipe or coverage")
     seeds = [w["seed"] for w in manifest["worlds"]]

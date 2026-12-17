@@ -17,6 +17,8 @@ def prepare(cfg, game, workers):
     path = ROOT / cfg["target_manifest"]
     if path.exists():
         return
+    if "generator" in cfg:
+        raise ValueError("R95 v2 requires the original pinned panel manifest")
     if not game or not game.is_dir():
         raise ValueError("Initial R95 preparation requires --game")
     _, index = sources(ROOT, cfg)

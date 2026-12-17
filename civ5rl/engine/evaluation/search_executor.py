@@ -1,6 +1,7 @@
 """FP32 post-read snapshots with fixed padding independent of queue order."""
 
 from time import perf_counter
+from functools import partial
 
 import torch
 
@@ -10,11 +11,11 @@ from civ5rl.engine.evaluation.inference import BatchedInference
 
 
 class SearchExecutor(EvaluationExecutor):
-    def generate(self, prefixes):
+    def generate(self, prefixes, generator="v1"):
         """Use the same detached simulator processes for roster generation."""
         from civ5rl.engine.evaluation.search_branch import generate
 
-        return self._pool.map(generate, prefixes)
+        return self._pool.map(partial(generate, generator=generator), prefixes)
 
     def _receive_message(self, connection, command, args):
         if command == "export_hidden":

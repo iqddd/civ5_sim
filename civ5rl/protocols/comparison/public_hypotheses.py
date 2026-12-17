@@ -10,6 +10,7 @@ from civ5rl.protocols.corpus.placement import graph_distances_from, passable_gra
 from civ5sim.engine import ELEVATIONS, FEATURES, MAX_MOVES, UNIT_TYPES, digest
 
 VERSION = "r95-repeated-search-v1"
+COMPACT_HALF = "compact-half"
 
 
 def streams(prefix):
@@ -101,7 +102,9 @@ def _matching(weights, seed):
     return selected
 
 
-def hypotheses(prefix):
+def hypotheses(prefix, generator="v1"):
+    if generator not in ("v1", COMPACT_HALF):
+        raise ValueError(f"Unknown R95 placement generator {generator!r}")
     board, side = prefix["map"], prefix["side"]
     slots = [(s, kind) for s, army in enumerate(prefix["armies"]) for kind in army]
     graph = passable_graph(board, [i for i, t in enumerate(board["tiles"]) if passable(t)])
@@ -143,6 +146,9 @@ def hypotheses(prefix):
     for i in possible.keys() - dead - units.keys():
         distances = graph_distances_from((last[i]["tile"],), graph) if i in last else nearest
         weights[i] = {t: 1 / (1 + distances[t]) ** (1 if i in last else 2) for t in possible[i]}
+        if generator == COMPACT_HALF and i not in last:
+            for tile in weights[i]:
+                weights[i][tile] *= 2.0 ** (-distances[tile])
     copies = []
     for seed in streams(prefix)["placement"]:
         chosen = _matching(weights, seed)

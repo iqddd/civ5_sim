@@ -73,7 +73,10 @@ def report(out, plan, rows, summary):
     telemetry = performance(out, summary)
     write_json(out / "performance.json", {**telemetry, "costs": summary["costs"]})
     technical = plan["config"]["technical"]
-    lines = ["# R95 против CPv2.06", "", "Техническая панель. Для научных выводов не используется."
+    heading = "# R95 против CPv2.06"
+    if "generator" in plan["config"]:
+        heading += " · " + plan["config"]["generator"]
+    lines = [heading, "", "Техническая панель. Для научных выводов не используется."
              if technical else "Единица анализа — внешний бой. Внутренние броски участвуют только в выборе приказа.",
              "", "Главное сравнение — public4 минус base. Интервалы получены на 10 000 общих перевыборках миров.",
              "", "[Случаи и вызовы](outcomes.json) · [Все метрики и переходы](summary.json) · "

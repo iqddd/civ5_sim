@@ -107,6 +107,8 @@ def _evaluate(out, plan, smoke):
     passport = dict(plan_sha256=digest(plan), execution=read_json(out / "execution.json", default={"binaries": binaries()}),
                     evaluator=evaluator_fingerprint(), runtime=runtime.identity(), checkpoint=cfg["parent_sha256"],
                     version=plan["version"], precheck=smoke)
+    if "generator" in cfg:
+        passport["generator"] = cfg["generator"]
     _seal(out / "passport.json", passport)
     cases = read_json(ROOT / cfg["target_manifest"])["cases"]
     checkpoint = ROOT / cfg["parent"]

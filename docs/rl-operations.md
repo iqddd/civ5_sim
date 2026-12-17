@@ -198,16 +198,18 @@ python tools/remote_rl.py launch --deployment DEPLOYMENT --mode run --image-venv
 
 #### Поиск на R95
 
-1. Сначала подготовьте [техническую панель](../configs/rl-r95-repeated-search-technical.json) из четырёх миров. Первый вызов фиксирует случаи и причины пропусков. Повторный проверяет сохранённый манифест. Для проверки на CPU выделите отдельный каталог.
+1. Для повторного пилота с генератором `compact-half` используйте [технический конфиг v2](../configs/rl-r95-repeated-search-technical-v2.json). Подготовка сверяет закреплённый манифест четырёх миров по SHA-256. Обе версии используют одни случаи. Для проверки на CPU выделите отдельный каталог.
 
 ```powershell
-python tools/run_comparison.py prepare --config configs/rl-r95-repeated-search-technical.json --game GAME --workers 4
-python tools/run_comparison.py precheck --config configs/rl-r95-repeated-search-technical.json --out artifacts/rl/r95-check
+python tools/run_comparison.py prepare --config configs/rl-r95-repeated-search-technical-v2.json
+python tools/run_comparison.py precheck --config configs/rl-r95-repeated-search-technical-v2.json --out artifacts/rl/r95-check-v2
 ```
 
 2. После фиксации кода проведите пилот на CUDA. Для Vast используйте [отладочный профиль с CPU-допуском](#аренда-и-cpu-допуск) и [штатный запуск](#подготовка-tuning-и-запуск) без tuning. Локальный эквивалент — `python tools/run_comparison.py evaluate --config CONFIG`. После прерывания используйте `resume` с тем же конфигом и ревизией. Сохраняйте каталог запуска целиком, включая `branches-*.sqlite`, и неизменные входы.
 3. Проверьте направление, строй и численность реконструированной армии, учёт истории и покрытие скрытых отрядов. При систематической ошибке согласуйте изменение эвристики и повторно проверьте её на тех же технических мирах в отдельном каталоге. Время и нагрузка доступны в `performance.json`, `resources.png` и `*.kineto.json.gz`. Согласуйте смету основной панели по замеру пилота. Учтите отчёт и оба прохода аудита, а одноразовое профилирование исключите из времени на полный объём.
-4. Для [основной панели](../configs/rl-r95-repeated-search.json) из 128 миров укажите этот конфиг вместо технического в `prepare` и запуске. Подготовка входов не открывает исходы. [Правила сравнения](rl-architecture.md#rl-comparison-inference) одинаковы для обеих панелей. В `outcomes.json` собраны выборы и исходы по случаям, в `summary.json` — парные эффекты и покрытие.
+4. Для [основной панели v2](../configs/rl-r95-repeated-search-v2.json) из 128 миров укажите этот конфиг вместо технического в `prepare` и запуске. Подготовка входов не открывает исходы. [Правила сравнения](rl-architecture.md#rl-comparison-inference) одинаковы для обеих панелей. В `outcomes.json` собраны выборы и исходы по случаям, в `summary.json` — парные эффекты и покрытие.
+
+Каталоги запусков v2 имеют суффикс `-v2`. Для проверки записей v1 используйте исходные конфиги [пилота](../configs/rl-r95-repeated-search-technical.json) и [основной панели](../configs/rl-r95-repeated-search.json). Если исходные манифесты отсутствуют, восстановите их из архива или воспроизведите через `prepare --config CONFIG --game GAME --workers 4` с конфигами v1, начиная с технического. Используйте отдельные каталоги для каждой версии.
 
 Для [повторного отчёта и аудита](#анализ-сохранённого-запуска) без новых боёв укажите конфиг и каталог соответствующего запуска.
 
