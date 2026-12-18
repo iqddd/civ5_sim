@@ -51,7 +51,11 @@ def _tensor_groups(tensors):
 class AdamSnapshot:
     def __init__(self, model, optimizer):
         self.optimizer = optimizer
+        self.prodigy = {k: getattr(optimizer, k) for k in ("parameters_to_process", "print_dtype_warning",
+                        "print_version_check")} if getattr(optimizer, "working_prodigy", False) else {}
         model_tensors = list(model.state_dict().values())
+        if hasattr(optimizer, "reply_head"):
+            model_tensors.extend(optimizer.reply_head.state_dict().values())
         tensors = model_tensors + [
             value for state in optimizer.state.values() for value in state.values() if torch.is_tensor(value)
         ]
@@ -115,7 +119,25 @@ class AdamSnapshot:
                 if k != "params" and k not in saved:
                     del group[k]
             group.update(deepcopy(saved))
+        for key, value in self.prodigy.items():
+            setattr(self.optimizer, key, value)
         restore_rng(self.rng)
+        if self.prodigy:
+            # Check the restored contents before adaptive KL recovery can make
+            # another attempt, including the absence of lazily created moments.
+            valid = [torch.eq(current, saved).all() for group, backups in self._foreach
+                     for current, saved in zip(group, backups)]
+            valid.extend(torch.eq(current, saved).all() for current, saved in self._individual)
+            if set(self.optimizer.state) != set(self.states):
+                raise RuntimeError("Rollback retained lazy optimizer state")
+            for group, saved in zip(self.optimizer.param_groups, self.groups):
+                for key, value in saved.items():
+                    if torch.is_tensor(value):
+                        valid.append(torch.eq(group[key], value).all())
+                    elif group[key] != value:
+                        raise RuntimeError("Rollback changed optimizer group state")
+            if not torch.stack(valid).all().item():
+                raise RuntimeError("Rollback changed working weights or optimizer buffers")
 
 
 def finite_state_flags(model, optimizer):
@@ -123,6 +145,10 @@ def finite_state_flags(model, optimizer):
     tensors = list(model.state_dict().values()) + [
         v for state in optimizer.state.values() for v in state.values() if torch.is_tensor(v)
     ]
+    if hasattr(optimizer, "reply_head"):
+        tensors.extend(optimizer.reply_head.state_dict().values())
+    if getattr(optimizer, "working_prodigy", False):
+        tensors.extend(v for group in optimizer.param_groups for v in group.values() if torch.is_tensor(v))
     # Infinity norm detects NaN/Inf without overflowing on finite entries.
     # Optimizer counters may be on the CPU and empty tensors are always finite.
     by_device = defaultdict(list)

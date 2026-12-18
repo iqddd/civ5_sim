@@ -42,11 +42,14 @@ def _contact_sources(root, cfg, files, index):
     previous_main = "artifacts/preparations/r95-contact1-search/manifest.json"
     if cfg.get("ppo_panel"):
         pins[previous_main] = CONTACT_HASH[False]
+    previous_ppo = "artifacts/rl/ppo-r95-contact1/panel/manifest.json"
+    if cfg.get("reply_risk"):
+        pins[previous_ppo] = "c86abdb5816301900ccfad721a5b75c8d7342189f558218c3aee1e8ada899c51"
     for path, expected in pins.items():
         files[path] = file_sha256(root / path)
         if files[path] != expected:
             raise ValueError(f"Different R95 contact input {path}")
-        if path in old or path in (CONTACT_TECH, previous_main):
+        if path in old or path in (CONTACT_TECH, previous_main, previous_ppo):
             prior = read_json(root / path)
             width = 16 if path in old else 4
             for i, world in enumerate(prior["worlds"]):
@@ -73,7 +76,7 @@ def sources(root, cfg):
     index = read_json(root / cfg["exclusions"])
     if index["version"] != 1 or not index["source_sha256"]:
         raise ValueError("Missing R95 exclusion provenance")
-    if cfg["kind"] == CONTACT:
+    if cfg["kind"] == CONTACT or cfg.get("reply_risk"):
         _contact_sources(root, cfg, files, index)
     return files, index
 
@@ -100,6 +103,8 @@ def validate(manifest, cfg, exclusions):
     namespace = "r95_repeated_search_technical_v1" if cfg["technical"] else "r95_repeated_search_v1"
     first = 62000 if cfg["technical"] else 61000
     width = 16
+    if cfg.get("reply_risk"):
+        first, namespace = 74000, "r95_reply_risk_eval_v1"
     if contact:
         width = 4
         count, first = (16, 68000) if cfg["technical"] else (1024, 65000)
@@ -169,6 +174,10 @@ def inputs(root, cfg, *, preparing=False):
 
 
 def ppo_recipe(root, config):
+    if config["experiment"].get("r95_reply_risk"):
+        return dict(read_json(root / "configs/rl-r95-repeated-search.json"), ppo_panel=True,
+                    reply_risk=True, output=config["output"], first_seed=74000, namespace="r95_reply_risk_eval_v1",
+                    target_manifest=config["output"] + "/panel/manifest.json")
     return dict(read_json(root / "configs/rl-r95-contact1-search.json"), ppo_panel=True,
                 output=config["output"], first_seed=72000, namespace="r95_contact1_ppo_eval_v1",
                 target_manifest=config["output"] + "/panel/manifest.json")

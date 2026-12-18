@@ -14,6 +14,7 @@ import torch
 
 from civ5rl.core.distributions import require_rollout_temperature, validate_temperature
 from civ5rl.core.schema import MIN_FREE_ACTIONS
+from civ5rl.engine.ppo import reply_risk
 from civ5rl.engine.ppo.cache import RolloutCache
 from civ5rl.engine.ppo.auxiliary import AuxiliaryObjectives
 from civ5rl.engine.ppo.metrics import REPLAY_DIAGNOSTIC_KEYS, StepReplay
@@ -145,6 +146,9 @@ class BatchedBackend:
         if self.move_target_weight:
             self.cache.add_move_groups(episodes)
             self.move_totals = torch.zeros(3, device=device)
+        self.reply_head = getattr(policy, "reply_head", None)
+        self.risk_check = {}
+        self.risk_targets = reply_risk.SparseTargets(episodes, device) if self.reply_head is not None else None
         self.preference_exposures = []
         if config.get("experiment", {}).get("r95_arm") == "student" and "preferences" not in self.cache.labels:
             raise ValueError("Student PPO requires frozen rollout preferences")
@@ -262,9 +266,12 @@ class BatchedBackend:
                 int((self.cache.episodes[i]["preferences"][start:stop, 2] != 0).sum())
                 for i, start, stop in minibatch
             ))
+        if self.reply_head is not None:
+            forward_options = dict(forward_options, return_memory=True, return_cells=True)
+            denominator = self.risk_targets.count(minibatch)
         teacher_free = _part_free_count(self.cache, minibatch) if self.teacher_weight else 0
         accumulator = GradientAccumulator(
-            self.policy.parameters(), coalesced=self.policy.coalesced_accumulation
+            reply_risk.parameters(self.policy), coalesced=self.policy.coalesced_accumulation
         )
         for micro_start in range(0, len(minibatch), self.micro_chunks):
             spans = minibatch[micro_start : micro_start + self.micro_chunks]
@@ -311,6 +318,15 @@ class BatchedBackend:
             scaled_loss = self.auxiliary.loss(
                 scaled_loss, auxiliary, spans, labels, features
             )
+            if self.reply_head is not None:
+                turns = self.risk_targets.batch(spans)
+                term = reply_risk.sparse_loss(self.reply_head, features, turns, denominator)
+                if turns and not self.risk_check:
+                    gradients = torch.autograd.grad(term, (features.cells, features.memory), retain_graph=True)
+                    self.risk_check = dict(turns=len(turns[1]), denominator=denominator,
+                                           spatial_grad=float(gradients[0].norm()),
+                                           memory_grad=float(gradients[1].norm()), scaled_loss=float(term.detach()))
+                scaled_loss = scaled_loss + term
             valid, totals, k3_sum, free_tokens = self.diagnostics_runner(
                 scaled_loss.detach(),
                 stats,
@@ -396,7 +412,7 @@ class BatchedBackend:
         )
 
     def extras(self, optimizer_seconds):
-        teacher_metrics = {}
+        teacher_metrics = {"reply_gradient": self.risk_check} if self.reply_head is not None else {}
         if self.preference_exposures:
             teacher_metrics["preference_exposures"] = self.preference_exposures
         if self.teacher_weight:

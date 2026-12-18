@@ -178,10 +178,10 @@ GRU_CONTRASTS = {
 }
 
 
-def paired_panel(cases, series, contrasts, *, contact_only=False, strata=False):
+def paired_panel(cases, series, contrasts, *, contact_only=False, strata=False, balanced_2048=False):
     """Compute each contrast on shared cases and one cluster bootstrap per panel."""
     hashes = [case["case_hash"] for case in cases]
-    parents, width = (1024, 4) if contact_only else (16, 32)
+    parents, width = (128, 16) if balanced_2048 else (1024, 4) if contact_only else (16, 32)
     if len(hashes) != parents * width or len(set(hashes)) != parents * width:
         raise ValueError("Paired panel case count or uniqueness differs")
     worlds, world = np.unique([c["parent_world"] for c in cases], return_inverse=True)

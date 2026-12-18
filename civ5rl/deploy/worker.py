@@ -3,6 +3,7 @@
 # ruff: noqa: E402
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -274,7 +275,13 @@ def main(argv=None, *, root=ROOT):
         if args.arm:
             command += ["--arm", args.arm]
 
-    code = subprocess.run(command, cwd=root, check=False).returncode
+    environment = None
+    if cfg.get("experiment", {}).get("r95_reply_risk") and args.mode in ("run", "resume"):
+        from civ5rl.deploy.prodigy_dependency import runner_environment
+
+        scratch = os.environ.get("CIV5RL_SCRATCH_DIR") or root / ".tmp"
+        environment = runner_environment(scratch)
+    code = subprocess.run(command, cwd=root, check=False, env=environment).returncode
     if (code == 0 and args.diagnostic_cpv2 and args.mode in ("run", "resume")
             and cfg["ppo"].get("round_exchange_reward") and cfg["experiment"].get("pilot_min_accepted_steps") is None
             and _read(output / "state.json")["rollouts"] == 3

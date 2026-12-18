@@ -162,6 +162,10 @@ def verify_pair(out, ledger, equal):
     if (file_sha256(out / "checkpoints/pending.pt") != proof["checkpoint_sha256"]
             or any(not equal(parent[k], shared[k]) for k in ("optimizer", "model"))):
         raise ValueError("R95 shared model or Adam differs")
+    if config["experiment"].get("r95_reply_risk"):
+        from civ5rl.engine.audit.reply_risk import verify
+
+        return verify(out, config, shared, proof, ledger, equal)
     for arm in ("control", "student"):
         directory = out / arm
         checkpoint.verify_frozen_passport(directory, sources=False)

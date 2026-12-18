@@ -14,7 +14,8 @@ def validate_bounded_training(config, *, kinds, draw_reward=0):
     if not is_int_at_least(experiment["decisions"]):
         raise ValueError("experiment.decisions must be a positive integer")
     seconds = experiment["active_seconds"]
-    decision_only = seconds is None and bool(experiment.get("teacher") or experiment.get("r464_teacher_pair"))
+    decision_only = seconds is None and bool(experiment.get("teacher") or experiment.get("r464_teacher_pair")
+                                             or experiment.get("r95_reply_risk"))
     if not decision_only and (not isinstance(seconds, (float, int)) or isinstance(seconds, bool)
                               or not math.isfinite(seconds) or seconds <= 0):
         raise ValueError("experiment.active_seconds must be positive and finite")
@@ -50,8 +51,9 @@ def validate_bounded_training(config, *, kinds, draw_reward=0):
         raise ValueError("worker_reply_size must fit one worker's environment slots")
     if ppo["sequences_per_microbatch"] > ppo["sequences_per_minibatch"]:
         raise ValueError("sequences_per_microbatch exceeds sequences_per_minibatch")
-    if config["optimizer"]["type"] != "Adam":
-        raise ValueError("Bounded PPO requires Adam")
+    prodigy = experiment.get("r95_reply_risk") and experiment.get("r95_arm") == "C"
+    if config["optimizer"]["type"] != ("ProdigyPlusScheduleFree" if prodigy else "Adam"):
+        raise ValueError("Bounded PPO optimizer differs from registered treatment")
     if any(
         config["reward"][key] != value
         for key, value in {

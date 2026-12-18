@@ -101,6 +101,11 @@ def first_step_observer(session, *, phased=False, grouped_counter_check=None, re
         save_resumed = resumed is not None and not first_resumed.exists()
         if not (save_first or save_resumed):
             return
+        if getattr(optimizer, "working_prodigy", False):
+            committed = int(step["committed_accepted_steps"])
+            groups = grouped_counter_check(optimizer, state, committed)
+            write_json(first, dict(prodigy_steps=groups, step=step))
+            return
         counters = sorted({int(value["step"]) for value in optimizer.state.values()})
         if phased:
             committed = int(step["committed_accepted_steps"])

@@ -149,7 +149,11 @@ def save_boundary(out, policy, optimizer, state, shuffle, config, identity, cloc
         state_dict = state
     counters = initialize_counters(state_dict, KIND)
     state_dict.setdefault("updates", 0)
-    if uses_grouped_adam(config):
+    if config["experiment"].get("r95_arm") == "C":
+        from civ5rl.engine.ppo.grouped_adam import check_counters
+
+        state_dict["prodigy_steps"] = check_counters(optimizer, state_dict)
+    elif uses_grouped_adam(config):
         state_dict.pop("Adam_counter_total", None)
         state_dict["Adam_counters"] = expected_counters(state_dict)
     else:

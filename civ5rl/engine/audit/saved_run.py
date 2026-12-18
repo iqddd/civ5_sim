@@ -211,7 +211,11 @@ def verify_ppo_ledger(directory, *, offsets=None):
         "pending_decisions": state.get("decisions", 0) - totals["decisions"],
     }
     from civ5rl.protocols.ppo.after_target_bc import uses_grouped_adam
-    if uses_grouped_adam(config):
+    if config.get("experiment", {}).get("r95_arm") == "C":
+        if set(state["prodigy_steps"].values()) != {totals["accepted"]}:
+            raise ValueError("Prodigy counters differ from PPO")
+        result["prodigy_steps"] = state["prodigy_steps"]
+    elif uses_grouped_adam(config):
         from civ5rl.protocols.ppo.after_target_bc import expected_counters
         expected = expected_counters(state)
         if state.get("Adam_counters") != expected:

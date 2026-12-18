@@ -11,6 +11,7 @@ from time import perf_counter
 import numpy as np
 import torch
 
+from civ5rl.engine.ppo import prodigy, reply_risk
 from civ5rl.engine.ppo.backend import RolloutBackend
 from civ5rl.engine.ppo.metrics import KL_DIAGNOSTIC_KEYS, STEP_REPLAY_DIAGNOSTIC_KEYS, UpdateMetrics
 from civ5rl.protocols.ppo.rules import ADAPTIVE_KL
@@ -24,9 +25,11 @@ class _MinibatchStep:
     tokens: int
     norm: float
     started: float
+    groups: dict | None = None
 
     def record(self, attempt):
         return {
+            **({"prodigy": self.groups} if self.groups else {}),
             "step": attempt,
             "epoch": self.epoch + 1,
             "valid_tokens": self.tokens,
@@ -269,6 +272,7 @@ class _AdaptiveKLGate(_KLGate):
     def _restore(self):
         tick = perf_counter()
         restored_kl = self.rollback(self.verified)
+        self.restored_kl = restored_kl
         self.metrics.kl_seconds += perf_counter() - tick
         if restored_kl is not None and restored_kl > self.limit:
             raise RuntimeError("Restored full KL exceeds the adaptive gate limit")
@@ -281,6 +285,9 @@ class _AdaptiveKLGate(_KLGate):
             return "active_time_limit" if deadline_reached(deadline) else None
 
         self._restore()
+        if getattr(self.optimizer, "working_prodigy", False):
+            pending[0][1].update(old_full_kl=self.metrics.kl, rollback_verified=True, rejected_boundary_kl=boundary.acceptance_kl,
+                                restored_kl=self.restored_kl)
         reason = "rejected_full_kl"
         if len(pending) > 1:
             with self.backend.replaying_minibatches():
@@ -297,6 +304,8 @@ class _AdaptiveKLGate(_KLGate):
                     replay = self._timed_measure()
                     if not self._accepts(replay):
                         self._restore()
+                        if getattr(self.optimizer, "working_prodigy", False):
+                            record.update(old_full_kl=self.metrics.kl, restored_kl=self.restored_kl, rollback_verified=True)
                         self.publish([record], replay, False, final_kl=self.metrics.kl)
                         pending = pending[index + 1:]
                         break
@@ -358,7 +367,7 @@ def optimizer_step(
         raise ValueError("PPO backend valid-token count mismatch")
     tick = perf_counter()
     norm = torch.nn.utils.clip_grad_norm_(
-        policy.parameters(),
+        reply_risk.parameters(policy),
         options["max_gradient_norm"],
     )
     norm_value = backend.read_backward(diagnostics, norm)
@@ -366,7 +375,9 @@ def optimizer_step(
         metrics.tokens += processed
         backend.record_gradient(norm)
     gate.before_step()
+    before = prodigy.step_start(optimizer) if getattr(optimizer, "working_prodigy", False) else None
     optimizer.step()
+    groups = prodigy.diagnostics(optimizer, before) if before else None
     if recovering:
         metrics.replayed_steps += 1
     else:
@@ -376,4 +387,4 @@ def optimizer_step(
     metrics.optimizer_seconds += perf_counter() - tick
     if recovering:
         metrics.replay_optimizer_seconds += perf_counter() - started
-    return _MinibatchStep(epoch, count, norm_value, started)
+    return _MinibatchStep(epoch, count, norm_value, started, groups)

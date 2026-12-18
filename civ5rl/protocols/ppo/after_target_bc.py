@@ -284,7 +284,8 @@ def validate_profile(config):
     if config["experiment"].get("r95_contact1"):
         # Collectors receive arm-specific and runtime-adjusted configurations.
         # The registered design is checked at the CLI and pair entrypoints.
-        if config["experiment"].get("r95_arm") not in (None, "control", "student"):
+        allowed = ("A", "B", "C") if config["experiment"].get("r95_reply_risk") else ("control", "student")
+        if config["experiment"].get("r95_arm") not in (None, *allowed):
             raise ValueError("Unknown R95 contact PPO arm")
         return
     if config["experiment"].get("r464_teacher_pair"):
@@ -308,7 +309,8 @@ def validate_profile(config):
 
 def validate_root(config):
     validate_profile(config)
-    if config["experiment"].get("r95_contact1") and config != resolve_config(ROOT / "configs/rl-ppo-r95-contact1.json"):
+    study = "reply-risk" if config["experiment"].get("r95_reply_risk") else "contact1"
+    if config["experiment"].get("r95_contact1") and config != resolve_config(ROOT / f"configs/rl-ppo-r95-{study}.json"):
         raise ValueError("R95 contact PPO requires its registered root configuration")
 
 

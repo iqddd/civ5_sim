@@ -290,6 +290,10 @@ def _step_ppo_phase(
 
             labeling = attach(session, episodes, monitor)
             measure(session, episodes, labeling, "before")
+        if config["experiment"].get("r95_arm") == "B":
+            from civ5rl.experiments.ppo.reply_training import attach_targets
+
+            risk = attach_targets(session, episodes)
         metrics, _ = run_optimization(
             session, cast("list[Episode]", episodes), monitor, deadline,
             decisions=state["decisions"], number=state["rollouts"], phased=True,
@@ -307,6 +311,13 @@ def _step_ppo_phase(
         )
         if config["experiment"].get("r95_arm") == "student":
             measure(session, episodes, labeling, "after")
+        if config["experiment"].get("r95_arm") == "B":
+            metrics["reply_risk"] = risk
+        if config["experiment"].get("r95_arm") == "C" and metrics["update_complete"] and not metrics["optimizer_steps"]:
+            first = metrics["optimizer_step_records"][0]
+            if (metrics["stop_reason"] != "rejected_full_kl" or first["attempted_kl"] <= config["ppo"]["stop_kl"]
+                    or first["restored_kl"] > config["ppo"]["stop_kl"]):
+                raise ValueError("Unverified zero-step Prodigy update")
         if labeling is not None:
             metrics["teacher_labeling"] = labeling
         if config["experiment"].get("r464_teacher_pair") or (config["experiment"].get("r50_a1_pair") or config["experiment"].get("r95_contact1")):
@@ -398,7 +409,7 @@ def _commit_ppo_rollout(
     boundary.validate_sufficiency(out)
     write_json(out / "coverage.json", factory.summary())
     print(
-        f"Rollout {state['rollouts']}: W/D/L={row['W']}/{row['D']}/{row['L']}; decisions={state['decisions']}; Adam={state['optimizer_steps']}; active={state['active_seconds']:.1f}s; {metrics['stop_reason']}",
+        f"Rollout {state['rollouts']}: W/D/L={row['W']}/{row['D']}/{row['L']}; decisions={state['decisions']}; optimizer_steps={state['optimizer_steps']}; active={state['active_seconds']:.1f}s; {metrics['stop_reason']}",
         flush=True,
     )
     due = any(

@@ -253,8 +253,12 @@ def train(
         if config["experiment"].get("r50_a1_pair") or config["experiment"].get("r95_contact1"):
             from civ5rl.protocols.ppo.r50_a1_pair import expected_lrs
 
-            if {group["name"]: group["lr"] for group in optimizer.param_groups} != expected_lrs(
-                    config["experiment"].get("r50_a1_arm")):
+            rates = expected_lrs(config["experiment"].get("r50_a1_arm"))
+            if config["experiment"].get("r95_arm") == "C":
+                rates = dict.fromkeys(rates, 1.)
+            elif config["experiment"].get("r95_arm") == "B":
+                rates = dict(rates, reply_head=2e-5)
+            if {group["name"]: group["lr"] for group in optimizer.param_groups} != rates:
                 raise ValueError("Restored autonomous R50 Adam learning rates differ")
             fields = ("next_episode",) if boundary.phase is Phase.COLLECT else ("next_episode", "pending_rollout")
             if any(state.get(key) != restored.get(key) for key in fields):
@@ -267,6 +271,7 @@ def train(
             "decisions",
             "optimizer_steps",
             "attempted_steps",
+            "zero_accepted_streak",
             "rejected_steps",
             "rollouts_collected",
             "rollouts_with_accepted_steps",

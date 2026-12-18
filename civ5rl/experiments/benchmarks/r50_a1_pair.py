@@ -52,7 +52,9 @@ def _trace(directory, config, *, sample=None):
             tokens, diagnostics = backend.backward_minibatch(minibatch, count, config["ppo"]["entropy_coefficient"])
             if model.variant_spec.action_units:
                 output_gradient = model.action_units.output.weight.grad
-            norm = torch.nn.utils.clip_grad_norm_(model.parameters(), config["ppo"]["max_gradient_norm"])
+            from civ5rl.engine.ppo.reply_risk import parameters
+
+            norm = torch.nn.utils.clip_grad_norm_(parameters(model), config["ppo"]["max_gradient_norm"])
             backend.read_backward(diagnostics, norm)
             optimizer.step()
             return tokens
@@ -76,6 +78,12 @@ def _trace(directory, config, *, sample=None):
                 window.stop()
             result = window.save()
             result.update(compilation_seconds=sum(b-a for a, b in compilation.intervals), tokens=count)
+        if config["experiment"].get("r95_arm") in ("B", "C"):
+            from civ5rl.experiments.benchmarks.reply_risk import technical
+
+            model.load_state_dict(saved["model"])
+            optimizer.load_state_dict(saved["optimizer"])
+            result["technical"] = technical(model, optimizer, backend, backward)
         if model.variant_spec.action_units:
             if output_gradient is None or not torch.isfinite(output_gradient).all() or not torch.count_nonzero(output_gradient):
                 raise ValueError("The A1 output projection has no finite nonzero gradient")

@@ -107,6 +107,10 @@ class TargetBCPPOAdapter(PPOAdapter):
 
     def observe(self, source):
         experiment = source.config.get("experiment", {})
+        if experiment.get("r95_reply_risk"):
+            if experiment.get("r95_arm"):
+                return super().observe(source)
+            return self._r50_pair(source, names=("A", "B", "C"))
         if experiment.get("r95_contact1"):
             return self._r50_pair(source, names=("control", "student"))
         if experiment.get("r50_a1_pair"):
@@ -186,11 +190,27 @@ class TargetBCPPOAdapter(PPOAdapter):
         observation = super().observe(child if child.config else source)
         observation.status = _status(source)
         observation.details["pair_stage"] = stage
+        states = {arm: artifact.read("state.json", {}) for arm, artifact in arms.items()}
         observation.details["r50_pair_arms" if names == R50_ARMS else "r95_pair_arms"] = {
-            arm: {"decisions": artifact.read("state.json", {}).get("decisions", 0),
+            arm: {"decisions": states[arm].get("decisions", 0),
                   "warm_eta": artifact.read("warm-eta.json", {})}
             for arm, artifact in arms.items()
         }
+        if names == ("A", "B", "C"):
+            target = source.config["experiment"]["decisions"]
+            arms_progress = observation.details["r95_pair_arms"]
+            for arm, entry in arms_progress.items():
+                entry["accepted_rollouts"] = states[arm].get("rollouts_with_accepted_steps", 0)
+                entry["stop_reason"] = states[arm].get("stop_reason")
+            pending = [
+                entry.get("warm_eta", {}).get("training_eta_seconds")
+                for entry in arms_progress.values()
+                if entry["decisions"] < target and not entry["stop_reason"]
+            ]
+            observation.details["training_eta_seconds"] = sum(pending) if None not in pending else None
+            observation.details["c_final_available"] = (
+                arms_progress["C"]["decisions"] >= target if arms_progress["C"]["stop_reason"] else None
+            )
         if stage not in ("shared", *names):
             observation.phase = stage
             observation.completed = sum(
@@ -200,7 +220,8 @@ class TargetBCPPOAdapter(PPOAdapter):
             observation.target = None if source.config["experiment"].get("r50_a1_pair_pilot") else (
                 len(names)*source.config["experiment"]["decisions"]
             )
-            observation.work_stopped = stage in ("pilot", "pair", "dev", "dev-memory", "open", "confirmation", "paired", "contact1", "dev_cp")
+            observation.work_stopped = stage in ("pilot", "pair", "dev", "dev-memory", "open", "confirmation",
+                                                 "paired", "contact1", "dev_cp", "main", "forecast")
         if stage == "shared" and names == R50_ARMS:
             state = source.read("state.json", {})
             extension = source.read("critic-budget.json", {})

@@ -47,6 +47,7 @@ class SequenceFeatures(NamedTuple):
 
     actions: torch.Tensor | None = None
     memory: torch.Tensor | None = None
+    cells: torch.Tensor | None = None
 
 
 def erased_enemy_history(frames, cells):
@@ -1017,7 +1018,7 @@ class Policy(nn.Module):
 
     def forward_sequences(
         self, batch, lengths, hidden=None, *, memory_only=False, compute_value=True,
-        spatial_runner=None, return_actions=False, return_memory=False, checkpoint_cells=True,
+        spatial_runner=None, return_actions=False, return_memory=False, return_cells=False, checkpoint_cells=True,
     ):
         if self.variant_spec.reset_army_each_decision or self.variant_spec.reset_army_each_half_turn:
             raise ValueError("Army reset variants require independent evaluation decisions")
@@ -1037,10 +1038,10 @@ class Policy(nn.Module):
         logits, value, *features = self.score_heads(batch, x, h, compute_value=compute_value, return_actions=return_actions)
         if hasattr(self, "action_readout"):
             logits = correct_logits(self, batch, x, context_embedding, h, logits)
-        if return_actions or return_memory:
+        if return_actions or return_memory or return_cells:
             return logits, value, last, SequenceFeatures(
                 actions=features[0] if return_actions else None,
-                memory=h if return_memory else None,
+                memory=h if return_memory else None, cells=x if return_cells else None,
             )
         return logits, value, last
 
