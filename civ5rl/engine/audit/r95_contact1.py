@@ -13,6 +13,7 @@ from civ5rl.engine.evaluation.session import evaluation_policy_identity
 from civ5rl.protocols.comparison.public_hypotheses import COMPACT_HALF, VERSION, streams
 from civ5rl.protocols.evaluation.repeated_panel import CHECKPOINT, ppo_recipe, sources, validate
 from civ5rl.protocols.ppo.r50_a1_pair import GROUP_LRS, VARIANTS, paired_panel
+from civ5rl.protocols.ppo.r95_contact1 import matched_contrasts
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import ROOT, file_sha256, read_json
 from civ5rl.provenance.jsonl import read_jsonl
@@ -137,13 +138,7 @@ def summary(out, config):
                                           evaluation_policy_identity(path), opponent=bot)
                     for name, path in paths.items() if label == "dev" or not name.endswith("_half")}
         n += sum(map(len, outcomes.values()))
-        contrasts = {"student-control": {"student": 1, "control": -1},
-                     "student-r95": {"student": 1, "r95": -1}, "control-r95": {"control": 1, "r95": -1}}
-        if label == "dev":
-            contrasts.update({"student_half-control_half": {"student_half": 1, "control_half": -1},
-                              "student_memory": {"student": 1, "student_half": -1},
-                              "control_memory": {"control": 1, "control_half": -1},
-                              "memory_difference": {"student": 1, "student_half": -1, "control": -1, "control_half": 1}})
+        contrasts = matched_contrasts(label)
         result = paired_panel(cases, outcomes, contrasts, contact_only=label == "contact1", strata=label != "contact1")
         for counts in result["counts"].values():
             counts["U"] = (counts["W"] + .4 * counts["D"]) / len(cases)
