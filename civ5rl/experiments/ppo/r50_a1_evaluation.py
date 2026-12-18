@@ -55,10 +55,10 @@ def _development_point(config, plan, out, path, reference, update):
             "h2h": evaluate_h2h(config, plan, out, path, reference, DEV), "update": update}
 
 
-def _evaluation_shadow(out, source, arm, mode):
+def _evaluation_shadow(out, source, arm, mode, *, architecture=None):
     path = out / "evaluation-policies" / f"{arm}-{mode}.pt"
     saved = torch.load(out / source, map_location="cpu", weights_only=False)
-    variant = str(protocol.VARIANTS[arm][mode])
+    variant = str(protocol.VARIANTS[architecture or arm][mode])
     padding = saved["config"]["performance"].get("spatial_cell_padding")
     if not path.exists():
         with atomic_output(path) as temporary:

@@ -32,6 +32,13 @@ def run(
     arm: str | None = None,
 ) -> None:
     out = Path(out)
+    if config["experiment"].get("r95_contact1"):
+        from civ5rl.experiments.ppo.r95_contact1 import run as run_pair
+
+        validate_profile(config)
+        if arm or max_updates is not None:
+            raise ValueError("R95 contact PPO uses a fixed arm schedule")
+        return run_pair(config, out, phase, device, runtime_path)
     if config["experiment"].get("r464_teacher_pair"):
         from civ5rl.experiments.ppo.r464_pair import run as run_pair
 

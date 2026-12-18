@@ -13,7 +13,7 @@ from civ5rl.provenance.common import ROOT, atomic_output, read_json
 from civ5sim.engine import digest
 
 
-def prepare(cfg, game, workers):
+def prepare(cfg, game, workers, *, world_dir=None):
     path = ROOT / cfg["target_manifest"]
     if path.exists():
         return
@@ -34,7 +34,7 @@ def prepare(cfg, game, workers):
     with ProcessPoolExecutor(max_workers=workers) as pool:
         while len(worlds) < cfg["world_count"]:
             n = min(workers, cfg["world_count"] - len(worlds))
-            tasks = [(str(game), str(path.parent / "worlds" / str(s)), "validation", s) for s in range(seed, seed+n)]
+            tasks = [(str(game), str((world_dir or path.parent / "worlds") / str(s)), "validation", s) for s in range(seed, seed+n)]
             seed += n
             for result in pool.map(prepare_world, tasks):
                 s = result["seed"]

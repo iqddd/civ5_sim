@@ -87,7 +87,7 @@ def check_continuation_kl(config):
 
 def require_stage2_budget(config):
     experiment = config["experiment"]
-    if experiment.get("r464_teacher_pair") or experiment.get("r50_a1_pair"):
+    if experiment.get("r464_teacher_pair") or experiment.get("r50_a1_pair") or experiment.get("r95_contact1"):
         return
     if experiment.get("fresh_c2_arm"):
         return  # The fresh-school runner pauses at its own R3 budget review.
@@ -281,6 +281,11 @@ def _validate_development_plan(config):
 
 def validate_profile(config):
     episode_equal, positive_draw, profile = _validate_policy_updates(config)
+    if config["experiment"].get("r95_contact1"):
+        expected = resolve_config(ROOT / "configs/rl-ppo-r95-contact1.json")
+        if config != expected:
+            raise ValueError("R95 contact PPO requires its registered root configuration")
+        return
     if config["experiment"].get("r464_teacher_pair"):
         from civ5rl.protocols.ppo.r464_pair import validate
 

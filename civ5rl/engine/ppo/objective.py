@@ -88,3 +88,12 @@ def objective(
         "clip_fraction": ((ratio - 1).abs() > clip_ratio).float().mean().detach(),
         "logp": logp.detach(),
     }
+
+
+def preference_loss(logits, pairs, logical_count):
+    """Sum a microbatch of raw logit preferences over all logical decisions."""
+    indices = pairs[:, :2].long()
+    delta = pairs[:, 2].float()
+    a, b = logits.float().gather(1, indices).unbind(1)
+    margin = delta.sign() * (b - a)
+    return (2 * delta.abs() * torch.nn.functional.softplus(-margin)).sum() / logical_count

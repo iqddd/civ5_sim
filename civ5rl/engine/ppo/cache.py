@@ -59,6 +59,9 @@ class RolloutCache(SequenceBuffer):
             episodes, gamma=gamma, gae_lambda=gae_lambda, episode_equal_weighting=episode_equal_weighting
         )
         self._prepare_behavior_distribution(episodes)
+        if "preferences" in episodes[0]:
+            pairs = np.concatenate([ep["preferences"] for ep in episodes])
+            self.labels["preferences"] = torch.from_numpy(pairs).to(self.labels["indices"].device)
         if "teacher_logp" in episodes[0]:
             rows = [r for ep in episodes for r in ep["teacher_logp"]]
             packed = np.zeros((len(self.action_counts), int(self.action_counts.max())), np.float32)

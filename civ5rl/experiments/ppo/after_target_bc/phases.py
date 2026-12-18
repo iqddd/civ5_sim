@@ -64,7 +64,7 @@ def _step_collect_phase(
     if trace_rates:
         behavior_policy_hash = policy_hash(policy.state_dict())
     experiment = config["experiment"]
-    autonomous_pair = experiment.get("r50_a1_pair")
+    autonomous_pair = experiment.get("r50_a1_pair") or experiment.get("r95_contact1")
     episodes, following, timing = session.collect(
         collector, monitor, deadline, number=state["rollouts"] + 1, phase_metrics=True,
         # A matched milestone uses the first complete, normal-sized rollout
@@ -227,6 +227,13 @@ def _step_ppo_phase(
             from civ5rl.experiments.ppo.shared_first_rollout import verify_first_inputs
 
             verify_first_inputs(session, episodes)
+        if config["experiment"].get("r95_arm") and state["rollouts"] == 1:
+            from civ5rl.experiments.ppo.r95_contact1 import check_inputs
+
+            check_inputs(session, episodes)
+
+            def after_replay(replay):
+                write_json(out / "first-behavior-replay.json", dict(replay))
         if config["experiment"].get("teacher"):
             from civ5rl.experiments.fresh_c2.teacher import attach_targets
 
@@ -278,6 +285,11 @@ def _step_ppo_phase(
                     state["rollouts"] == 1 or state["decisions"] >= config["experiment"]["decisions"]):
                 from civ5rl.experiments.fresh_c2.teacher import gradient_ratios
                 labeling["gradient_norms"] = gradient_ratios(episodes, config)
+        if config["experiment"].get("r95_arm") == "student":
+            from civ5rl.experiments.ppo.r95_labels import attach, measure
+
+            labeling = attach(session, episodes, monitor)
+            measure(session, episodes, labeling, "before")
         metrics, _ = run_optimization(
             session, cast("list[Episode]", episodes), monitor, deadline,
             decisions=state["decisions"], number=state["rollouts"], phased=True,
@@ -293,16 +305,18 @@ def _step_ppo_phase(
                 ),
             ),
         )
+        if config["experiment"].get("r95_arm") == "student":
+            measure(session, episodes, labeling, "after")
         if labeling is not None:
             metrics["teacher_labeling"] = labeling
-        if config["experiment"].get("r464_teacher_pair") or config["experiment"].get("r50_a1_pair"):
+        if config["experiment"].get("r464_teacher_pair") or (config["experiment"].get("r50_a1_pair") or config["experiment"].get("r95_contact1")):
             metrics["group_lrs"] = {g["name"]: g["lr"] for g in session.optimizer.param_groups}
         if trace_rates:
             metrics["group_lrs"] = {g["name"]: g["lr"] for g in session.optimizer.param_groups}
             metrics["adam_before"] = before
             metrics["adam_after"] = check_counters(session.optimizer, state, metrics["optimizer_steps"])
             metrics["updated_policy_hash"] = policy_hash(policy.state_dict())
-        if not config["experiment"].get("r50_a1_pair") or metrics["update_complete"]:
+        if not (config["experiment"].get("r50_a1_pair") or config["experiment"].get("r95_contact1")) or metrics["update_complete"]:
             record_optimization(state, metrics, config)
     elif not state["stop_reason"]:
         state["stop_reason"] = "active_time_limit"
@@ -322,7 +336,7 @@ def _commit_ppo_rollout(
     shuffle, identity, clock = session.shuffle, session.identity, session.clock
     monitor.record_cuda_memory(policy, "after_update_release")
     clock.sync()
-    if not config["experiment"].get("r50_a1_pair") and state["active_seconds"] >= clock.limit(config):
+    if not (config["experiment"].get("r50_a1_pair") or config["experiment"].get("r95_contact1")) and state["active_seconds"] >= clock.limit(config):
         state["stop_reason"] = state["stop_reason"] or "active_time_limit"
     elif state["decisions"] >= config["experiment"]["decisions"]:
         state["stop_reason"] = state["stop_reason"] or "decision_limit"
@@ -351,13 +365,13 @@ def _commit_ppo_rollout(
     cold = config["experiment"]["initial_value"] == "random"
     fixed_endpoint = cold or bool(config["experiment"].get("embedded_r3_gate") or config["experiment"].get("fresh_c2_arm")
                                  or config["experiment"].get("r464_teacher_pair")
-                                 or config["experiment"].get("r50_a1_pair"))
+                                 or (config["experiment"].get("r50_a1_pair") or config["experiment"].get("r95_contact1")))
     if fixed_endpoint:
         if config["experiment"].get("embedded_r3_gate") and state["rollouts"] == 3:
             state["gate_checkpoint"] = state["latest"]
         for point in config["experiment"]["milestones"]:
             if state["decisions"] >= point and (
-                    not config["experiment"].get("r50_a1_pair") or metrics.get("update_complete", False)):
+                    not (config["experiment"].get("r50_a1_pair") or config["experiment"].get("r95_contact1")) or metrics.get("update_complete", False)):
                 state.setdefault("milestone_checkpoints", {}).setdefault(str(point), state["latest"])
     fingerprint_value: str | None = None
 

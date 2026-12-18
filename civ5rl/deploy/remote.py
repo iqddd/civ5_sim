@@ -358,6 +358,14 @@ def stage_inputs(
         names.append(TEACHER["checkpoint"])
         if not experiment.get("r464_pair_pilot"):
             names.extend(experiment["r464_baseline"])
+    if experiment.get("r95_contact1"):
+        from civ5rl.protocols.evaluation.repeated_panel import PPO_MAP_INPUTS, PPO_MAP_SHA256, ppo_recipe, sources
+
+        files, _ = sources(root, ppo_recipe(root, cfg))
+        names.extend(files)
+        if _sha(root / PPO_MAP_INPUTS) != PPO_MAP_SHA256:
+            raise ValueError("Changed R95 world-generation inputs")
+        names.extend((experiment["frozen_reference"], PPO_MAP_INPUTS))
     if experiment.get("r50_a1_pair"):
         from civ5rl.protocols.ppo.r50_a1_pair import inputs
 

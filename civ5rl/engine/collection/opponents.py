@@ -161,7 +161,8 @@ class OpponentPool:
             else self.run_dir / reference_path
         )
         self.native_parent = reference_path == U0_CHECKPOINT
-        if self.native_parent and file_sha256(u0_path) != config["experiment"]["parent_sha256"]:
+        experiment = config.get("experiment", {})
+        if self.native_parent and file_sha256(u0_path) != experiment.get("frozen_reference_sha256", experiment["parent_sha256"]):
             raise ValueError("Frozen u0 hash differs from the native parent checkpoint")
         self.u0_policy = _build_collection_policy(
             u0_path, config, self.device, native_parent=self.native_parent,

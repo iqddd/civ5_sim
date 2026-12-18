@@ -107,6 +107,8 @@ class TargetBCPPOAdapter(PPOAdapter):
 
     def observe(self, source):
         experiment = source.config.get("experiment", {})
+        if experiment.get("r95_contact1"):
+            return self._r50_pair(source, names=("control", "student"))
         if experiment.get("r50_a1_pair"):
             return self._r50_pair(source)
         if experiment.get("r464_teacher_pair"):
@@ -177,29 +179,29 @@ class TargetBCPPOAdapter(PPOAdapter):
         )
         return observation
 
-    def _r50_pair(self, source):
+    def _r50_pair(self, source, names=R50_ARMS):
         stage = source.read("status.json", {}).get("stage") or "shared"
-        arms = {arm: ArtifactSource(source.directory / arm) for arm in R50_ARMS}
+        arms = {arm: ArtifactSource(source.directory / arm) for arm in names}
         child = arms.get(stage, source)
         observation = super().observe(child if child.config else source)
         observation.status = _status(source)
         observation.details["pair_stage"] = stage
-        observation.details["r50_pair_arms"] = {
+        observation.details["r50_pair_arms" if names == R50_ARMS else "r95_pair_arms"] = {
             arm: {"decisions": artifact.read("state.json", {}).get("decisions", 0),
                   "warm_eta": artifact.read("warm-eta.json", {})}
             for arm, artifact in arms.items()
         }
-        if stage not in ("shared", *R50_ARMS):
+        if stage not in ("shared", *names):
             observation.phase = stage
             observation.completed = sum(
                 rows[-1]["total_decisions"] if (rows := artifact.rows("updates.jsonl")) else 0
                 for artifact in arms.values()
             )
             observation.target = None if source.config["experiment"].get("r50_a1_pair_pilot") else (
-                len(R50_ARMS)*source.config["experiment"]["decisions"]
+                len(names)*source.config["experiment"]["decisions"]
             )
-            observation.work_stopped = stage in ("pilot", "pair", "dev", "dev-memory", "open", "confirmation")
-        if stage == "shared":
+            observation.work_stopped = stage in ("pilot", "pair", "dev", "dev-memory", "open", "confirmation", "paired", "contact1", "dev_cp")
+        if stage == "shared" and names == R50_ARMS:
             state = source.read("state.json", {})
             extension = source.read("critic-budget.json", {})
             observation.budgets["critic"] = {

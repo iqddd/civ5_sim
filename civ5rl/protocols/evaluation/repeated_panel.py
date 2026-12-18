@@ -10,6 +10,8 @@ from civ5sim.engine import digest
 
 KIND = "rl01.r95_repeated_search"
 CONTACT = "rl01.r95_contact1_search"
+PPO_MAP_INPUTS = "artifacts/preparations/fresh-c2-scouting/r95-contact1-map-inputs.7z"
+PPO_MAP_SHA256 = "14daec8f93d5c48d5451ccf09499b9e94251ec82d0e1e954ee32ec150a6799b3"
 CONTACT_TECH = "artifacts/preparations/r95-contact1-search-technical/manifest.json"
 CONTACT_HASH = {
     True: "9446c05140a1f84324367e307d046202a9925908eee554b53ac8f5db48c9a86c",
@@ -37,11 +39,14 @@ def _contact_sources(root, cfg, files, index):
     }
     if not cfg["technical"]:
         pins[CONTACT_TECH] = CONTACT_HASH[True]
+    previous_main = "artifacts/preparations/r95-contact1-search/manifest.json"
+    if cfg.get("ppo_panel"):
+        pins[previous_main] = CONTACT_HASH[False]
     for path, expected in pins.items():
         files[path] = file_sha256(root / path)
         if files[path] != expected:
             raise ValueError(f"Different R95 contact input {path}")
-        if path in old or path == CONTACT_TECH:
+        if path in old or path in (CONTACT_TECH, previous_main):
             prior = read_json(root / path)
             width = 16 if path in old else 4
             for i, world in enumerate(prior["worlds"]):
@@ -99,6 +104,8 @@ def validate(manifest, cfg, exclusions):
         width = 4
         count, first = (16, 68000) if cfg["technical"] else (1024, 65000)
         namespace = "r95_contact1_search_technical_v1" if cfg["technical"] else "r95_contact1_search_v1"
+        if cfg.get("ppo_panel") and not cfg["technical"]:
+            first, namespace = 72000, "r95_contact1_ppo_eval_v1"
         if cfg["seed"] != 20261103 or cfg["generator"] != COMPACT_HALF:
             raise ValueError("Wrong contact search seed or generator")
     if (cfg["world_count"] != count or len(manifest["worlds"]) != count or len(manifest["cases"]) != width * count
@@ -159,3 +166,9 @@ def inputs(root, cfg, *, preparing=False):
                 worlds=[w["seed"] for w in manifest["worlds"]], skips=manifest["skips"],
                 cases=[{k: c[k] for k in ("case_hash", "physical_hash", "layout_id", "parent_world",
                                           "placement", "learner_side")} for c in manifest["cases"]])
+
+
+def ppo_recipe(root, config):
+    return dict(read_json(root / "configs/rl-r95-contact1-search.json"), ppo_panel=True,
+                output=config["output"], first_seed=72000, namespace="r95_contact1_ppo_eval_v1",
+                target_manifest=config["output"] + "/panel/manifest.json")

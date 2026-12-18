@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import gc
 import random
 from dataclasses import dataclass
@@ -249,7 +250,7 @@ def train(
             fields = ("next_episode",) if boundary.phase is Phase.COLLECT else ("next_episode", "pending_rollout")
             if any(state.get(key) != restored.get(key) for key in fields):
                 raise ValueError("Restored R464 episode or rollout cursor differs")
-        if config["experiment"].get("r50_a1_pair"):
+        if config["experiment"].get("r50_a1_pair") or config["experiment"].get("r95_contact1"):
             from civ5rl.protocols.ppo.r50_a1_pair import expected_lrs
 
             if {group["name"]: group["lr"] for group in optimizer.param_groups} != expected_lrs(
@@ -292,6 +293,8 @@ def train(
         diagnostic = config["experiment"].get("diagnostic_training_only", False)
 
         def bounded_work_done():
+            if config["experiment"].get("r95_contact1") and max_updates is not None:
+                return session.phase is Phase.COLLECT and state["rollouts_with_accepted_steps"] >= max_updates
             return session.phase is Phase.COLLECT and TargetBcProgress.from_state(state).limit_reached(
                 max_updates, diagnostic=diagnostic or bool(config["experiment"].get("fresh_c2_arm")),
             )
@@ -302,7 +305,7 @@ def train(
 
         deferred_evaluation = cold or bool(config["experiment"].get("embedded_r3_gate") or config["experiment"].get("fresh_c2_arm")
                                            or config["experiment"].get("r464_teacher_pair")
-                                           or config["experiment"].get("r50_a1_pair"))
+                                           or config["experiment"].get("r50_a1_pair") or config["experiment"].get("r95_contact1"))
         if not diagnostic and not deferred_evaluation:
             _recover_due_evaluation(session)
         elif diagnostic and not cold:
@@ -342,11 +345,19 @@ def train(
                 opponent_pool.sync_archive(state.get("self_play_archive", []))
             collector_context = Collector(config, factory, device, out / "errors", opponent_pool=opponent_pool, **options)
         with (
+            ExitStack() as stack,
             collector_context as collector,
             ResourceMonitor(out / "telemetry") as monitor,
             monitor.capture_cuda_oom(policy),
         ):
-            autonomous_pair = config["experiment"].get("r50_a1_pair")
+            if config["experiment"].get("r95_arm") == "student":
+                from civ5rl.experiments.ppo.r95_labels import executor
+
+                from civ5rl.experiments.imitation.helpers import isolated_rng
+
+                with isolated_rng(session.shuffle):
+                    session.search_executor = stack.enter_context(executor(config))
+            autonomous_pair = config["experiment"].get("r50_a1_pair") or config["experiment"].get("r95_contact1")
             if autonomous_pair:
                 write_json(out / "status.json", {"status": "training"})
             first_rollout = state["rollouts"] + 1
@@ -377,6 +388,10 @@ def train(
                         verify_original_r1(session, episodes, monitor)
                     if not _step_critic_phase(session, episodes, monitor, deadline, critic_started):
                         return RolloutOutcome.PAUSED
+                if stop_before_ppo and config["experiment"].get("r95_contact1"):
+                    if not state["critic_complete"] or session.phase is not Phase.PPO:
+                        raise ValueError("R95 must enter PPO directly")
+                    return RolloutOutcome.PAUSED
                 if stop_before_ppo:
                     from civ5rl.experiments.ppo.shared_first_rollout import verify_shared_ppo
 
@@ -438,7 +453,7 @@ def train(
                 monitor.record_cuda_memory(policy, "after_evaluation")
             clock.progress()
     except BaseException:
-        if config["experiment"].get("r464_teacher_pair") or config["experiment"].get("r50_a1_pair"):
+        if config["experiment"].get("r464_teacher_pair") or config["experiment"].get("r50_a1_pair") or config["experiment"].get("r95_contact1"):
             # A failed publication must not make its in-memory frontier durable.
             clock.sync()
             committed = read_json(out / "state.json")

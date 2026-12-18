@@ -199,7 +199,10 @@ def initialize(config: dict[str, Any], out: Path) -> dict[str, Any]:
         anchor = out / U0_CHECKPOINT
         anchor.parent.mkdir(parents=True, exist_ok=True)
         with atomic_output(anchor) as temporary:
-            shutil.copyfile(parent, temporary)
+            reference = ROOT / experiment.get("frozen_reference", experiment["parent"])
+            if file_sha256(reference) != experiment.get("frozen_reference_sha256", experiment["parent_sha256"]):
+                raise ValueError("Frozen opponent checkpoint differs")
+            shutil.copyfile(reference, temporary)
     shuffle = random.Random(shuffle_seed)
     if fresh_c2_continuation(config):
         from civ5rl.experiments.imitation.helpers import assert_equal

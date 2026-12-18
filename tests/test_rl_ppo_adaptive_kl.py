@@ -63,7 +63,8 @@ def _run(path, *, mode=ADAPTIVE_KL, spikes=(), deadline_at=None, spike_value=0.0
                 return {}, None, None
 
             def extras(self, seconds):
-                return {}
+                # Logical attempts already exclude any recovery backward calls.
+                return {"preference_exposures": [i + 1 for i in range(len(published))]}
 
         class Budget:
             def expired(self):
@@ -107,6 +108,8 @@ def test_rejection_recovers_only_the_prefix_before_the_first_crossing():
     assert update["final_accepted_kl"] == 0.004
     assert update["full_kl_checks"] == len(checked) + 1
     assert update["replayed_optimizer_steps"] == 2
+    assert update["attempted_preferences"] == 10
+    assert update["accepted_preferences"] == 1
     assert update["objective_valid_tokens"] == 4
     assert [(row["step"], row["accepted"], step) for row, step in published] == [
         (1, True, 1), (2, False, 1), (3, False, 1), (4, False, 1),

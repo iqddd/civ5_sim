@@ -19,7 +19,7 @@ def _time(row):
     return datetime.fromisoformat(row["timestamp_utc"]).timestamp()
 
 
-def _plot(directory):
+def _plot(directory, *, teacher=False):
     telemetry = directory / "telemetry"
     events = read_jsonl(telemetry / "phases.jsonl")
     samples = read_jsonl(telemetry / "resources.jsonl")
@@ -32,9 +32,12 @@ def _plot(directory):
         ("VRAM, GiB", {"vram_used_bytes": "Used"}),
     )
     phases = {"collection": "#b2cced", "ppo": "#d8bee5"}
+    if teacher:
+        phases.update(dict.fromkeys(("teacher_prefix", "teacher_hypotheses", "teacher_branches", "teacher_readout"), "#8ec995"))
     with save_subplots(directory / "resources.png", 3, 1, figsize=(11, 6), sharex=True,
                        layout="constrained") as (figure, axes):
-        figure.suptitle(f"{directory.name.upper()} · PPO pilot · collection in blue, PPO in purple")
+        figure.suptitle(f"{directory.name.upper()} · collection in blue, PPO in purple"
+                        + (", teacher in green" if teacher else ""))
         for axis, (label, fields) in zip(axes, metrics, strict=True):
             for field, name in fields.items():
                 scale = 2**30 if field.endswith("_bytes") else 1

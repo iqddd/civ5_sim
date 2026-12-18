@@ -18,7 +18,7 @@ from civ5rl.engine.ppo.cache import RolloutCache
 from civ5rl.engine.ppo.auxiliary import AuxiliaryObjectives
 from civ5rl.engine.ppo.metrics import REPLAY_DIAGNOSTIC_KEYS, StepReplay
 from civ5rl.protocols.ppo.rules import ADAPTIVE_KL
-from civ5rl.engine.ppo.objective import move_target_sums, objective, teacher_sums
+from civ5rl.engine.ppo.objective import move_target_sums, objective, preference_loss, teacher_sums
 from civ5rl.engine.ppo.replay_plan import _part_free_count
 from civ5rl.engine.ppo.replay import (
     measure_replay,
@@ -145,6 +145,9 @@ class BatchedBackend:
         if self.move_target_weight:
             self.cache.add_move_groups(episodes)
             self.move_totals = torch.zeros(3, device=device)
+        self.preference_exposures = []
+        if config.get("experiment", {}).get("r95_arm") == "student" and "preferences" not in self.cache.labels:
+            raise ValueError("Student PPO requires frozen rollout preferences")
         self.teacher_weight = teacher.get("weight", 0)
         if self.teacher_weight:
             if "teacher_logp" not in self.cache.labels:
@@ -254,6 +257,11 @@ class BatchedBackend:
         )
         forward_options = auxiliary.forward_options(enemy_trace=self.auxiliary.trace_targets is not None)
         tokens = 0
+        if self._record_statistics and "preferences" in self.cache.labels:
+            self.preference_exposures.append(sum(
+                int((self.cache.episodes[i]["preferences"][start:stop, 2] != 0).sum())
+                for i, start, stop in minibatch
+            ))
         teacher_free = _part_free_count(self.cache, minibatch) if self.teacher_weight else 0
         accumulator = GradientAccumulator(
             self.policy.parameters(), coalesced=self.policy.coalesced_accumulation
@@ -288,6 +296,8 @@ class BatchedBackend:
             )
             valid_tokens = sum(lengths)
             scaled_loss = loss * (valid_tokens / count)
+            if "preferences" in labels:
+                scaled_loss = scaled_loss + preference_loss(logits, labels["preferences"], count)
             if teacher_free:
                 kl, sums = teacher_sums(logits, labels["teacher_logp"], batch["action_mask"])
                 if self.move_target_weight:
@@ -387,6 +397,8 @@ class BatchedBackend:
 
     def extras(self, optimizer_seconds):
         teacher_metrics = {}
+        if self.preference_exposures:
+            teacher_metrics["preference_exposures"] = self.preference_exposures
         if self.teacher_weight:
             kl, hq, hp, agreement, free = self.teacher_totals.tolist()
             teacher_metrics = dict(zip(("teacher_kl", "teacher_entropy", "student_entropy", "teacher_agreement"),

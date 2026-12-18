@@ -178,14 +178,15 @@ GRU_CONTRASTS = {
 }
 
 
-def paired_panel(cases, series, contrasts):
+def paired_panel(cases, series, contrasts, *, contact_only=False, strata=False):
     """Compute each contrast on shared cases and one cluster bootstrap per panel."""
     hashes = [case["case_hash"] for case in cases]
-    if len(hashes) != 512 or len(set(hashes)) != 512:
-        raise ValueError("Paired R50 panel must contain 512 unique cases")
+    parents, width = (1024, 4) if contact_only else (16, 32)
+    if len(hashes) != parents * width or len(set(hashes)) != parents * width:
+        raise ValueError("Paired panel case count or uniqueness differs")
     worlds, world = np.unique([c["parent_world"] for c in cases], return_inverse=True)
-    if len(worlds) != 16 or not np.all(np.bincount(world) == 32):
-        raise ValueError("Paired R50 panel must contain 16 balanced parent worlds")
+    if len(worlds) != parents or not np.all(np.bincount(world) == width):
+        raise ValueError("Paired panel parent worlds differ")
     draws = world_draws(len(worlds), seed=20261103)
     codes = {}
     counts = {}
@@ -200,6 +201,11 @@ def paired_panel(cases, series, contrasts):
              **{p: np.asarray([c["placement"] == p for c in cases]) for p in ("contact", "separated")},
              **{f"side_{s}": np.asarray([c["learner_side"] == s for c in cases]) for s in (0, 1)}}
     result = {}
+    if contact_only:
+        masks = {"all": masks["all"]}
+    elif strata:
+        masks.update({f"{placement}_side_{side}": masks[placement] & masks[f"side_{side}"]
+                      for placement in ("contact", "separated") for side in (0, 1)})
     for name, weights in contrasts.items():
         per_case = sum(weight * scores[codes[key]] for key, weight in weights.items())
         pair = tuple(weights.values()) in ((1, -1), (-1, 1))
@@ -208,7 +214,8 @@ def paired_panel(cases, series, contrasts):
             groupsums = np.zeros((len(worlds), 4))
             np.add.at(groupsums, world[mask], per_case[mask])
             n = np.bincount(world[mask], minlength=len(worlds))
-            sims = groupsums[draws].sum(1) / n[draws].sum(1)[:, None] * 100
+            sims = np.concatenate([groupsums[d].sum(1) / n[d].sum(1)[:, None] * 100
+                                   for d in np.array_split(draws, 20)])
             groups[label] = dict(cases=int(mask.sum()), delta_pp=(per_case[mask].mean(0)*100).tolist(),
                                  ci95_pp=np.quantile(sims, (0.025, 0.975), axis=0).T.tolist())
             if pair:

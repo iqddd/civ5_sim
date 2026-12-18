@@ -145,6 +145,14 @@ def update(
         valid_tokens_per_minibatch=token_count,
         update_complete=stop_reason != "active_time_limit",
     )
+    if "preference_exposures" in summary:
+        exposures = summary["preference_exposures"]
+        for step, count in zip(metrics.step_records, exposures, strict=True):
+            step["preference_exposures"] = count
+        summary["attempted_preferences"] = sum(exposures)
+        summary["accepted_preferences"] = sum(
+            step["preference_exposures"] for step in metrics.step_records if step["accepted"]
+        )
     if controlled:
         summary["full_kl_checks"] = metrics.full_kl_checks
     if options.get("kl_measurement") == ADAPTIVE_KL:

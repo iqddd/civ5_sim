@@ -23,7 +23,7 @@ from civ5rl.provenance.jsonl import read_jsonl
 TECHNICAL = "r50_a1_pilot"
 
 
-def _trace(directory, config):
+def _trace(directory, config, *, sample=None):
     output = directory / "pilot-trace.json"
     if output.exists():
         return read_json(output)
@@ -31,7 +31,7 @@ def _trace(directory, config):
     # R3 was collected with the previous checkpoint, before its own PPO.
     checkpoint = directory / f"checkpoints/update-{state['rollouts']-1:04}.pt"
     saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
-    episodes = load_rollout(directory / "rollouts/latest.pt")[:8]
+    episodes = sample if sample is not None else load_rollout(directory / "rollouts/latest.pt")[:8]
     with isolated_rng(random.Random(0)):
         model = make_policy(config, "cuda")
         model.load_state_dict(saved["model"])
