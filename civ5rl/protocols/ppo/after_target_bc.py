@@ -282,9 +282,10 @@ def _validate_development_plan(config):
 def validate_profile(config):
     episode_equal, positive_draw, profile = _validate_policy_updates(config)
     if config["experiment"].get("r95_contact1"):
-        expected = resolve_config(ROOT / "configs/rl-ppo-r95-contact1.json")
-        if config != expected:
-            raise ValueError("R95 contact PPO requires its registered root configuration")
+        # Collectors receive arm-specific and runtime-adjusted configurations.
+        # The registered design is checked at the CLI and pair entrypoints.
+        if config["experiment"].get("r95_arm") not in (None, "control", "student"):
+            raise ValueError("Unknown R95 contact PPO arm")
         return
     if config["experiment"].get("r464_teacher_pair"):
         from civ5rl.protocols.ppo.r464_pair import validate
@@ -305,9 +306,15 @@ def validate_profile(config):
         compute_time_budget_check(config)
 
 
+def validate_root(config):
+    validate_profile(config)
+    if config["experiment"].get("r95_contact1") and config != resolve_config(ROOT / "configs/rl-ppo-r95-contact1.json"):
+        raise ValueError("R95 contact PPO requires its registered root configuration")
+
+
 def load_config(path):
     config = resolve_config(path)
-    validate_profile(config)
+    validate_root(config)
     return config
 
 
