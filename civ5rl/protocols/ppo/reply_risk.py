@@ -96,34 +96,76 @@ def training_stats(rows, samples, arm):
                 prodigy=groups)
 
 
-def forecast_stats(worlds, frequency):
-    modes = ("carry", "half", "every", "constant")
-    diff = ("half-carry", "every-half", "every-carry")
-    draws = world_draws(len(worlds))
+def _aligned_case(case, prior):
+    for key in ("case_hash", "replay_sha256", "decisions"):
+        if case[key] != prior[key]:
+            raise ValueError(f"Different forecast {key}")
+    for now, old in zip(case["turns"], prior["turns"], strict=True):
+        if (any(now[k] != old[k] for k in ("t", "hidden", "forced", "first", "first_half"))
+                or [u[:2] for u in now["units"]] != [u[:2] for u in old["units"]]):
+            raise ValueError("Different forecast turn, unit ID or damage label")
+
+
+def _errors(row, baseline):
+    units = np.asarray(row["units"])
+    labels = units[:, 1:2]
+    if (units.shape[1] != 5 or not np.isfinite(units).all() or not np.isin(labels, [0, 1]).all()
+            or len(set(units[:, 0])) != len(units)):
+        raise ValueError("Invalid shared replay labels or logits")
+    logits = np.column_stack((units[:, 2:], np.full(len(labels), baseline)))
+    if ((row["first_half"] and not np.allclose(logits[:, 0], logits[:, 1], atol=2e-5))
+            or (row["first"] and not np.allclose(logits[:, 1], logits[:, 2], atol=2e-5))):
+        raise ValueError("GRU reset identity failed")
+    residual = 1/(1+np.exp(-logits)) - labels
+    brier = (residual**2).mean(0)
+    bce = (np.logaddexp(0, logits) - labels*logits).mean(0)
+    mean = residual.mean(0)
+    centered = ((residual-mean)**2).mean(0)
+    if not np.allclose(brier, mean**2 + centered, atol=1e-12, rtol=0):
+        raise ValueError("Within-turn Brier components do not sum to Brier")
+    return labels, np.stack((brier, bce, mean**2, centered))
+
+
+def _memory(errors):
+    return np.column_stack((errors, errors[:, [1, 2, 2]]-errors[:, [0, 1, 0]]))
+
+
+def forecast_stats(worlds, frequency, *, prior=None, prior_frequency=None, seed=20261103):
+    keys = ("carry", "half", "every", "constant", "half-carry", "every-half", "every-carry")
+    draws = world_draws(len(worlds), seed=seed)
     baseline = np.log(frequency/(1-frequency))
-    records = []
-    for world, cases in enumerate(worlds):
-        for case in cases:
-            seen = set()
-            for row in case["turns"]:
-                units = np.asarray(row["units"])
-                labels = units[:, 1:2]
-                key = row["t"]
-                if (key in seen or not 0 <= key < case["decisions"] or not np.isin(labels, [0, 1]).all()
-                        or len(set(units[:, 0])) != len(units)):
-                    raise ValueError("Invalid shared replay labels")
-                seen.add(key)
-                logits = np.column_stack((units[:, 2:], np.full(len(labels), baseline)))
-                if ((row["first_half"] and not np.allclose(logits[:, 0], logits[:, 1], atol=2e-5))
-                        or (row["first"] and not np.allclose(logits[:, 1], logits[:, 2], atol=2e-5))):
-                    raise ValueError("GRU reset identity failed")
-                brier = (1/(1+np.exp(-logits)) - labels)**2
-                bce = np.logaddexp(0, logits) - labels*logits
-                records.append([world, row["hidden"], row["forced"], labels.mean(), len(labels),
-                                labels.sum(), *brier.mean(0), *bce.mean(0)])
     result = {"training_frequency": frequency, "decisions": sum(c["decisions"] for w in worlds for c in w)}
+    if prior is not None:
+        if len(worlds) != len(prior):
+            raise ValueError("Different forecast world coverage")
+        prior_baseline = np.log(prior_frequency/(1-prior_frequency))
+        result.update(old_training_frequency=prior_frequency, bootstrap_seed=seed)
+        keys += tuple(prefix+k for prefix in ("old/", "new-minus-old/") for k in keys)
+    records, errors = [], []
+    for world, cases in enumerate(worlds):
+        if prior is not None and len(cases) != len(prior[world]):
+            raise ValueError("Different forecast case coverage")
+        for i, case in enumerate(cases):
+            if prior is not None:
+                old = prior[world][i]
+                _aligned_case(case, old)
+            seen = set()
+            for j, row in enumerate(case["turns"]):
+                key = row["t"]
+                if key in seen or not 0 <= key < case["decisions"]:
+                    raise ValueError("Invalid shared replay turn")
+                seen.add(key)
+                labels, scores = _errors(row, baseline)
+                if prior is not None:
+                    _, old_scores = _errors(old["turns"][j], prior_baseline)
+                    scores = np.column_stack((scores, old_scores))
+                records.append([world, row["hidden"], row["forced"], labels.mean(), len(labels), labels.sum()])
+                errors.append(scores)
     data = np.asarray(records)
-    for name, rows in (("all", data), ("hidden", data[data[:, 1] == 1])):
+    scores = np.asarray(errors)
+    for name in ("all", "hidden"):
+        mask = np.ones(len(data), dtype=bool) if name == "all" else data[:, 1] == 1
+        rows = data[mask]
         summary = dict(turns=len(rows), units=int(rows[:, 4].sum()))
         result[name] = summary
         if not len(rows):
@@ -132,17 +174,19 @@ def forecast_stats(worlds, frequency):
                        positive_unit_fraction=float(rows[:, 5].sum()/summary["units"]))
         world = rows[:, 0].astype(int)
         n = np.bincount(world, minlength=len(worlds))
-        for metric, start in (("brier", 6), ("bce", 10)):
-            errors = rows[:, start:start+4]
-            deltas = errors[:, [1, 2, 2]]-errors[:, [0, 1, 0]]
-            values = np.column_stack((errors, deltas))
+        denom = n[draws].sum(1)
+        metrics = ("brier", "bce", "squared_mean_error", "centered_error") if prior is not None else ("brier", "bce")
+        for index, metric in enumerate(metrics):
+            values = _memory(scores[mask, index, :4])
+            if prior is not None:
+                previous = _memory(scores[mask, index, 4:])
+                values = np.column_stack((values, previous, values-previous))
             total = np.zeros((len(worlds), values.shape[1]))
             np.add.at(total, world, values)
-            denom = n[draws].sum(1)
             sims = np.stack([col[draws].sum(1)[denom > 0]/denom[denom > 0] for col in total.T])
-            if not np.allclose(sims[-1], sims[-2]+sims[-3], atol=1e-12):
+            if not np.allclose(sims[6::7], sims[5::7]+sims[4::7], atol=1e-12):
                 raise ValueError("Memory contrast algebra failed")
             summary[metric] = {key: dict(mean=float(values[:, j].mean()),
                                         ci95=np.quantile(sims[j], [.025, .975]).tolist())
-                               for j, key in enumerate((*modes, *diff))}
+                               for j, key in enumerate(keys)}
     return result

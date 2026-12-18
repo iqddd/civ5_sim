@@ -21,7 +21,14 @@ from civ5rl.experiments.ppo.after_target_bc.initialization import initialize
 from civ5rl.experiments.ppo.after_target_bc.training import train
 from civ5rl.experiments.ppo.r50_a1_evaluation import _seal
 from civ5rl.experiments.ppo.shared_first_rollout import _clone_file, ppo_inputs
-from civ5rl.protocols.evaluation.repeated_panel import PPO_MAP_INPUTS, PPO_MAP_SHA256, ppo_recipe, sources, validate
+from civ5rl.protocols.evaluation.repeated_panel import (
+    PPO_MAP_INPUTS,
+    PPO_MAP_SHA256,
+    ppo_recipe,
+    sources,
+    validate,
+)
+from civ5rl.protocols.ppo import reply_design
 from civ5rl.provenance import checkpoint
 from civ5rl.provenance.common import ROOT, atomic_output, file_sha256, read_json, write_json
 from civ5rl.provenance.execution import execution_session
@@ -50,15 +57,20 @@ def _panel(config, out):
     path = ROOT / cfg["target_manifest"]
     if path.resolve() != (out / "panel/manifest.json").resolve():
         raise ValueError("Use the registered R95 output directory")
+    pins = out / "panel-inputs.json"
+    if (out / "run.json").exists():
+        if not path.is_file() or not pins.is_file():
+            raise ValueError("Frozen evaluation panel or input hashes missing on resume")
+        if read_json(pins)["sha256"] != file_sha256(path):
+            raise ValueError("Frozen evaluation panel changed on resume")
+    reply_design.replication_inputs(ROOT, config["experiment"])
     if not path.exists():
-        if (out / "run.json").exists():
-            raise ValueError("Frozen evaluation panel missing on resume")
         write_json(out / "status.json", {"status": "preparing", "stage": "panel"})
         prepare(cfg, _game(), int(os.environ.get("R95_WORKERS", automatic_evaluation_workers())),
                 world_dir=ROOT / ".tmp/r95-contact1-ppo-worlds")
     files, index = sources(ROOT, cfg)
     validate(read_json(path), cfg, index)
-    _seal(out / "panel-inputs.json", dict(files=files, sha256=file_sha256(path)))
+    _seal(pins, dict(files=files, sha256=file_sha256(path)))
 
 
 def _saved(path):
@@ -214,15 +226,14 @@ def run(config, out, phase, device, runtime_path):
         parent = _saved(ROOT / config["experiment"]["parent"])
         for key in ("model", "optimizer"):
             assert_equal(shared[key], parent[key])
-        names = ("A", "B", "C") if risk else ("control", "student")
+        names = reply_design.arms(config["experiment"])
         arms = {name: _fork(out, config, plan, name, shared) for name in names}
         shuffle = random.Random()
         shuffle.setstate(shared["shuffle_rng"])
         _seal(out / "first-pair-parity.json", dict(inputs=_inputs(load_rollout(out / "rollouts/first.pt"), config, shuffle),
               rollout_sha256=file_sha256(out / "rollouts/first.pt"), checkpoint_sha256=file_sha256(out / state["latest"]),
               arms={name: file_sha256(directory / "checkpoints/shared.pt") for name, (_, directory) in arms.items()}))
-        schedule = (("A", 3), ("B", 3), ("C", None), ("B", None), ("A", None)) if risk else (
-            ("control", 3), ("student", None), ("control", None))
+        schedule = reply_design.schedule(names)
         for name, limit in schedule:
             terminal = ("decision_limit", "no_accepted_updates") if name == "C" else ("decision_limit",)
             arm, directory = arms[name]

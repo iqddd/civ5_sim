@@ -1,6 +1,7 @@
 """Autonomous R50 pair recipe, sealed inputs, and paired selection rules."""
 
 import math
+
 import numpy as np
 
 from civ5rl.core.env import SYMMETRIC_DRAW_REWARD
@@ -10,7 +11,6 @@ from civ5rl.protocols.evaluation.comparison_stats import world_draws
 from civ5rl.protocols.ppo.opponents import self_play_config
 from civ5rl.protocols.ppo.rules import ADAPTIVE_KL
 from civ5rl.provenance.common import file_sha256, read_json
-
 
 ARMS = ("base", "a1")
 MI = 2**20
@@ -178,7 +178,8 @@ GRU_CONTRASTS = {
 }
 
 
-def paired_panel(cases, series, contrasts, *, contact_only=False, strata=False, balanced_2048=False):
+def paired_panel(cases, series, contrasts, *, contact_only=False, strata=False, balanced_2048=False,
+                 bootstrap_seed=20261103, paired_draws=None):
     """Compute each contrast on shared cases and one cluster bootstrap per panel."""
     hashes = [case["case_hash"] for case in cases]
     parents, width = (128, 16) if balanced_2048 else (1024, 4) if contact_only else (16, 32)
@@ -187,7 +188,7 @@ def paired_panel(cases, series, contrasts, *, contact_only=False, strata=False, 
     worlds, world = np.unique([c["parent_world"] for c in cases], return_inverse=True)
     if len(worlds) != parents or not np.all(np.bincount(world) == width):
         raise ValueError("Paired panel parent worlds differ")
-    draws = world_draws(len(worlds), seed=20261103)
+    draws = world_draws(len(worlds), seed=bootstrap_seed)
     codes = {}
     counts = {}
     for name, results in series.items():
@@ -206,6 +207,11 @@ def paired_panel(cases, series, contrasts, *, contact_only=False, strata=False, 
     elif strata:
         masks.update({f"{placement}_side_{side}": masks[placement] & masks[f"side_{side}"]
                       for placement in ("contact", "separated") for side in (0, 1)})
+    if paired_draws is not None:
+        masks["rest"] = ~masks["contact_side_1"]
+        # Integer frequencies avoid materializing a samples × worlds × metrics array per contrast.
+        frequency = np.zeros(draws.shape, dtype=np.int64)
+        np.add.at(frequency, (np.arange(len(draws))[:, None], draws), 1)
     for name, weights in contrasts.items():
         per_case = sum(weight * scores[codes[key]] for key, weight in weights.items())
         pair = tuple(weights.values()) in ((1, -1), (-1, 1))
@@ -214,8 +220,13 @@ def paired_panel(cases, series, contrasts, *, contact_only=False, strata=False, 
             groupsums = np.zeros((len(worlds), 4))
             np.add.at(groupsums, world[mask], per_case[mask])
             n = np.bincount(world[mask], minlength=len(worlds))
-            sims = np.concatenate([groupsums[d].sum(1) / n[d].sum(1)[:, None] * 100
-                                   for d in np.array_split(draws, 20)])
+            if paired_draws is None:
+                sims = np.concatenate([groupsums[d].sum(1) / n[d].sum(1)[:, None] * 100
+                                       for d in np.array_split(draws, 20)])
+            else:
+                totals = np.einsum("ij,jk->ik", frequency, groupsums)
+                sims = totals / (frequency @ n)[:, None] * 100
+                paired_draws.setdefault(name, {})[label] = sims
             groups[label] = dict(cases=int(mask.sum()), delta_pp=(per_case[mask].mean(0)*100).tolist(),
                                  ci95_pp=np.quantile(sims, (0.025, 0.975), axis=0).T.tolist())
             if pair:

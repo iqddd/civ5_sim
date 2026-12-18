@@ -45,6 +45,9 @@ def _contact_sources(root, cfg, files, index):
     previous_ppo = "artifacts/rl/ppo-r95-contact1/panel/manifest.json"
     if cfg.get("reply_risk"):
         pins[previous_ppo] = "c86abdb5816301900ccfad721a5b75c8d7342189f558218c3aee1e8ada899c51"
+    if pin := cfg.get("previous_reply_panel"):
+        old[pin["path"]] = pin["sha256"]
+        pins[pin["path"]] = pin["sha256"]
     for path, expected in pins.items():
         files[path] = file_sha256(root / path)
         if files[path] != expected:
@@ -105,6 +108,8 @@ def validate(manifest, cfg, exclusions):
     width = 16
     if cfg.get("reply_risk"):
         first, namespace = 74000, "r95_reply_risk_eval_v1"
+    if cfg.get("previous_reply_panel"):
+        first, namespace = 76000, "r95_reply_risk_seed2_eval_v1"
     if contact:
         width = 4
         count, first = (16, 68000) if cfg["technical"] else (1024, 65000)
@@ -175,9 +180,12 @@ def inputs(root, cfg, *, preparing=False):
 
 def ppo_recipe(root, config):
     if config["experiment"].get("r95_reply_risk"):
-        return dict(read_json(root / "configs/rl-r95-repeated-search.json"), ppo_panel=True,
+        recipe = dict(read_json(root / "configs/rl-r95-repeated-search.json"), ppo_panel=True,
                     reply_risk=True, output=config["output"], first_seed=74000, namespace="r95_reply_risk_eval_v1",
                     target_manifest=config["output"] + "/panel/manifest.json")
+        if source := config["experiment"].get("reply_replication"):
+            recipe.update(previous_reply_panel=source["panel"], first_seed=76000, namespace="r95_reply_risk_seed2_eval_v1")
+        return recipe
     return dict(read_json(root / "configs/rl-r95-contact1-search.json"), ppo_panel=True,
                 output=config["output"], first_seed=72000, namespace="r95_contact1_ppo_eval_v1",
                 target_manifest=config["output"] + "/panel/manifest.json")

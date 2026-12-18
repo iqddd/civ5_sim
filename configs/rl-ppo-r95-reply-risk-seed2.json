@@ -1,0 +1,42 @@
+{
+  "base_config": "configs/rl-ppo-r95-reply-risk.json",
+  "seed": 20261220,
+  "output": "artifacts/rl/ppo-r95-reply-risk-seed2",
+  "experiment": {
+    "bootstrap_seed": 20261104,
+    "start_episode": 126495,
+    "training_namespace": "r95_reply_risk_seed2_v1_training",
+    "shuffle_namespace": "r95_reply_risk_seed2_v1_shuffle",
+    "torch_namespace": "r95_reply_risk_seed2_v1_torch",
+    "episode_id_source": {
+      "state": "artifacts/rl/ppo-r95-reply-risk/C/state.json",
+      "run": "artifacts/rl/ppo-r95-reply-risk/C/run.json",
+      "state_sha256": "4c362aaaede2bda47d12e6e9240e04ae65646007f938e9038d0cb0871803c1d2",
+      "run_sha256": "46726906a715b30af155128bda40961217a159fe0dbbe67d1f32e0c69e904ace"
+    },
+    "training_sequence_start": 126495,
+    "training_seed": 20261220,
+    "reply_replication": {
+      "panel": {
+        "path": "artifacts/rl/ppo-r95-reply-risk/panel/manifest.json",
+        "sha256": "a9ad639670c8a69f64054320bd0575f2f991e3b4eec4e5ffaf010dadb68ca0b0"
+      },
+      "A": {
+        "path": "artifacts/rl/ppo-r95-reply-risk/A/checkpoints/update-0046.pt",
+        "sha256": "ec99eb03ad9d03efdbbaef7ea43b39f196f7a06c49f9cec28c717698a60af890"
+      },
+      "B": {
+        "path": "artifacts/rl/ppo-r95-reply-risk/B/checkpoints/update-0047.pt",
+        "sha256": "e83b58892fe7fcdb3e1bb5f49004effab0ed0811ab4496ee865b1bc024abfd92"
+      },
+      "history": {
+        "path": "artifacts/rl/ppo-r95-reply-risk-seed2-inputs/history.json",
+        "sha256": "dc026dfca3a9a7e96db97fd9c9de431cacb58a3b4dc050100b4389650c2f2ce0"
+      },
+      "training_frequency": 0.12834662184675386
+    }
+  },
+  "self_play": {
+    "namespace": "r95_reply_risk_seed2_v1_opponent"
+  }
+}

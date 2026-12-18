@@ -1,4 +1,4 @@
-"""Evaluate the fixed R95 triplet and export C averages from independent checkpoint copies."""
+"""Evaluate fixed R95 endpoints and export C averages from independent checkpoint copies."""
 
 import torch
 
@@ -11,6 +11,7 @@ from civ5rl.experiments.ppo.r50_a1_evaluation import _evaluation_shadow, _relati
 from civ5rl.experiments.ppo.r95_evaluation import _case
 from civ5rl.experiments.ppo.reply_forecast import forecast
 from civ5rl.protocols.evaluation.three_opponents import bot_run
+from civ5rl.protocols.ppo import reply_design
 from civ5rl.provenance.common import ROOT, atomic_output, file_sha256, read_json, write_json
 
 
@@ -38,7 +39,10 @@ def export_average(path, source):
 def endpoints(config, out):
     finals = {"R95": _relative(ROOT / config["experiment"]["parent"], out)}
     mid, working = {}, {}
-    for arm in "ABC":
+    experiment = config["experiment"]
+    replication = experiment.get("reply_replication")
+    parent = finals.pop("R95") if replication else None
+    for arm in reply_design.arms(experiment):
         state = read_json(out/arm/"state.json")
         if state["stop_reason"] != "decision_limit" and not (
                 arm == "C" and state["stop_reason"] == "no_accepted_updates" and state["zero_accepted_streak"] == 3):
@@ -60,7 +64,11 @@ def endpoints(config, out):
                 finals[name] = path
     resets = {name+"_"+mode: _evaluation_shadow(out, path, name, mode, architecture="base")
               for name, path in finals.items() for mode in ("half", "every")}
-    return dict(main={**finals, **working}, dev={**finals, **resets, **mid}, dev_cp=finals)
+    panels = dict(main={**finals, **working}, dev={**finals, **resets, **mid}, dev_cp=finals)
+    if replication:
+        prior = {"old_"+arm: _relative(ROOT / replication[arm]["path"], out) for arm in ("A", "B")}
+        panels.update(main={"R95": parent, **prior, **finals}, old=finals)
+    return panels
 
 
 def evaluate(config, out, plan):
@@ -74,12 +82,14 @@ def evaluate(config, out, plan):
     paths = _seal(out/"endpoints.json", endpoints(config, out))
     _seal(out/"policy-sha256.json", {p: file_sha256(out/p) for group in paths.values() for p in group.values()})
     plan = dict(plan, main=read_json(out/"panel/manifest.json")["cases"])
+    if source := config["experiment"].get("reply_replication"):
+        plan["old"] = read_json(ROOT / source["panel"]["path"])["cases"]
     updates = read_json(out/"A/state.json")["updates"]
     series = {}
     with ResourceMonitor(out/"evaluation-telemetry") as monitor:
         for panel, group in paths.items():
             series[panel] = {}
-            purpose = "main" if panel == "main" else "development_512"
+            purpose = reply_design.purpose(panel)
             opponent = "cp" if panel == "dev_cp" else "cpv2.06"
             for name, path in group.items():
                 if pause_due(out, "update", updates):
@@ -92,7 +102,8 @@ def evaluate(config, out, plan):
         _seal(out/"series.json", series)
         write_json(out/"status.json", dict(status="evaluating", stage="forecast"))
         monitor.mark("forecast")
-        if not forecast(out, out/paths["main"]["B"], plan["main"], series["main"]["R95"], updates):
+        heads = {k: out/v for k, v in paths["main"].items() if k in ("B", "old_B")}
+        if not forecast(out, heads, plan["main"], series["main"]["R95"], updates):
             write_json(out/"status.json", dict(status="paused", stage="forecast"))
             return
     _seal(out/"summary.json", summary(out, config))

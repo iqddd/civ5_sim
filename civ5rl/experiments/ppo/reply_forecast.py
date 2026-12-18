@@ -9,11 +9,11 @@ import torch
 from civ5rl.core.model import batch_inputs
 from civ5rl.engine.analysis.policy import load_policy
 from civ5rl.engine.evaluation.reply_history import history
-from civ5rl.engine.evaluation.runtime import evaluation_precision, automatic_evaluation_workers
+from civ5rl.engine.evaluation.runtime import automatic_evaluation_workers, evaluation_precision
 from civ5rl.engine.ppo.reply_risk import ReplyHead
 from civ5rl.engine.runtime.control import pause_due
 from civ5rl.experiments.ppo.r50_a1_evaluation import _seal
-from civ5rl.provenance.common import read_json, file_sha256
+from civ5rl.provenance.common import file_sha256, read_json
 
 
 @torch.inference_mode()
@@ -63,12 +63,18 @@ def predict(model, head, item, device):
     return dict(case_hash=key, replay_sha256=sha, decisions=len(frames), turns=rows)
 
 
-def forecast(out, path, cases, directory, updates):
+def _load(path):
     model, _ = load_policy(path, "cuda")
     head = ReplyHead()
     head.load_state_dict(torch.load(path, weights_only=False, map_location="cpu")["optimizer"]["reply_head"])
     head.cuda().eval()
-    checkpoint = file_sha256(path)
+    return model, head
+
+
+def forecast(out, heads, cases, directory, updates):
+    models = {k: _load(path) for k, path in heads.items()}
+    hashes = {k: file_sha256(path) for k, path in heads.items()}
+    checkpoint = hashes if len(heads) > 1 else hashes["B"]
     # Bound in-flight encoded histories and make progress resumable by world.
     workers = min(12, automatic_evaluation_workers())
     with evaluation_precision(), ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
@@ -80,10 +86,17 @@ def forecast(out, path, cases, directory, updates):
             if target.is_file() and read_json(target)["checkpoint"] == checkpoint:
                 continue
             paths = [out/directory/f"case-{c['case_id']:03}-side-{c['learner_side']}" for c in cases[i:i+16]]
-            rows = [predict(model, head, item, "cuda") for item in pool.map(history, paths)]
+            predictions = {k: [] for k in models}
+            for item in pool.map(history, paths):
+                for name, (model, head) in models.items():
+                    predictions[name].append(predict(model, head, item, "cuda"))
+            rows = predictions["B"]
             if [r["case_hash"] for r in rows] != [c["case_hash"] for c in cases[i:i+16]]:
                 raise ValueError("Parent replay order changed")
-            _seal(target, dict(checkpoint=checkpoint, cases=rows))
+            data = dict(checkpoint=checkpoint, cases=rows)
+            if "old_B" in predictions:
+                data["old_cases"] = predictions["old_B"]
+            _seal(target, data)
             if i % 128 == 0:
                 print(f"Forecast {i+16}/{len(cases)}", flush=True)
     return True

@@ -8,7 +8,7 @@ from civ5rl.core.env import POSITIVE_DRAW_PROFILES, SIDE1_DRAW_REWARDS, SYMMETRI
 from civ5rl.core.preview import model_extension
 from civ5rl.core.variants import variant_spec
 from civ5rl.protocols.evaluation import three_opponents
-from civ5rl.protocols.ppo import public_frame
+from civ5rl.protocols.ppo import public_frame, reply_design
 from civ5rl.protocols.ppo.budget import compute_time_budget_check, stage2_timing_profile
 from civ5rl.protocols.ppo.rules import ADAPTIVE_KL, GROUP_ORDER, fresh_c2_continuation
 from civ5rl.protocols.ppo.validation import validate_bounded_training
@@ -284,7 +284,7 @@ def validate_profile(config):
     if config["experiment"].get("r95_contact1"):
         # Collectors receive arm-specific and runtime-adjusted configurations.
         # The registered design is checked at the CLI and pair entrypoints.
-        allowed = ("A", "B", "C") if config["experiment"].get("r95_reply_risk") else ("control", "student")
+        allowed = reply_design.arms(config["experiment"])
         if config["experiment"].get("r95_arm") not in (None, *allowed):
             raise ValueError("Unknown R95 contact PPO arm")
         return
@@ -309,7 +309,7 @@ def validate_profile(config):
 
 def validate_root(config):
     validate_profile(config)
-    study = "reply-risk" if config["experiment"].get("r95_reply_risk") else "contact1"
+    study = reply_design.study(config["experiment"])
     if config["experiment"].get("r95_contact1") and config != resolve_config(ROOT / f"configs/rl-ppo-r95-{study}.json"):
         raise ValueError("R95 contact PPO requires its registered root configuration")
 

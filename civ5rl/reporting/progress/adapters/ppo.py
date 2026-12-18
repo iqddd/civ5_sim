@@ -1,10 +1,12 @@
 """Progress models for PPO run families."""
 
-from civ5rl.reporting.progress.model import Adapter, Observation, Sample, Stage
-from civ5rl.reporting.progress.evaluation import evaluate_stage_seconds, evaluation_timing
-from civ5rl.reporting.progress.source import ArtifactSource
-from civ5rl.protocols.ppo.r464_pair import ARMS, SCHEDULE
+from civ5rl.protocols.ppo import reply_design
 from civ5rl.protocols.ppo.r50_a1_pair import ARMS as R50_ARMS
+from civ5rl.protocols.ppo.r464_pair import ARMS, SCHEDULE
+from civ5rl.reporting.progress.evaluation import evaluate_stage_seconds, evaluation_timing
+from civ5rl.reporting.progress.model import Adapter, Observation, Sample, Stage
+from civ5rl.reporting.progress.source import ArtifactSource
+
 from .common import _phase, _status, _warnings
 
 
@@ -110,7 +112,7 @@ class TargetBCPPOAdapter(PPOAdapter):
         if experiment.get("r95_reply_risk"):
             if experiment.get("r95_arm"):
                 return super().observe(source)
-            return self._r50_pair(source, names=("A", "B", "C"))
+            return self._r50_pair(source, names=reply_design.arms(experiment))
         if experiment.get("r95_contact1"):
             return self._r50_pair(source, names=("control", "student"))
         if experiment.get("r50_a1_pair"):
@@ -196,7 +198,10 @@ class TargetBCPPOAdapter(PPOAdapter):
                   "warm_eta": artifact.read("warm-eta.json", {})}
             for arm, artifact in arms.items()
         }
-        if names == ("A", "B", "C"):
+        if source.config["experiment"].get("r95_reply_risk"):
+            if stage in ("main", "old", "dev", "dev_cp"):
+                observation.details["series_cases"] = 2048 if stage in ("main", "old") else 512
+                observation.details["policy"] = source.read("status.json", {}).get("policy")
             target = source.config["experiment"]["decisions"]
             arms_progress = observation.details["r95_pair_arms"]
             for arm, entry in arms_progress.items():
@@ -208,9 +213,10 @@ class TargetBCPPOAdapter(PPOAdapter):
                 if entry["decisions"] < target and not entry["stop_reason"]
             ]
             observation.details["training_eta_seconds"] = sum(pending) if None not in pending else None
-            observation.details["c_final_available"] = (
-                arms_progress["C"]["decisions"] >= target if arms_progress["C"]["stop_reason"] else None
-            )
+            if "C" in arms_progress:
+                observation.details["c_final_available"] = (
+                    arms_progress["C"]["decisions"] >= target if arms_progress["C"]["stop_reason"] else None
+                )
         if stage not in ("shared", *names):
             observation.phase = stage
             observation.completed = sum(
@@ -221,7 +227,7 @@ class TargetBCPPOAdapter(PPOAdapter):
                 len(names)*source.config["experiment"]["decisions"]
             )
             observation.work_stopped = stage in ("pilot", "pair", "dev", "dev-memory", "open", "confirmation",
-                                                 "paired", "contact1", "dev_cp", "main", "forecast")
+                                                 "paired", "contact1", "dev_cp", "main", "old", "forecast")
         if stage == "shared" and names == R50_ARMS:
             state = source.read("state.json", {})
             extension = source.read("critic-budget.json", {})

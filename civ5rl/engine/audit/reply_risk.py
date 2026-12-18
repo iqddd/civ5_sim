@@ -1,4 +1,4 @@
-"""Join the fixed R95 triplet, replay forecasts and the independently checked match ledger."""
+"""Join the fixed R95 arms, replay forecasts and the independently checked match ledger."""
 
 from math import isclose
 
@@ -6,11 +6,13 @@ import torch
 
 from civ5rl.engine.audit.r50_a1_pair import _checked_series, _saved
 from civ5rl.engine.evaluation.session import evaluation_policy_identity
+from civ5rl.protocols.ppo import reply_design
 from civ5rl.protocols.ppo.after_target_bc import expected_counters
 from civ5rl.protocols.ppo.r50_a1_pair import GROUP_LRS, VARIANTS, paired_panel
+from civ5rl.protocols.ppo.reply_crossed import crossed_panels
 from civ5rl.protocols.ppo.reply_risk import contrasts, forecast_stats, training_stats
 from civ5rl.provenance import checkpoint
-from civ5rl.provenance.common import file_sha256, read_json
+from civ5rl.provenance.common import ROOT, file_sha256, read_json
 from civ5rl.provenance.jsonl import read_jsonl
 
 
@@ -99,17 +101,46 @@ def _training(out, arm, paths):
                 **(dict(frequency=positives/turns, turns=turns) if arm == "B" else {}))
 
 
+def _historical(history, panel, cases):
+    if panel == "main":
+        return {}
+    source = history["main" if panel == "old" else panel]
+    expected = {"old": {"R95", "A", "B"}, "dev": {"R95", "R95_half", "R95_every"}, "dev_cp": {"R95"}}
+    if set(source) != expected[panel]:
+        raise ValueError("Incomplete original series")
+    identities = {case["case_hash"]: [case["learner_side"], case["army_size"]] for case in cases}
+    result = {}
+    for name, rows in source.items():
+        if identities != {key: row[:2] for key, row in rows.items()}:
+            raise ValueError("Original case hashes, sides or army sizes differ")
+        key = "old_"+name if name in ("A", "B") else name
+        result[key] = {case: row[2] for case, row in rows.items()}
+    return result
+
+
 def summary(out, config):
     paths = read_json(out/"endpoints.json")
     hashes = read_json(out/"policy-sha256.json")
     if hashes != {p: file_sha256(out/p) for group in paths.values() for p in group.values()}:
         raise ValueError("Changed endpoint bytes")
-    training = {arm: _training(out, arm, paths) for arm in "ABC"}
-    finals = {"A", "B", "R95"}
-    if training["C"]["endpoint"]:
-        finals.add("Cavg")
-    mid = {a+"_1Mi" for a in ("A", "B", "Cavg") if training[a[0]]["decisions"] >= 2**20}
-    if (set(paths["dev_cp"]) != finals or set(paths["main"]) != finals | ({"Cwork"} if "Cavg" in finals else set())
+    experiment = config["experiment"]
+    source = experiment.get("reply_replication")
+    training = {arm: _training(out, arm, paths) for arm in reply_design.arms(experiment)}
+    finals = {"A", "B"}
+    extra = set()
+    if source:
+        reply_design.replication_inputs(ROOT, experiment)
+        extra = {"R95", "old_A", "old_B"}
+        if (set(paths["old"]) != finals or any(hashes[paths["main"]["old_"+k]] != source[k]["sha256"]
+                                                for k in ("A", "B"))):
+            raise ValueError("Wrong replication endpoints")
+    else:
+        finals.add("R95")
+        if training["C"]["endpoint"]:
+            finals.add("Cavg")
+            extra.add("Cwork")
+    mid = {("Cavg" if a == "C" else a)+"_1Mi" for a in training if training[a]["decisions"] >= 2**20}
+    if (set(paths["dev_cp"]) != finals or set(paths["main"]) != finals | extra
             or set(paths["dev"]) != mid | {a+s for a in finals for s in ("", "_half", "_every")}
             or hashes[paths["main"]["R95"]] != config["experiment"]["parent_sha256"]):
         raise ValueError("Unexpected endpoint coverage")
@@ -131,27 +162,50 @@ def summary(out, config):
     main = read_json(out/"panel/manifest.json")["cases"]
     series = read_json(out/"series.json")
     panels, total = {}, 0
-    for label, cases in (("main", main), ("dev", dev), ("dev_cp", dev)):
-        purpose = "main" if label == "main" else "development_512"
+    panel_cases = dict(main=main, dev=dev, dev_cp=dev)
+    crossed, comparisons = {}, {}
+    if source:
+        panel_cases["old"] = read_json(ROOT / source["panel"]["path"])["cases"]
+        history = read_json(ROOT / source["history"]["path"])
+    if set(panel_cases) != set(paths) or set(series) != set(paths):
+        raise ValueError("Unexpected evaluation panels")
+    for label, cases in panel_cases.items():
+        purpose = reply_design.purpose(label)
         bot = "cp" if label == "dev_cp" else "cpv2.06"
         outcomes = {name: _checked_series(out, cases, caches, series[label][name], purpose,
                                           evaluation_policy_identity(out/path), opponent=bot)
                     for name, path in paths[label].items()}
         total += sum(map(len, outcomes.values()))
+        if source:
+            outcomes.update(_historical(history, label, cases))
+            if label in ("main", "old"):
+                crossed[label] = outcomes
+                continue
         panel = paired_panel(cases, outcomes, contrasts(outcomes), balanced_2048=label == "main", strata=True)
         for counts in panel["counts"].values():
             counts["U"] = (counts["W"] + .4*counts["D"])/len(cases)
         panels[label] = panel
+    checkpoints = hashes[paths["main"]["B"]]
+    forecast_options = {}
+    if source:
+        if total != 19456 or len(cache) != sum(map(len, paths.values())):
+            raise ValueError("Wrong replication match coverage")
+        paired, comparisons = crossed_panels(panel_cases, crossed, experiment["bootstrap_seed"])
+        panels.update(paired)
+        checkpoints = dict(B=checkpoints, old_B=source["B"]["sha256"])
+        forecast_options = dict(prior=[], prior_frequency=source["training_frequency"], seed=experiment["bootstrap_seed"])
     worlds = []
     for i in range(0, len(main), 16):
         data = read_json(out/"forecast"/f"{main[i]['parent_world']}.json")
-        if data["checkpoint"] != hashes[paths["main"]["B"]]:
+        if data["checkpoint"] != checkpoints:
             raise ValueError("Forecast head mismatch")
         for row, c in zip(data["cases"], main[i:i+16], strict=True):
             path = out/series["main"]["R95"]/f"case-{c['case_id']:03}-side-{c['learner_side']}"/"replay.json"
             if row["case_hash"] != c["case_hash"] or file_sha256(path) != row["replay_sha256"]:
                 raise ValueError("Changed R95 forecast replay")
         worlds.append(data["cases"])
+        if source:
+            forecast_options["prior"].append(data["old_cases"])
     shared = read_json(out/"state.json")
     costs = dict(shared_active_seconds=shared["active_seconds"],
                  shared_collection_seconds=shared["collection"]["collection_seconds"],
@@ -160,7 +214,8 @@ def summary(out, config):
                      t["metrics"]["collection_after_r1_seconds"] for t in training.values()),
                  total_ppo_seconds=sum(t["metrics"]["ppo_seconds"] for t in training.values()))
     return dict(training=training, costs=costs, matches=total, panels=panels,
-                forecast=forecast_stats(worlds, training["B"]["frequency"]))
+                forecast=forecast_stats(worlds, training["B"]["frequency"], **forecast_options),
+                **(dict(crossed=comparisons) if source else {}))
 
 
 def _check_groups(arm, shared, initial, final, steps):
@@ -192,7 +247,10 @@ def _check_groups(arm, shared, initial, final, steps):
 
 
 def verify(out, config, shared, proof, ledger, equal):
-    for arm in "ABC":
+    names = reply_design.arms(config["experiment"])
+    if set(proof["arms"]) != set(names):
+        raise ValueError("Different shared fork arms")
+    for arm in names:
         directory = out/arm
         checkpoint.verify_frozen_passport(directory, sources=False)
         start = _saved(directory/"checkpoints/shared.pt")

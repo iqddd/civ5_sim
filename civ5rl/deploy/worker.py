@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 from civ5rl.deploy.remote import _read, _resolve_config, _write
 from civ5rl.engine.runtime.hardware import hardware
 from civ5rl.protocols.evaluation.frozen_r50 import KINDS as FROZEN_R50_KINDS
+from civ5rl.protocols.ppo import reply_design
 
 BC_KINDS = {
     "rl01.cp_imitation_target_more_data",
@@ -276,7 +277,7 @@ def main(argv=None, *, root=ROOT):
             command += ["--arm", args.arm]
 
     environment = None
-    if cfg.get("experiment", {}).get("r95_reply_risk") and args.mode in ("run", "resume"):
+    if "C" in reply_design.arms(cfg.get("experiment", {})) and args.mode in ("run", "resume"):
         from civ5rl.deploy.prodigy_dependency import runner_environment
 
         scratch = os.environ.get("CIV5RL_SCRATCH_DIR") or root / ".tmp"

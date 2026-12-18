@@ -9,8 +9,8 @@ import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from civ5rl.protocols.evaluation.frozen_r50 import KINDS as FROZEN_R50_KINDS
 from civ5rl.protocols.evaluation.additional import RECIPE, panel_reference, split_confirmation
+from civ5rl.protocols.evaluation.frozen_r50 import KINDS as FROZEN_R50_KINDS
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -359,8 +359,15 @@ def stage_inputs(
         if not experiment.get("r464_pair_pilot"):
             names.extend(experiment["r464_baseline"])
     if experiment.get("r95_contact1"):
-        from civ5rl.protocols.evaluation.repeated_panel import PPO_MAP_INPUTS, PPO_MAP_SHA256, ppo_recipe, sources
+        from civ5rl.protocols.evaluation.repeated_panel import (
+            PPO_MAP_INPUTS,
+            PPO_MAP_SHA256,
+            ppo_recipe,
+            sources,
+        )
+        from civ5rl.protocols.ppo.reply_design import replication_inputs
 
+        names.extend(replication_inputs(root, experiment))
         files, _ = sources(root, ppo_recipe(root, cfg))
         names.extend(files)
         if _sha(root / PPO_MAP_INPUTS) != PPO_MAP_SHA256:
