@@ -79,5 +79,6 @@ Before adding a test, identify the specific failure it catches and why a normal 
 
 - Preparation or diagnostic authorization does not authorize a full experiment. Treat `resume` as execution of the remaining scientific phases, not a read-only check.
 - When proposing a new model component, state its expected computational cost and simpler alternatives.
+- When the only question is runtime or cost, estimate it online from the first completed blocks of the production run.
 - Keep local pre-launch benchmarks short: measure warmup plus a handful of steps and a short Kineto trace (e.g., --warmup 3 --steps 5 --trace-steps 3) rather than hundreds of steps.
 - Before starting a full local or remote run, calculate steps_per_epoch * target_gpu_step_seconds * planned_epochs (or total planned updates) and compare it against 	raining_seconds. If the planned training volume does not fit within the time limit, report the numbers before launching rather than after.

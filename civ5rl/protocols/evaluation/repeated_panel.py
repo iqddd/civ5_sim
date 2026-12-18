@@ -13,6 +13,7 @@ CONTACT = "rl01.r95_contact1_search"
 CONTACT_TECH = "artifacts/preparations/r95-contact1-search-technical/manifest.json"
 CONTACT_HASH = {
     True: "9446c05140a1f84324367e307d046202a9925908eee554b53ac8f5db48c9a86c",
+    False: "30c304c4ec630f626ed061def6811ddca32315dcc9169bfb37afd3f806e82f07",
 }
 TECHNICAL_PANEL = "artifacts/preparations/r95-repeated-search-technical/manifest.json"
 PANEL_HASH = {
