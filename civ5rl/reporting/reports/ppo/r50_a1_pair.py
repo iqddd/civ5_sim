@@ -4,7 +4,7 @@ from datetime import datetime
 from itertools import pairwise
 from statistics import median
 
-from civ5rl.engine.runtime.telemetry_analysis import summarize_performance
+from civ5rl.engine.runtime.telemetry_analysis import _sample_interval, _sample_pairs, summarize_performance
 from civ5rl.protocols.evaluation.three_opponents import bot_run
 from civ5rl.protocols.ppo.r50_a1_pair import ARMS, MI, POINTS, cycle_projection
 from civ5rl.provenance.common import read_json, write_json
@@ -26,6 +26,15 @@ def _plot(directory, *, teacher=False):
     if not samples:
         raise ValueError(f"No resource telemetry in {directory.name}")
     start = _time(samples[0])
+    # Matplotlib breaks the path at NaN. Keep both samples bordering each
+    # excluded interval and keep field-specific missing readings in place.
+    timeline = []
+    for sample, _, _, _, continuous in _sample_pairs(samples, _sample_interval(telemetry)):
+        timeline.append(sample)
+        if not continuous:
+            timeline.append({})
+    timeline.append(samples[-1])
+    seconds = [_time(row)-start if row else float("nan") for row in timeline]
     metrics = (
         ("GPU, %", {"gpu_core_load_percent": "Core Load", "gpu_power_percent_tdp": "Power / TDP"}),
         ("CPU, %", {"cpu_system_percent": "System", "cpu_tree_capacity_percent": "Process tree"}),
@@ -41,10 +50,9 @@ def _plot(directory, *, teacher=False):
         for axis, (label, fields) in zip(axes, metrics, strict=True):
             for field, name in fields.items():
                 scale = 2**30 if field.endswith("_bytes") else 1
-                valid = [row for row in samples if row.get(field) is not None]
-                if valid:
-                    axis.plot([_time(r)-start for r in valid], [r[field]/scale for r in valid],
-                              label=name, linewidth=1)
+                if any(row.get(field) is not None for row in samples):
+                    values = [row[field]/scale if row.get(field) is not None else float("nan") for row in timeline]
+                    axis.plot(seconds, values, label=name, linewidth=1)
             for event, after in pairwise(events):
                 if event["phase"] in phases and event.get("session_id") == after.get("session_id"):
                     axis.axvspan(_time(event)-start, _time(after)-start, alpha=0.25,
