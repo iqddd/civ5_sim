@@ -1,17 +1,34 @@
 """All-case paired R95 estimands and post-choice diagnostics."""
 
 from collections import Counter
+from hashlib import sha256
 
 import numpy as np
 
 from civ5rl.core.observation import distance
 from civ5rl.protocols.evaluation.comparison_stats import world_draws
+from civ5sim.engine import digest
 
 ARMS = ("base", "second", "fact1", "public1", "fact4", "public4")
 PAIRS = (("public4", "base"), ("fact4", "base"), ("fact4", "public4"),
          ("fact4", "fact1"), ("public4", "public1"), ("fact1", "base"), ("public1", "base"),
          ("fact1", "second"), ("public1", "second"), ("second", "base"), ("fact1", "public1"))
+CONTACT_ARMS = ("base", "second", "public1", "public4", "random_later")
+CONTACT_PAIRS = (("public4", "second"), ("public4", "base"), ("second", "base"), ("public1", "base"),
+                 ("public1", "second"), ("public4", "public1"), ("public4", "random_later"),
+                 ("random_later", "public1"))
 WDL = "WDL"
+
+
+def random_choice(prefix, quota, pair):
+    numerator, denominator = {2: (87, 512), 3: (73, 511), 4: (86, 508)}[quota]
+    public = digest(prefix)
+    version = "r95-contact1-random-later-v1"
+    seed = int.from_bytes(sha256(f"{version}/{public}/{quota}".encode()).digest()[:8], "big")
+    draw = int(np.random.Generator(np.random.PCG64(seed)).integers(denominator))
+    first = int(draw < numerator)
+    return dict(first=first, command=pair[first], digest=public, quota=quota, version=version,
+                seed=seed, draw=draw, numerator=numerator, denominator=denominator)
 
 
 def decision(outcomes):
@@ -32,6 +49,15 @@ def reconstruct(base, second, calls, outcomes):
         result[method + "1"] = once
         result[method + "4"] = final
     return result
+
+
+def reconstruct_contact(base, second, calls, outcomes):
+    """Apply the same assignment to terminal replay hashes and to W/D/L."""
+    if not calls["public"]:
+        return dict.fromkeys(CONTACT_ARMS, base)
+    once = second if calls["public"][0]["first"] else base
+    return dict(base=base, second=second, public1=once, public4=outcomes["public"],
+                random_later=outcomes["random_later"])
 
 
 def quality(fork, generated):
@@ -60,25 +86,25 @@ def _effect(value, draws):
     return dict(delta_pp=float(value * 100), ci95=np.quantile(draws * 100, [.025, .975]).tolist())
 
 
-def _slice(rows, worlds, draws):
-    values = np.array([[WDL.index(row["arms"][arm]) for arm in ARMS] for row in rows])
+def _slice(rows, worlds, draws, *, arms=ARMS, pairs=PAIRS):
+    values = np.array([[WDL.index(row["arms"][arm]) for arm in arms] for row in rows])
     matrix = np.eye(3)[values]
     matrix = np.concatenate((matrix, matrix @ np.array([[5.], [2.], [0.]])), axis=2)
     totals = matrix.sum(0)
     means = matrix.mean(0)
     means[:, 3] /= 5
     counts = np.zeros(len(worlds))
-    summed = np.zeros((len(worlds), len(ARMS), 4))
+    summed = np.zeros((len(worlds), len(arms), 4))
     indices = np.searchsorted(worlds, [r["world"] for r in rows])
     np.add.at(counts, indices, 1)
     np.add.at(summed, indices, matrix)
-    resampled = ((draws @ summed.reshape(len(worlds), -1)) / (draws @ counts)[:, None]).reshape(-1, len(ARMS), 4)
+    resampled = ((draws @ summed.reshape(len(worlds), -1)) / (draws @ counts)[:, None]).reshape(-1, len(arms), 4)
     resampled[:, :, 3] /= 5
     series = {arm: dict(counts=totals[i, :3].astype(int).tolist(), fractions=means[i, :3].tolist(),
-                        U=float(means[i, 3])) for i, arm in enumerate(ARMS)}
+                        U=float(means[i, 3])) for i, arm in enumerate(arms)}
     contrasts = {}
-    for a, b in PAIRS:
-        i, j = ARMS.index(a), ARMS.index(b)
+    for a, b in pairs:
+        i, j = arms.index(a), arms.index(b)
         table = np.bincount(values[:, j] * 3 + values[:, i], minlength=9).reshape(3, 3)
         if table.sum(1).tolist() != series[b]["counts"] or table.sum(0).tolist() != series[a]["counts"]:
             raise ValueError("Inconsistent transition margins")
@@ -86,23 +112,29 @@ def _slice(rows, worlds, draws):
         contrasts[a + "-" + b] = dict(
             transitions=table.tolist(), gained=int(table[1:, 0].sum()), lost=int(table[0, 1:].sum()),
             **{metric: _effect(means[i, k] - means[j, k], diffs[:, k]) for k, metric in enumerate("WDLU")})
-    for method in ("fact", "public"):
+    for method in (("fact", "public") if "fact4" in arms else ("public",)):
         effects = [contrasts[method + s]["W"]["delta_pp"] for s in ("4-base", "1-base", "4-" + method + "1")]
         if not np.isclose(effects[0], effects[1] + effects[2]):
             raise ValueError("Non-additive repeated-search decomposition")
     return dict(n=len(rows), series=series, contrasts=contrasts), resampled[:, -1, 0] - resampled[:, 0, 0]
 
 
-def _diagnostics(rows):
+def _diagnostics(rows, *, contact=False):
     calls, costs, agreement, quality_counts = {}, {}, {}, Counter()
-    for method in ("fact", "public"):
+    for method in (("public",) if contact else ("fact", "public")):
         flat = [c for r in rows for c in r["calls"][method]]
         for k in range(1, 5):
             current = [c for c in flat if c["quota"] == k]
             for label, group in (("all", current), ("moves", [c for c in current if c["moves"]])):
+                if contact and label == "moves":
+                    continue
                 freq = Counter(c["delta"] for c in group)
                 calls[f"{method}/{k}/{label}"] = dict(n=len(group), ties=freq[0], replacements=sum(c["first"] for c in group),
                                                        histogram=[freq[d] for d in range(-4, 5)])
+                if contact:
+                    calls[f"{method}/{k}/{label}"].update(positive=sum(c["delta"] > 0 for c in group),
+                                                          negative=sum(c["delta"] < 0 for c in group),
+                                                          nonzero=len(group)-freq[0])
         for label, first in (("first", True), ("later", False)):
             group = [c for c in flat if (c["quota"] == 1) == first]
             times = Counter()
@@ -117,7 +149,11 @@ def _diagnostics(rows):
                                                totals=dict(times), worker_seconds_per_case=seconds / len(rows),
                                                per_change=seconds / changed if changed else None,
                                                per_nonzero=seconds / labels if labels else None)
-    for k in range(4):
+    if contact:
+        for k in range(2, 5):
+            group = [c for r in rows for c in r["calls"]["random_later"] if c["quota"] == k]
+            calls[f"random_later/{k}"] = dict(n=len(group), replacements=sum(c["first"] for c in group))
+    for k in (() if contact else range(4)):
         pairs = [(r, r["calls"]["fact"][k], r["calls"]["public"][k]) for r in rows
                  if min(map(len, r["calls"].values())) > k]
         same = [(r, a, b) for r, a, b in pairs if a["digest"] == b["digest"]]
@@ -141,11 +177,16 @@ def _diagnostics(rows):
     return dict(calls=calls, agreement=agreement, quality=quality_report, costs=costs)
 
 
-def summarize(rows):
+def summarize(rows, *, contact=False):
     worlds = sorted({r["world"] for r in rows})
     sampled = world_draws(len(worlds))
     draws = np.zeros_like(sampled, dtype=float)
     np.add.at(draws, (np.arange(len(draws))[:, None], sampled), 1)
+    if contact:
+        if set(Counter(r["world"] for r in rows).values()) != {4}:
+            raise ValueError("Incomplete contact worlds")
+        estimates, _ = _slice(rows, worlds, draws, arms=CONTACT_ARMS, pairs=CONTACT_PAIRS)
+        return dict(slices={"all": estimates}, primary="public4-second", **_diagnostics(rows, contact=True))
     groups = {"all": rows}
     for side in (0, 1):
         groups[str(side)] = [r for r in rows if r["side"] == side]

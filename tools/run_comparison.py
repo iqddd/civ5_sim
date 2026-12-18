@@ -137,9 +137,9 @@ def main():
     config = json.loads(args.config.read_text(encoding="utf-8"))
     kind = config.get("kind")
     from civ5rl.protocols.evaluation.frozen_r50 import KINDS as FROZEN_R50_KINDS
-    from civ5rl.protocols.evaluation.repeated_panel import KIND as REPEATED
+    from civ5rl.protocols.evaluation.repeated_panel import CONTACT, KIND as REPEATED
 
-    if kind == REPEATED:
+    if kind in (REPEATED, CONTACT):
         from civ5rl.experiments.evaluation.repeated_search import run
 
         if args.phase not in ("prepare", "precheck", "evaluate", "resume", "report"):

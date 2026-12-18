@@ -10,7 +10,7 @@ from civ5map.maps import passable
 from civ5rl.engine.evaluation.search_branch import Fork, Task, play
 from civ5rl.engine.evaluation.search_queue import SearchQueue, continuation_key, copies_key, fork_id, fork_tasks
 from civ5rl.engine.evaluation.search_store import Journal
-from civ5rl.protocols.comparison.repeated_search import decision, reconstruct, summarize
+from civ5rl.protocols.comparison.repeated_search import decision, random_choice, reconstruct, summarize
 from civ5rl.protocols.evaluation.comparison_stats import world_draws
 from civ5sim.engine import digest
 
@@ -32,6 +32,21 @@ def _control():
     result = summarize(rows)["slices"]["all"]["contrasts"]["public4-base"]
     _require(result["transitions"] == [[0]*3, [0]*3, [4, 0, 4]] and result["W"]["delta_pp"] == 50
              and result["W"]["ci95"] == [0, 100] and (world_draws(2) == [0, 0]).all(1).any(), "paired estimands")
+
+
+def _contact_control():
+    # Keep the byte order, domain separation and integer thresholds stable across retries.
+    prefix = dict(version="fixed", decision=7)
+    choices = [random_choice(prefix, k, ("A", "B")) for k in range(2, 5)]
+    _require([(c["draw"], c["command"]) for c in choices] == [(65, "B"), (359, "A"), (152, "A")],
+             "public PCG64 stream")
+    rows = [dict(world=w, arms=dict(base="L", second="D", public1="L", public4="W" if w == 1 else "L",
+                                    random_later="L"), calls=dict(public=[], random_later=[]))
+            for w in (2, 1) for _ in range(4)]
+    contrasts = summarize(rows, contact=True)["slices"]["all"]["contrasts"]
+    primary = contrasts["public4-second"]
+    _require(len(contrasts) == 8 and primary["W"]["ci95"] == [0, 100]
+             and primary["transitions"] == [[0]*3, [4, 0, 4], [0]*3], "contact contrasts")
 
 
 def _isolation(public, case, fork, journal):
@@ -59,7 +74,12 @@ def _isolation(public, case, fork, journal):
     if generator != "v1":
         _require(changed_key != continuation_key(fork, True) and copies_key(p, generator) != digest(p),
                  "versioned public dependencies")
-        _require(copies != list(public.generate([p], "v1"))[0][0], "compact placement fixture")
+        if journal.contact:
+            for k in range(2, 5):
+                _require(random_choice(p, k, changed.pair()) == random_choice(fork.prefix, k, fork.pair()),
+                         "random choice isolation")
+        else:
+            _require(copies != list(public.generate([p], "v1"))[0][0], "compact placement fixture")
     jobs = list(fork_tasks(altered, changed, copies, changed_key))
     reverse = [replace(task, token=k) for k, (_, task) in reversed(list(enumerate(jobs)))]
     actual = {k: result for k, result, _ in public.run(play, reverse)}
@@ -73,8 +93,9 @@ def _interruptions(out, case, journal, real, public, monitor, passport, method):
     class Stop(Exception):
         pass
 
-    site = f"2/{method}/1/"
-    for suffix in ("branch/", "choice"):
+    random = method == "random_later"
+    site = f"2/{method}/{2 if random else 1}/"
+    for suffix in (("choice",) if random else ("branch/", "choice")):
         with TemporaryDirectory() as tmp, closing(Journal(Path(tmp) / "probe.sqlite", passport)) as copy:
             # Populate only records committed before this simulated restart.
             stop = site + suffix
@@ -106,6 +127,11 @@ def _interruptions(out, case, journal, real, public, monitor, passport, method):
                 pass
             f = copy.load("2/start", case["case_hash"])[0]
             key = continuation_key(f, method == "public", generator=journal.generator)
+            if random:
+                first_key = continuation_key(f, True, generator=journal.generator)
+                selection = copy.load("2/public/1/choice", first_key)
+                f = copy.load("2/public/1/outer", [fork_id(f), selection])[0]
+                key = [digest(f.prefix), 2]
             choice = copy.load(site + "choice", key)
             _require(choice == journal.load(site + "choice", key), "resumed choice")
             dep = [fork_id(f), choice]
@@ -119,7 +145,10 @@ def _interruptions(out, case, journal, real, public, monitor, passport, method):
 
 
 def verify(out, cases, real, public, monitor, passport, journal):
-    _control()
+    if journal.contact:
+        _contact_control()
+    else:
+        _control()
     case = cases[2]
     fork = journal.load("2/start", case["case_hash"])[0]
     base = journal.load("2/base", [fork_id(fork), 0])[0]
@@ -132,8 +161,25 @@ def verify(out, cases, real, public, monitor, passport, journal):
     _require(fork_id(original[2]) == fork_id(fork), "restored prefix")
     _isolation(public, case, fork, journal)
     resumed_methods = ["fact"] if journal.generator == "v1" else ["fact", "public"]
+    if journal.contact:
+        resumed_methods = ["public", "random_later"]
     for method in resumed_methods:
         _interruptions(out, case, journal, real, public, monitor, passport, method)
+    if journal.contact:
+        from civ5rl.engine.audit.repeated_search import case_result
+
+        row = case_result(journal, "2", case)
+        calls = row["calls"]
+        _require(calls["random_later"][0]["boundary"] == calls["public"][1]["boundary"], "shared first segment")
+        _require(decision(list("WWDLLDDL"))["first"] == 0 and decision(list("LWDLLDDL"))["first"] == 1,
+                 "strict win advantage")
+        # A terminal start has no eligible opportunity. Test the five-way reconstruction directly.
+        journal.seal("terminal/start", case["case_hash"], (base, {}))
+        terminal = case_result(journal, "terminal", case)
+        _require(len(set(terminal["terminal"].values())) == 1 and len(terminal["arms"]) == 5
+                 and not any(terminal["calls"].values()), "no call")
+        return dict(status="passed", calls=calls, terminal=row["terminal"], isolation=True, reversed=True,
+                    no_call=True, resumed_methods=resumed_methods)
     checks = []
     for method in ("fact", "public"):
         current = fork

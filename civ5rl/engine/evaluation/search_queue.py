@@ -5,7 +5,7 @@ from dataclasses import replace
 from time import perf_counter
 
 from civ5rl.engine.evaluation.search_branch import BranchFailure, Fork, Task, play
-from civ5rl.protocols.comparison.repeated_search import decision
+from civ5rl.protocols.comparison.repeated_search import decision, random_choice
 from civ5rl.protocols.comparison.public_hypotheses import streams
 from civ5sim.engine import digest
 
@@ -96,7 +96,12 @@ class SearchQueue:
                 print(json.dumps(stats), file=f)
             print(f"{phase} {len(pending)} tasks in {elapsed:.2f}s", flush=True)
             if self.profile:
+                started = perf_counter()
                 self.profile(phase, executor.inference)
+                if self.journal.contact:
+                    elapsed = perf_counter() - started
+                    with (self.out / "throughput.jsonl").open("a", encoding="utf-8") as f:
+                        print(json.dumps(dict(phase="profiling", elapsed_seconds=elapsed)), file=f)
         return records
 
     def _generate(self, sites, phase):
@@ -133,7 +138,7 @@ class SearchQueue:
         initial = {i: fork_id(f) for i, f in active.items()}
         self._batch(((i + "/" + role, [initial[i], first], Task(-1, cases[i], f, first))
                      for i, f in active.items() for first, role in enumerate(("base", "second"))), "controls")
-        for method in ("fact", "public"):
+        for method in (("public",) if self.journal.contact else ("fact", "public")):
             public = method == "public"
             current = active
             for quota in range(1, 5):
@@ -162,3 +167,22 @@ class SearchQueue:
                                  Task(-1, cases[i], f, choice["first"], search=quota < 4, technical=self.technical)))
                 results = self._batch(jobs, phase + "_outer")
                 current = {i: results[n + "/outer"] for i, n in names.items() if isinstance(results[n + "/outer"], Fork)}
+                if self.journal.contact and quota == 1:
+                    # Reuse the entire first segment through the next decision or terminal.
+                    self._random_later(current)
+
+    def _random_later(self, current):
+        for quota in range(2, 5):
+            if not current:
+                break
+            jobs = []
+            for i, fork in current.items():
+                name = f"{i}/random_later/{quota}"
+                choice = random_choice(fork.prefix, quota, fork.pair())
+                self.journal.seal(name + "/choice", [choice["digest"], quota], choice)
+                if self.interrupt:
+                    self.interrupt(name + "/choice")
+                jobs.append((name + "/outer", [fork_id(fork), choice],
+                             Task(-1, self.cases[i], fork, choice["first"], search=quota < 4, technical=self.technical)))
+            results = self._batch(jobs, "random_later_outer")
+            current = {name.split("/")[0]: result for name, result in results.items() if isinstance(result, Fork)}

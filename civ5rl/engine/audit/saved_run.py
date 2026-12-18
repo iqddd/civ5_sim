@@ -1207,7 +1207,7 @@ def _audit_stable(directory):
         return audit(directory, comparison_plan)
     from civ5rl.protocols.evaluation.frozen_r50 import KINDS as frozen_r50_kinds
 
-    if comparison_kind == "rl01.r95_repeated_search":
+    if comparison_kind in ("rl01.r95_repeated_search", "rl01.r95_contact1_search"):
         from civ5rl.engine.audit.repeated_search import audit
 
         return audit(directory, comparison_plan)

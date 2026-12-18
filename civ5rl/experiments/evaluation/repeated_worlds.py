@@ -7,7 +7,7 @@ from civ5map.maps import content_hash, load
 from civ5rl.experiments.imitation.corpus_build import prepare_world
 from civ5rl.protocols.corpus.hashing import case_content_hash
 from civ5rl.protocols.corpus.scenarios import map_path
-from civ5rl.protocols.evaluation.repeated_panel import IDENTIFIERS, VERSION, identifiers, overlaps, sources, validate
+from civ5rl.protocols.evaluation.repeated_panel import CONTACT, IDENTIFIERS, VERSION, identifiers, overlaps, sources, validate
 from civ5rl.protocols.ppo.target_scale import UnplaceableTargetDataset, paired_validation_cases
 from civ5rl.provenance.common import ROOT, atomic_output, read_json
 from civ5sim.engine import digest
@@ -17,13 +17,14 @@ def prepare(cfg, game, workers):
     path = ROOT / cfg["target_manifest"]
     if path.exists():
         return
-    if "generator" in cfg:
+    contact = cfg["kind"] == CONTACT
+    if "generator" in cfg and not contact:
         raise ValueError("R95 v2 requires the original pinned panel manifest")
     if not game or not game.is_dir():
         raise ValueError("Initial R95 preparation requires --game")
     _, index = sources(ROOT, cfg)
     seen = {key: set(index[key]) for key in IDENTIFIERS}
-    if not cfg["technical"]:
+    if not cfg["technical"] and not contact:
         technical = read_json(ROOT / "artifacts/preparations/r95-repeated-search-technical/manifest.json")
         for i, world in enumerate(technical["worlds"]):
             for key, values in identifiers(world, technical["cases"][16*i:16*i+16]).items():
@@ -49,6 +50,8 @@ def prepare(cfg, game, workers):
                 except UnplaceableTargetDataset as error:
                     skips.append(dict(seed=s, reason=str(error)))
                     continue
+                if contact:
+                    group = [c for c in group if c["placement"] == "contact" and c["learner_side"] == 1]
                 for c in group:
                     c["opponent"] = "cpv2.06"
                     c["case_hash"] = case_content_hash(c)

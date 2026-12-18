@@ -5,7 +5,7 @@ from contextlib import closing
 from functools import partial
 from time import perf_counter
 
-from civ5rl.protocols.evaluation.repeated_panel import inputs
+from civ5rl.protocols.evaluation.repeated_panel import CONTACT, TECHNICAL_PANEL, inputs
 from civ5rl.provenance.common import ROOT, configure, read_json, write_json
 from civ5rl.provenance.execution import binaries, execution_session
 from civ5rl.provenance.lock import RunLock
@@ -36,7 +36,7 @@ def run(phase, cfg, out, *, game, workers):
 
         with RunLock(out):
             prepare(cfg, game, workers)
-            _seal(out / "plan.json", inputs(ROOT, cfg))
+            _seal(out / "plan.json", inputs(ROOT, cfg, preparing=True))
             if not (out / "status.json").exists():
                 write_json(out / "status.json", dict(status="prepared"))
         return
@@ -62,7 +62,12 @@ def run(phase, cfg, out, *, game, workers):
             return
         try:
             _evaluate(out, plan, smoke)
-            write_json(out / "status.json", dict(status="precheck_passed" if smoke else "complete"))
+            completed = dict(status="precheck_passed" if smoke else "complete")
+            if cfg["kind"] == CONTACT and not smoke:
+                from civ5rl.engine.audit.repeated_search import telemetry_identity
+
+                completed["telemetry"] = telemetry_identity(out)
+            write_json(out / "status.json", completed)
         except Exception as error:
             write_json(out / "failure.json", dict(error=str(error), progress=read_json(out / "status.json", default={})))
             write_json(out / "status.json", dict(status="error"))
@@ -109,6 +114,8 @@ def _evaluate(out, plan, smoke):
                     version=plan["version"], precheck=smoke)
     if "generator" in cfg:
         passport["generator"] = cfg["generator"]
+    if cfg["kind"] == CONTACT:
+        passport["contact1"] = True
     _seal(out / "passport.json", passport)
     cases = read_json(ROOT / cfg["target_manifest"])["cases"]
     checkpoint = ROOT / cfg["parent"]
@@ -128,10 +135,12 @@ def _evaluate(out, plan, smoke):
         profile = partial(profile_phase, out, monitor) if cfg["technical"] else None
         if cfg["technical"]:
             monitor.mark("warmup")
-            _warmup((real, public), cases)
+            warmup_cases = read_json(ROOT / TECHNICAL_PANEL)["cases"] if cfg["kind"] == CONTACT else cases
+            _warmup((real, public), warmup_cases)
         with (out / "throughput.jsonl").open("a", encoding="utf-8") as f:
-            print(json.dumps(dict(phase="startup", elapsed_seconds=perf_counter()-start,
-                                  resumed=any(out.glob("branches-*.sqlite")))), file=f)
+            # A contact run can stop after logging startup but before opening the first journal.
+            resumed = any(out.glob("branches-*.sqlite")) or (cfg["kind"] == CONTACT and f.tell() > 0)
+            print(json.dumps(dict(phase="startup", elapsed_seconds=perf_counter()-start, resumed=resumed)), file=f)
         for offset in range(0, len(cases), 256):
             block_start = perf_counter()
             block = {str(i): cases[i] for i in range(offset, min(offset+256, len(cases)))}

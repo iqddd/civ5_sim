@@ -218,6 +218,20 @@ python tools/run_comparison.py report --config CONFIG
 python tools/ctl_rl.py audit --run RUN --out OUT
 ```
 
+#### Контактная панель R95 за сторону 1
+
+Для подготовки понадобятся чекпойнт R95 с выбором вехи, прежний индекс исключений, оба исходных манифеста R95, [протокол](../artifacts/preparations/fresh-c2-scouting/r95-contact1-search.md) и [источник частот](../artifacts/rl/r95-repeated-search-v2/derived/t1-retrospective/paired.json). Начните с технических 16 миров. Основные 1 024 мира можно подготовить до просмотра исходов. Для генерации замените GAME на каталог игры. При наличии готовых манифестов опустите `--game GAME --workers 4`.
+
+```powershell
+python tools/run_comparison.py prepare --config configs/rl-r95-contact1-search-technical.json --game GAME --workers 4
+python tools/run_comparison.py precheck --config configs/rl-r95-contact1-search-technical.json --out artifacts/rl/r95-contact1-check
+python tools/run_comparison.py prepare --config configs/rl-r95-contact1-search.json --game GAME --workers 4
+```
+
+Для [удалённого запуска](#подготовка-tuning-и-запуск) без tuning, [восстановления](#восстановление-и-завершение) и [аудита](#анализ-сохранённого-запуска) используйте [технический](../configs/rl-r95-contact1-search-technical.json) или [основной](../configs/rl-r95-contact1-search.json) конфиг. Для технического запуска основной манифест не нужен. Входы для переноса выбираются по манифесту и закреплённым хешам. При наличии манифеста каталоги с исходными картами не требуются.
+
+В `report.md` собраны восемь сравнений и затраты на разметку. В `outcomes.json` общий первый выбор указан в `calls.public`, собственные броски пятого режима начинаются со второй точки в `calls.random_later`. В `performance.json` прогноз для 4 096 боёв и удельные затраты доступны после непрерывного запуска. Прогноз исключает одноразовое профилирование. Фактическую стоимость аренды сверяйте по тарифу и оплаченному времени после доставки.
+
 #### Пилот CPv2
 
 Для пилота используйте отдельные CONFIG, DEPLOYMENT и выходной каталог. Здесь PILOT_CONFIG — `configs/rl-ppo-c2pa-pre-gelu-h60-cpv2-clean-contacts-pilot.json`, а PILOT_RUN — локальный каталог результатов, заданный конфигом. Пример рассчитан на новую аренду. На работающем инстансе переходите от `package` сразу к `launch`.

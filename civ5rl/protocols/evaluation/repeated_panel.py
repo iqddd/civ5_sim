@@ -9,6 +9,11 @@ from civ5rl.provenance.common import file_sha256, read_json
 from civ5sim.engine import digest
 
 KIND = "rl01.r95_repeated_search"
+CONTACT = "rl01.r95_contact1_search"
+CONTACT_TECH = "artifacts/preparations/r95-contact1-search-technical/manifest.json"
+CONTACT_HASH = {
+    True: "9446c05140a1f84324367e307d046202a9925908eee554b53ac8f5db48c9a86c",
+}
 TECHNICAL_PANEL = "artifacts/preparations/r95-repeated-search-technical/manifest.json"
 PANEL_HASH = {
     True: "fdeefb56d4ae847b6e4b67a9ecde4ce6745c2556789da984adc55f8ca60a34f3",
@@ -16,6 +21,33 @@ PANEL_HASH = {
 }
 CHECKPOINT = "005dfd3f7bef73b725d2c18437dbbf2cf34c133cc3eaff220e97d1fa658dfb5a"
 IDENTIFIERS = ("parent_seeds", "parent_hashes", "crop_hashes", "geometry_hashes", "physical_hashes", "case_hashes")
+
+
+def _contact_sources(root, cfg, files, index):
+    old = {TECHNICAL_PANEL: PANEL_HASH[True],
+           "artifacts/preparations/r95-repeated-search/manifest.json": PANEL_HASH[False]}
+    pins = {
+        **old,
+        "artifacts/preparations/fresh-c2-scouting/r95-contact1-search.md":
+            "beb6502c42c182fef45a7b87bf19bcaaad5a47fea0994137599df00b8c50ddbd",
+        "artifacts/rl/r95-repeated-search-v2/derived/t1-retrospective/paired.json":
+            "42132b4e692d8a688b54145673e7baba3e19d3cbe693616eb072ffbe5cf58a39",
+        cfg["exclusions"]: "c610e98ca9465ef0e9709d1dca3321db017890c4e2622e89e9cbb2ef2b8ce224",
+    }
+    if not cfg["technical"]:
+        pins[CONTACT_TECH] = CONTACT_HASH[True]
+    for path, expected in pins.items():
+        files[path] = file_sha256(root / path)
+        if files[path] != expected:
+            raise ValueError(f"Different R95 contact input {path}")
+        if path in old or path == CONTACT_TECH:
+            prior = read_json(root / path)
+            width = 16 if path in old else 4
+            for i, world in enumerate(prior["worlds"]):
+                group = prior["cases"][width*i:width*(i+1)]
+                for key, values in identifiers(world, group).items():
+                    index[key].extend(values)
+    index["source_sha256"] = {**index["source_sha256"], **files}
 
 
 def sources(root, cfg):
@@ -35,14 +67,18 @@ def sources(root, cfg):
     index = read_json(root / cfg["exclusions"])
     if index["version"] != 1 or not index["source_sha256"]:
         raise ValueError("Missing R95 exclusion provenance")
+    if cfg["kind"] == CONTACT:
+        _contact_sources(root, cfg, files, index)
     return files, index
 
 
 def identifiers(world, group):
     entries = world["maps"]
+    # The mixed panel contains both sides of each layout. Contact only has side 1.
+    layouts = group if len(group) == 4 else group[::2]
     return dict(parent_seeds=[world["seed"]], parent_hashes=[entries[0]["parent_hash"]],
                 crop_hashes=[e["crop_hash"] for e in entries], geometry_hashes=[e["geometry_hash"] for e in entries],
-                physical_hashes=[c["physical_hash"] for c in group[::2]], case_hashes=[c["case_hash"] for c in group])
+                physical_hashes=[c["physical_hash"] for c in layouts], case_hashes=[c["case_hash"] for c in group])
 
 
 def overlaps(ids, seen):
@@ -51,12 +87,21 @@ def overlaps(ids, seen):
 
 def validate(manifest, cfg, exclusions):
     expected = manifest["recipe"]
-    if "generator" in cfg:
+    contact = cfg["kind"] == CONTACT
+    if "generator" in cfg and not contact:
         expected = dict(expected, generator=COMPACT_HALF, output=expected["output"] + "-v2")
     count = 4 if cfg["technical"] else 128
     namespace = "r95_repeated_search_technical_v1" if cfg["technical"] else "r95_repeated_search_v1"
-    if (cfg["world_count"] != count or len(manifest["worlds"]) != count or len(manifest["cases"]) != 16 * count
-            or cfg["namespace"] != namespace or cfg["first_seed"] != (62000 if cfg["technical"] else 61000)
+    first = 62000 if cfg["technical"] else 61000
+    width = 16
+    if contact:
+        width = 4
+        count, first = (16, 68000) if cfg["technical"] else (1024, 65000)
+        namespace = "r95_contact1_search_technical_v1" if cfg["technical"] else "r95_contact1_search_v1"
+        if cfg["seed"] != 20261103 or cfg["generator"] != COMPACT_HALF:
+            raise ValueError("Wrong contact search seed or generator")
+    if (cfg["world_count"] != count or len(manifest["worlds"]) != count or len(manifest["cases"]) != width * count
+            or cfg["namespace"] != namespace or cfg["first_seed"] != first
             or expected != cfg or manifest["version"] != VERSION
             or manifest["source_sha256"] != exclusions["source_sha256"]):
         raise ValueError("Wrong R95 panel recipe or coverage")
@@ -66,17 +111,18 @@ def validate(manifest, cfg, exclusions):
         raise ValueError("Missing world or rejection reason")
     seen = {key: set(exclusions[key]) for key in IDENTIFIERS}
     for wi, world in enumerate(manifest["worlds"]):
-        group = manifest["cases"][16*wi:16*wi+16]
+        group = manifest["cases"][width*wi:width*(wi+1)]
         ids = identifiers(world, group)
         if conflicts := overlaps(ids, seen):
             raise ValueError(f"Duplicated or excluded R95 identities {conflicts}")
         for key in ids:
             seen[key].update(ids[key])
-        for j, c in enumerate(group):
+        for position, c in enumerate(group):
+            j = 4 * position + 3 if contact else position
             s = c["scenario"]
             if (case_content_hash(c) != c["case_hash"] or c["parent_world"] != world["seed"]
                     or c["layout_id"] != 8 * wi + j // 2 or c["learner_side"] != j % 2
-                    or s != group[j - j % 2]["scenario"] or c["namespace"] != namespace
+                    or (not contact and s != group[j - j % 2]["scenario"]) or c["namespace"] != namespace
                     or c["physical_hash"] != own_state_physical_hash(s) or s["seed"] != c["streams"]["battle"]
                     or c["map_entry"] not in world["maps"] or digest(s["map"]) != c["map_entry"]["crop_hash"]
                     or content_hash(s["map"]) != c["map_entry"]["geometry_hash"]
@@ -88,14 +134,18 @@ def validate(manifest, cfg, exclusions):
                 raise ValueError(f"Invalid R95 case {wi}/{j}")
 
 
-def inputs(root, cfg):
+def inputs(root, cfg, *, preparing=False):
     files, index = sources(root, cfg)
     path = root / cfg["target_manifest"]
     manifest = read_json(path)
     files[cfg["target_manifest"]] = file_sha256(path)
-    if files[cfg["target_manifest"]] != PANEL_HASH[cfg["technical"]]:
+    contact = cfg["kind"] == CONTACT
+    pinned = (CONTACT_HASH if contact else PANEL_HASH).get(cfg["technical"])
+    if not pinned and not preparing:
+        raise ValueError("Pin the prepared R95 panel SHA-256 before evaluation or staging")
+    if pinned and files[cfg["target_manifest"]] != pinned:
         raise ValueError("Frozen R95 manifest bytes changed")
-    if not cfg["technical"]:
+    if not cfg["technical"] and not contact:
         files[TECHNICAL_PANEL] = file_sha256(root / TECHNICAL_PANEL)
         if files[TECHNICAL_PANEL] != PANEL_HASH[True]:
             raise ValueError("Technical world exclusions changed")
