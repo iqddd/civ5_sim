@@ -118,11 +118,20 @@ def main(argv=None, *, root=ROOT):
         revision = record_host_resume(output, args.host_resume_id, args.host_resume_reason)
         print(json.dumps({"host_resume": revision}), flush=True)
 
-    if kind in FROZEN_R50_KINDS or kind in ("rl01.r95_repeated_search", "rl01.r95_contact1_search"):
+    if kind in FROZEN_R50_KINDS or kind in (
+        "rl01.r95_repeated_search", "rl01.r95_contact1_search", "rl01.r95_reply_memory",
+    ):
         if not (output / "machine.json").exists():
             _write(output / "machine.json", {"hardware": hardware()})
-        code = subprocess.run([sys.executable, "-u", "tools/run_comparison.py", "resume",
-                               "--config", args.config], cwd=root, check=False).returncode
+        command = [sys.executable, "-u", "tools/run_comparison.py", "resume", "--config", args.config]
+        if kind == "rl01.r95_reply_memory":
+            if args.evaluation_max_batch is not None or args.evaluation_wait_seconds is not None:
+                raise ValueError("R95 reply memory uses fixed evaluation batching")
+            for name in ("evaluation_device", "evaluation_workers"):
+                value = getattr(args, name)
+                if value is not None:
+                    command.extend(("--" + name.replace("_", "-"), str(value)))
+        code = subprocess.run(command, cwd=root, check=False).returncode
         if not code and args.final_run_bundle:
             from civ5rl.deploy.final_run import publish_final_run
 

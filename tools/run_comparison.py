@@ -54,6 +54,9 @@ def _parser():
     runtime.add_argument("--buffer-limit", type=int)
     runtime.add_argument("--pack-mib-per-second", type=float)
     runtime.add_argument("--prefix-states", action=argparse.BooleanOptionalAction)
+    evaluation = parser.add_argument_group("R95 reply-memory evaluation")
+    evaluation.add_argument("--evaluation-device", choices=("cuda",))
+    evaluation.add_argument("--evaluation-workers", type=int)
     return parser
 
 
@@ -136,6 +139,22 @@ def main():
     started = perf_counter()
     config = json.loads(args.config.read_text(encoding="utf-8"))
     kind = config.get("kind")
+    if kind == "rl01.r95_reply_memory":
+        from civ5rl.experiments.evaluation.reply_memory import run
+
+        if args.phase not in ("prepare", "evaluate", "resume", "report"):
+            parser.error("R95 reply memory supports prepare, evaluate, resume and report")
+        if (args.game or args.runtime_config or any(getattr(args, name) is not None for name in RUNTIME_FLAGS)
+                or args.history_microbatch is not None or args.compile is not None):
+            parser.error("R95 reply memory uses the fixed archived panels and evaluator")
+        if args.evaluation_workers is not None and args.evaluation_workers < 1:
+            parser.error("--evaluation-workers must be positive")
+        if args.phase not in ("resume", "evaluate") and (args.evaluation_workers or args.evaluation_device):
+            parser.error("Evaluation runtime options apply only to evaluate and resume")
+        return run(args.phase, config, (args.out or ROOT / config["output"]).resolve(),
+                   workers=args.evaluation_workers)
+    if args.evaluation_device or args.evaluation_workers is not None:
+        parser.error("Evaluation runtime options apply only to the R95 reply-memory probe")
     from civ5rl.protocols.evaluation.frozen_r50 import KINDS as FROZEN_R50_KINDS
     from civ5rl.protocols.evaluation.repeated_panel import CONTACT, KIND as REPEATED
 

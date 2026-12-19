@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import shutil
 import tempfile
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from civ5rl.engine.runtime.archive import extract, inventory, member_name, read_manifest
@@ -41,9 +41,9 @@ def archive_evaluations(run):
         }
 
 
-def restore_evaluations(run):
+def restore_evaluations(run, *, source_locked=False):
     tree = _tree(run)
-    with RunLock(tree.root):
+    with nullcontext() if source_locked else RunLock(tree.root):
         return tree.restore()
 
 

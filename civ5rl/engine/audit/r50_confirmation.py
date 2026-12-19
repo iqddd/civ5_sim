@@ -1,12 +1,13 @@
 """Verify the stored Additional series against their exact policy pair and panel."""
 
 from civ5rl.protocols.evaluation.outcomes import classify_outcome, verify_match_artifacts
+from civ5rl.protocols.corpus.hashing import case_content_hash
 from civ5rl.protocols.evaluation.r50_confirmation import ARCHIVE_ROLES, BOTS, ROLES
 from civ5rl.protocols.evaluation.additional import PRIMARY
 from civ5rl.provenance.common import read_json
 
 
-def series_outcomes(out, cases, relative):
+def series_outcomes(out, cases, relative, *, case_metadata_only=False):
     expected = {case["case_hash"]: case for case in cases}
     outcomes = {}
     for path in sorted((out / relative).glob("*/metrics.json")):
@@ -14,7 +15,12 @@ def series_outcomes(out, cases, relative):
         case = read_json(path.with_name("case.json"))
         result = read_json(path.with_name("result.json"))
         key = case["case_hash"]
-        if (key in outcomes or case != expected.get(key)
+        planned = expected.get(key)
+        matches_plan = case == planned
+        if case_metadata_only and planned is not None:
+            matches_plan = (case_content_hash(case) == key
+                            and all(case.get(field) == value for field, value in planned.items()))
+        if (key in outcomes or not matches_plan
                 or not verify_match_artifacts(path.parent)
                 or metric["status"] != "completed" or result["status"] != "completed"
                 or metric["case_hash"] != key or metric["side"] != case["learner_side"]

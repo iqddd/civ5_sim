@@ -5,6 +5,7 @@ from .bc import BCAdapter, C2BCAdapter, TargetScaleBCAdapter
 from .common import _status
 from .comparison import (
     ActionValueAdapter,
+    ReplyMemoryAdapter,
     RolloutCollectionAdapter,
     RolloutComparisonAdapter,
     TurnCollectionAdapter,
@@ -29,6 +30,7 @@ class UnknownAdapter(Adapter):
 # Exact experiment adapters take precedence over family adapters. New run types
 # register an adapter; the estimator, recorder, transport and CLI stay unchanged.
 ADAPTERS = {
+    "rl01.r95_reply_memory": ReplyMemoryAdapter,
     "rl01.turn_comparison_fit": TurnFitAdapter,
     "rl01.turn_comparison_collection": TurnCollectionAdapter,
     "rl01.action_value": ActionValueAdapter,

@@ -8,7 +8,6 @@ from typing import Any
 
 from civ5rl.core.env import POSITIVE_DRAW_PROFILES
 from civ5rl.engine.evaluation.matches import run_policy_match
-from civ5rl.engine.evaluation.runtime import EVALUATOR_VERSION
 from civ5rl.engine.runtime.shared import pool
 from civ5rl.experiments.evaluation.paired import run_chunked_pool
 from civ5rl.protocols.evaluation.outcomes import (
@@ -28,6 +27,7 @@ from civ5sim.engine import digest
 def evaluate_open_cases(config, plan, out, path, purpose, *, task, build_task, workers, absolute, progress):
     """Run cached open cases while retaining each protocol's task admission rules."""
     import torch
+    from civ5rl.engine.evaluation.runtime import EVALUATOR_VERSION
 
     checkpoint_path = Path(path) if absolute else out / path
     fingerprint = policy_hash(torch.load(checkpoint_path, map_location="cpu", weights_only=False)["model"])
@@ -157,14 +157,16 @@ def _compute_evaluation_slices(
     return slices
 
 
-def evaluate_target_scale(config, plan, out, path, purpose, *, opponent="cp", case_task=target_scale_evaluation_task):
+def evaluate_target_scale(config, plan, out, path, purpose, *, opponent="cp",
+                          case_task=target_scale_evaluation_task, progress=None):
     from civ5rl.engine.evaluation.executor import evaluation_precision
 
     with evaluation_precision():
-        return _evaluate_target_scale(config, plan, out, path, purpose, opponent=opponent, case_task=case_task)
+        return _evaluate_target_scale(config, plan, out, path, purpose, opponent=opponent,
+                                      case_task=case_task, progress=progress)
 
 
-def _evaluate_target_scale(config, plan, out, path, purpose, *, opponent, case_task):
+def _evaluate_target_scale(config, plan, out, path, purpose, *, opponent, case_task, progress=None):
     # Spawned simulator workers can import this module without loading Torch.
     from civ5rl.engine.evaluation import executor as evaluation_executor
     from civ5rl.engine.evaluation.executor import evaluation_key
@@ -197,10 +199,18 @@ def _evaluate_target_scale(config, plan, out, path, purpose, *, opponent, case_t
         # Older workers could publish ordinary metrics before adding combat totals.
         tasks.append((config, case, checkpoint_arg, str(case_dir), opponent))
     inference_statistics = None
+    already_done = len(cases) - len(tasks)
+
+    def on_progress(count):
+        if progress is not None:
+            progress(already_done + count)
+
+    on_progress(0)
     if runtime.device == "cuda" and tasks:
         executor = evaluation_executor.EvaluationExecutor(checkpoint_arg, runtime)
         for count, _ in enumerate(executor.run(case_task, tasks), 1):
             if count % workers == 0 or count == len(tasks):
+                on_progress(count)
                 print(
                     f"Evaluation {purpose}: {count}/{len(tasks)} new matches",
                     flush=True,
@@ -226,12 +236,13 @@ def _evaluate_target_scale(config, plan, out, path, purpose, *, opponent, case_t
         "policy_hash": fingerprint,
         "purpose": purpose,
         "seconds": perf_counter() - started,
+        "new_matches": len(tasks),
         "runtime": runtime_identity,
         "inference": inference_statistics,
         "runs": {"argmax": {opponent: {"directory": relative, "summary": summary}}},
         "slices": slices,
     }
-    if (config.get("kind") in ("rl01.fresh_c2_bc", "rl01.r50_action_readout")
+    if (config.get("kind") in ("rl01.fresh_c2_bc", "rl01.r50_action_readout", "rl01.r95_reply_memory")
             or config.get("experiment", {}).get("fresh_c2_arm")
             or config.get("ppo", {}).get("reward_profile") in POSITIVE_DRAW_PROFILES):
         outcomes = {row["case_hash"]: [row["side"], row["army_size"], classify_outcome(row["winner"], row["side"])]

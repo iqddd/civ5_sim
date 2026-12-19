@@ -96,6 +96,14 @@ def evaluation_policy_identity(checkpoint):
     if session is not None and key in session.checkpoint_hashes:
         return session.checkpoint_hashes[key]
     saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    identity = checkpoint_policy_identity(saved)
+    if session is not None:
+        session.checkpoint_hashes[key] = identity
+    return identity
+
+
+def checkpoint_policy_identity(saved):
+    """Return the evaluator identity of a checkpoint already loaded on the CPU."""
     fingerprint = policy_hash(saved["model"])
     # F2 v1 and v2 have identical tensor layouts but different forward scales.
     versioned = (PolicyVariant.C2_FRAME, PolicyVariant.C2_FRAME_RESET, PolicyVariant.C2_FRAME_MAP, PolicyVariant.C2_FRAME_MAP_RESET,
@@ -136,10 +144,7 @@ def evaluation_policy_identity(checkpoint):
             "mode": readout["mode"], "rms": list(readout["rms"]), "gate": readout["gate"],
             "weights": policy_hash(readout["weights"]),
         }
-    identity = fingerprint, semantics
-    if session is not None:
-        session.checkpoint_hashes[key] = identity
-    return identity
+    return fingerprint, semantics
 
 
 def evaluation_policy_hash(checkpoint):
@@ -168,14 +173,23 @@ def evaluation_key(config, plan, out, path, purpose, runtime_identity, *, oppone
         if path == "cp"
         else evaluation_policy_identity(out / path)
     )
-    key = digest(
+    return fingerprint, evaluation_key_for_identity(
+        config, plan[purpose], (fingerprint, semantics), purpose, runtime_identity,
+        opponent=opponent, evaluator=evaluator,
+    )
+
+
+def evaluation_key_for_identity(config, cases, identity, purpose, runtime_identity, *, opponent, evaluator):
+    """Reconstruct a series key from a verified checkpoint identity or its saved binding."""
+    fingerprint, semantics = identity
+    return digest(
         {
             "purpose": purpose,
             "policy": fingerprint,
             **semantics,
             "mode": "argmax",
             "temperature": config.get("policy_temperature", 1.0),
-            "cases": [c["case_hash"] for c in plan[purpose]],
+            "cases": [c["case_hash"] for c in cases],
             "evaluator": evaluator if evaluator is not None else evaluator_fingerprint(),
             "runtime": runtime_identity,
             "search": config["teacher_search"],
@@ -184,7 +198,6 @@ def evaluation_key(config, plan, out, path, purpose, runtime_identity, *, oppone
                if opponent in CPV2_VARIANTS else {}),
         }
     )
-    return fingerprint, key
 
 
 def load_evaluation_policy(checkpoint, device) -> Policy:

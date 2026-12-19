@@ -27,6 +27,8 @@ from civ5rl.protocols.comparison.clash_transfer import KIND as CLASH_TRANSFER
 from civ5rl.protocols.evaluation.frozen_r50 import KINDS as FROZEN_R50_KINDS
 from civ5rl.provenance.lock import RunLock
 
+R95_EVALUATIONS = {"rl01.r95_repeated_search", "rl01.r95_contact1_search", "rl01.r95_reply_memory"}
+
 CAPABILITIES = {
     "rl01.fresh_c2_scouting": {"run"},
     "rl01.fresh_c2_bc": {"run", "resume"},
@@ -38,7 +40,7 @@ CAPABILITIES = {
     "rl01.frozen_critic_probe": {"run", "resume"},
     "rl01.r50_value_of_scouting": {"run", "resume"},
     "rl01.r50_action_readout": {"run", "resume"},
-    **dict.fromkeys(FROZEN_R50_KINDS | {"rl01.r95_repeated_search", "rl01.r95_contact1_search"}, {"run", "resume"}),
+    **dict.fromkeys(FROZEN_R50_KINDS | R95_EVALUATIONS, {"run", "resume"}),
     "rl01.rollout_comparison_collection": {"run", "tune", "resume"},
     "rl01.rollout_comparison": {"run", "resume"},
     "rl01.turn_comparison_fit": {"run", "resume"},
@@ -56,11 +58,10 @@ COMPARISON_AUDIT_KINDS = {"rl01.contact_ranker", "rl01.temperature_turn_diagnost
                          "rl01.r50_value_of_scouting",
                          "rl01.r50_action_readout",
                          "rl01.position_value", "rl01.memory_capacity", "rl01.learned_contacts", "rl01.contact_presence"
-                         } | FROZEN_R50_KINDS | {"rl01.r95_repeated_search", "rl01.r95_contact1_search"}
+                         } | FROZEN_R50_KINDS | R95_EVALUATIONS
 
 CONTACT_FIT_KINDS = {"rl01.learned_contacts", "rl01.contact_presence"}
-EXECUTION_PROGRESS_KINDS = CONTACT_FIT_KINDS | FROZEN_R50_KINDS | {
-    "rl01.r95_repeated_search", "rl01.r95_contact1_search",
+EXECUTION_PROGRESS_KINDS = CONTACT_FIT_KINDS | FROZEN_R50_KINDS | R95_EVALUATIONS | {
     "rl01.r50_value_of_scouting", "rl01.r50_action_readout",
 }
 
@@ -263,7 +264,7 @@ def package(
         "archive_transport": 1,
         "final_run_bundle": int(resolved_config.get("kind") not in COMPARISON_AUDIT_KINDS
                                 or resolved_config.get("kind") in CONTACT_FIT_KINDS | (FROZEN_R50_KINDS - {CLASH_TRANSFER})
-                                | {"rl01.r50_action_readout", "rl01.r95_repeated_search", "rl01.r95_contact1_search"}),
+                                | R95_EVALUATIONS | {"rl01.r50_action_readout"}),
         "input_packets": input_packets,
         "input_packet_files": input_packet_files,
         "kind": resolved_config["kind"],
@@ -612,9 +613,14 @@ def launch(directory, mode, *, instance=None, transport=None, evaluation_runtime
             raise ValueError("Evaluation runtime options do not apply to tuning or profiling")
         if evaluation_runtime and deployment["kind"] not in {
             "rl01.ppo_after_target_bc", "rl01.ppo_target_scale", "rl01.cp_imitation_target_scale",
-            "rl01.cp_imitation_target_more_data", "rl01.cp_imitation_target_c2",
+            "rl01.cp_imitation_target_more_data", "rl01.cp_imitation_target_c2", "rl01.r95_reply_memory",
         }:
             raise ValueError("This runner does not support evaluation runtime options")
+        if evaluation_runtime and deployment["kind"] == "rl01.r95_reply_memory":
+            if (evaluation_runtime.keys() - {"device", "workers"}
+                    or evaluation_runtime.get("device", "cuda") != "cuda"
+                    or evaluation_runtime.get("workers", 1) < 1):
+                raise ValueError("R95 reply memory requires CUDA and fixed batching; only workers can vary")
         target = _instance(instance) if instance else deployment.get("instance")
         if target is None:
             raise ValueError("Specify --instance at package time or first launch")

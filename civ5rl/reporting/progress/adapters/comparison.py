@@ -6,6 +6,29 @@ from civ5rl.reporting.progress.model import Adapter, Observation, Sample, Stage
 from .common import _status
 
 
+class ReplyMemoryAdapter(Adapter):
+    def observe(self, source):
+        from civ5rl.protocols.evaluation.reply_memory import CASES, OPPONENT, PANELS, POLICIES
+
+        status = source.read("status.json", {})
+        baseline = set(source.session.get("evaluation_keys", ()))
+        completed, samples = 0, []
+        for key, row in source.read("evaluations.json", {}).items():
+            matches = row["runs"]["argmax"][OPPONENT]["summary"]["matches"]
+            completed += matches
+            if key not in baseline and row.get("new_matches") and row["seconds"] > 10:
+                samples.append(Sample(row["new_matches"], row["seconds"]))
+        return Observation(
+            status.get("status", "unknown"), status.get("stage", "inputs"), "battles",
+            max(completed, status.get("completed_matches", 0)), len(PANELS) * len(POLICIES) * CASES,
+            samples=samples, details={key: status.get(key) for key in ("panel", "policy")},
+        )
+
+    @staticmethod
+    def badges(details):
+        return [f"{details['panel']}/{details['policy']} half"] if details.get("policy") else []
+
+
 def _fit_badges(details):
     badges = []
     if details.get("attempts") is not None:

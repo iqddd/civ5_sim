@@ -1172,6 +1172,10 @@ def _audit_stable(directory):
         return verify_pair(directory, verify_ppo_ledger, _equal)
     comparison_plan = read_json(directory / "plan.json", default={})
     comparison_kind = comparison_plan.get("config", {}).get("kind")
+    if comparison_kind == "rl01.r95_reply_memory":
+        from civ5rl.engine.audit.reply_memory import audit
+
+        return audit(directory, comparison_plan)
     if comparison_kind == "rl01.fresh_c2_bc":
         from civ5rl.engine.audit.fresh_c2 import verify_full
 

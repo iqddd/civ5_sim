@@ -262,15 +262,16 @@ def stage_inputs(
     manifest = (
         manifest or cfg.get("target_manifest") or experiment.get("parent_manifest")
     )
+    reply_memory = cfg.get("kind") == "rl01.r95_reply_memory"
     fresh = cfg.get("kind") in {"rl01.fresh_c2_scouting", "rl01.fresh_c2_bc"}
-    if (not parent and not fresh) or not manifest:
+    if not reply_memory and ((not parent and not fresh) or not manifest):
         raise ValueError(
             "Specify parent and manifest, or set experiment.parent and parent_manifest"
         )
     names = [
         *config_files,
         *([parent] if parent else []),
-        manifest,
+        *([manifest] if manifest else []),
         *extra_inputs,
         "build/combat_rules.h",
         "build/combat_rules.json",
@@ -457,7 +458,11 @@ def stage_inputs(
     ):
         names.append("artifacts/rl/corpus/manifest.json")
         names.extend(_open_maps(_read(root / "artifacts/rl/corpus/manifest.json")))
-    if cfg.get("kind") == "rl01.r50_action_readout":
+    if reply_memory:
+        from civ5rl.protocols.evaluation.reply_memory import input_files
+
+        names.extend(input_files(root, cfg))
+    elif cfg.get("kind") == "rl01.r50_action_readout":
         from civ5rl.experiments.architecture_probes.action_readout_inputs import sources
 
         hashes, _, _, _ = sources(root, cfg)
